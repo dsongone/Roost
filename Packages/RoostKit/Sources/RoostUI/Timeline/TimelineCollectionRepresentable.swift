@@ -360,6 +360,14 @@
       controller.tearDown()
     }
 
+    private func focalAuthor(_ focal: PostIdentity?) -> UserIdentity? {
+      guard isDetailPage, let focal else { return nil }
+      for child in rows.lazy.flatMap(\.children) {
+        if case .post(let post) = child.content, post.id == focal { return post.author?.id }
+      }
+      return nil
+    }
+
     private func makeInput(context: Context) -> TimelineCollectionInput {
       let dismissAction = context.environment.dismiss
       let hostedEnvironment = TimelineHostedEnvironment(
@@ -370,6 +378,7 @@
         pageVisible: pageVisible,
         inlinePlaybackEnabled: inlinePlaybackEnabled,
         managedConversationRoot: managedConversationRoot,
+        focalAuthor: focalAuthor(context.environment.postContext.focalPostTranslation?.post),
         pollPostRefresh: pollPostRefresh,
         replyOrderToken: replyOrderToken,
         dismissPage: { dismissAction() })

@@ -154,7 +154,7 @@ enum VideoTrimBounds {
       if let image = previews.image(for: photo, quarterTurns: quarterTurns) {
         PhotoCropCanvas(
           image: image, sourceSize: shownSize,
-          aspect: aspect, selection: cropSelection
+          aspect: aspect, selection: cropSelection, steadyHeight: true
         ).disabled(applying)
       }
       VStack(alignment: .leading, spacing: ReadingStyle.columnSpacing) {

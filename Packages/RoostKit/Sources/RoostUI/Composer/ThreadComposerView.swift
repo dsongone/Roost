@@ -406,7 +406,7 @@
         Button {
           if let activePartID { openDetails(activePartID) }
         } label: {
-          Label("Attachments and details", systemImage: "photo.on.rectangle")
+          Label("Attachments and details", systemImage: "slider.horizontal.3")
             .labelStyle(.iconOnly).composerTool()
         }
         .disabled(activePartID == nil || !model.canEdit)

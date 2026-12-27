@@ -208,6 +208,8 @@ import SwiftUI
             }
             if model.loading {
               InlineState(loading: Text("Loading…"))
+            } else if model.people.isEmpty, tags.isEmpty, model.text.isEmpty {
+              InlineState(empty: Text("Search for the people in this photo."))
             } else if model.failed {
               InlineState(
                 failure: Text("Couldn't search people."),

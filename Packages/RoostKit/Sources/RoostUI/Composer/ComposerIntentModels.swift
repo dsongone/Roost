@@ -248,7 +248,9 @@ public final class SearchSuggestionModel {
         try Task.checkCancellation()
         guard let self, self.token == captured else { return }
         let results = try await source.typeahead(
-          context: .searchBox, text: trimmed, owner: account)
+          // The search box's own read answers a hashtag with accounts only.
+          context: trimmed.hasPrefix("#") && trimmed.count > 1 ? .hashtag : .searchBox,
+          text: trimmed, owner: account)
         guard self.token == captured else { return }
         self.people = results.users
         self.topics = results.topics.map(\.topic)

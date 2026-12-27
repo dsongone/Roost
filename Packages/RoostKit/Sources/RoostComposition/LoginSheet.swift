@@ -128,6 +128,8 @@
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let presentation: LoginPresentation
+    /// Told before the sheet closes: once it has gone, nothing around it sees `saved` change.
+    var saved: () -> Void = {}
     var retry: () -> Void = {}
     @State private var confirmingReload = false
 
@@ -161,7 +163,11 @@
       // The sign-in page scrolls; a pull past its top must not end the isolated session.
       // Cancel stays available to leave on purpose.
       .interactiveDismissDisabled(true)
-      .onChange(of: presentation.saved) { _, saved in if saved { dismiss() } }
+      .onChange(of: presentation.saved) { _, saved in
+        guard saved else { return }
+        self.saved()
+        dismiss()
+      }
       .onDisappear {
         presentation.stop()
         Task { await presentation.service.endLogin(presentation.lease) }

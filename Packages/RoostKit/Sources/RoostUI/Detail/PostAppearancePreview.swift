@@ -70,6 +70,7 @@ struct AppearanceSettingsForm<Content: View>: View {
   var previewLast = false
   @ViewBuilder let content: Content
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.readingDisplay.pageBackground) private var background
   var body: some View {
     GeometryReader { geometry in
       let pinned =
@@ -86,9 +87,16 @@ struct AppearanceSettingsForm<Content: View>: View {
       .pageStatusBars(edge: .top) {
         if pinned {
           PostAppearancePreview(preferences: preferences).readingColumn()
+            // The hard edge lightens a page of its own colour into a band, so Dim and Paper
+            // draw the page itself behind the post, closed by the hairline a post ends with.
+            .background {
+              if let background { background.ignoresSafeArea(edges: .top) }
+            }
+            .overlay(alignment: .bottom) { if background != nil { Divider() } }
         }
       }
       .topBarScrollEdge(pinned)
+      .scrollEdgeEffectHidden(pinned && background != nil, for: .top)
     }
   }
 

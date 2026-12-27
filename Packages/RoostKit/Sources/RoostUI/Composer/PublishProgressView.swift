@@ -98,8 +98,15 @@ struct PublishProgressView: View {
           status(.failure, Text("Posting failed before anything was sent. Your draft is kept."))
         case .failed(.publishing):
           // The request left the device, so it may have been accepted even without an answer.
-          if snapshot.failureCause == .rateLimited { PostingLimitNotice() }
-          status(.unknown, Text("This post may already be on X. Check your profile."))
+          if snapshot.failureCause == .rateLimited {
+            status(
+              .unknown,
+              Text(
+                "X is limiting posts and didn't confirm this one. Check your profile before posting it again."
+              ))
+          } else {
+            status(.unknown, Text("This post may already be on X. Check your profile."))
+          }
         case .failed: status(.failure, Text("Posting failed. Your draft is kept."))
         }
       }
@@ -120,28 +127,32 @@ struct AttachmentUploadProgressView: View {
   let index: Int
   let total: Int
   var body: some View {
+    // Every stage is one row of the same height, its progress in the words: a bar that comes
+    // and goes moved the text being read.
     Group {
       switch progress?.stage {
       case .processing:
-        if let percent = progress?.processingPercent {
-          ProgressView(value: Double(percent), total: 100) {
-            Text("Processing attachment \(index) of \(total)…")
-          }
-        } else {
-          StatusRow(working: Text("Processing attachment \(index) of \(total)…"))
-        }
+        StatusRow(
+          working: amount(
+            Text("Processing attachment \(index) of \(total)…"),
+            progress?.processingPercent.map { Double($0) / 100 }))
       case .finalizing:
         StatusRow(working: Text("Confirming attachment \(index) of \(total)…"))
       case .appending:
-        ProgressView(
-          value: progress.map { Double($0.transferredBytes) / Double(max(1, $0.totalBytes)) }
-        ) {
-          Text("Uploading attachment \(index) of \(total)…")
-        }
+        StatusRow(
+          working: amount(
+            Text("Uploading attachment \(index) of \(total)…"),
+            progress.map { Double($0.transferredBytes) / Double(max(1, $0.totalBytes)) }))
       default:
         StatusRow(working: Text("Preparing attachment \(index) of \(total)…"))
       }
     }.accessibilityIdentifier("attachment-upload-progress")
+  }
+  private func amount(_ message: Text, _ fraction: Double?) -> Text {
+    guard let fraction else { return message }
+    let percent = Text(min(1, max(0, fraction)), format: .percent.precision(.fractionLength(0)))
+      .monospacedDigit()
+    return Text("\(message)\(DatedText.separator)\(percent)")
   }
 }
 

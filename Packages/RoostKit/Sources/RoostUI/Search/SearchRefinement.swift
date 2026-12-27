@@ -35,21 +35,116 @@ public nonisolated struct SearchRefinement: Sendable, Equatable {
   }
   public init(term: String = "") { self.term = term }
 
-  /// The form for what is already in the search box: a quoted phrase there, such as a trend
-  /// with a space in its name, belongs in "This exact phrase" rather than among the words.
+  /// The form for what is already in the search box. What each field would write goes back to
+  /// that field (a quoted phrase, a hashtag, `from:`, `min_faves:`, a date…), so opening the form
+  /// and searching again leaves the query as it was. Text with a part the form has no field for
+  /// stays whole among the words.
   public init(typed: String) {
     self.init(term: typed)
-    guard typed.count(where: { $0 == "\"" }) == 2,
-      let start = typed.firstIndex(of: "\""), let end = typed.lastIndex(of: "\""),
-      start == typed.startIndex || typed[typed.index(before: start)].isWhitespace,
-      typed.index(after: end) == typed.endIndex || typed[typed.index(after: end)].isWhitespace
-    else { return }
-    let phrase = typed[typed.index(after: start)..<end]
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !phrase.isEmpty else { return }
-    exactPhrase = phrase
-    term = (typed[..<start] + typed[typed.index(after: end)...])
-      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    var draft = SearchRefinement()
+    var words: [String] = []
+    guard let tokens = Self.tokens(typed) else { return }
+    for token in tokens {
+      if !draft.take(token) {
+        guard !token.contains(where: { "\"():".contains($0) }),
+          !["OR", "AND"].contains(token.uppercased())
+        else { return }
+        words.append(token)
+      }
+    }
+    draft.term = words.joined(separator: " ")
+    self = draft
+  }
+
+  /// The words, quoted phrases and parenthesised groups, in order; nil when a quote or a
+  /// parenthesis is not closed or touches a word.
+  private static func tokens(_ text: String) -> [String]? {
+    var tokens: [String] = []
+    var rest = text[...]
+    while let start = rest.firstIndex(where: { !$0.isWhitespace }) {
+      rest = rest[start...]
+      let closing: Character? = rest.first == "\"" ? "\"" : rest.first == "(" ? ")" : nil
+      let end: Substring.Index
+      if let closing {
+        guard let close = rest.dropFirst().firstIndex(of: closing) else { return nil }
+        end = rest.index(after: close)
+        guard end == rest.endIndex || rest[end].isWhitespace else { return nil }
+      } else {
+        end = rest.firstIndex(where: \.isWhitespace) ?? rest.endIndex
+      }
+      tokens.append(String(rest[..<end]))
+      rest = rest[end...]
+    }
+    return tokens
+  }
+
+  /// Moves one token into its field; false when no free field writes it.
+  private mutating func take(_ token: String) -> Bool {
+    func fill(_ path: WritableKeyPath<SearchRefinement, String>, _ value: String) -> Bool {
+      guard !value.isEmpty, self[keyPath: path].isEmpty else { return false }
+      self[keyPath: path] = value
+      return true
+    }
+    if token.hasPrefix("\""), token.hasSuffix("\""), token.count > 2 {
+      return fill(
+        \.exactPhrase, token.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    var values = [token]
+    if token.hasPrefix("("), token.hasSuffix(")") {
+      values = token.dropFirst().dropLast().components(separatedBy: " OR ")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+      guard values.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isWhitespace) }) else {
+        return false
+      }
+    }
+    func all(_ prefix: String, _ path: WritableKeyPath<SearchRefinement, String>, account: Bool)
+      -> Bool?
+    {
+      guard values.allSatisfy({ $0.lowercased().hasPrefix(prefix) }) else { return nil }
+      let names = values.map { String($0.dropFirst(prefix.count)) }
+      guard
+        names.allSatisfy({
+          account
+            ? SearchAuthor.username($0) != nil
+            : $0.range(of: #"^[\p{L}\p{M}\p{N}_]+$"#, options: .regularExpression) != nil
+        })
+      else { return false }
+      return fill(path, names.joined(separator: " "))
+    }
+    if let taken = all("from:", \.author, account: true) ?? all("to:", \.recipient, account: true)
+      ?? all("@", \.mentioning, account: true) ?? all("#", \.hashtags, account: false)
+    {
+      return taken
+    }
+    if token.hasPrefix("(") {
+      guard !values.contains(where: { $0.contains(where: { "\"():#@$-".contains($0) }) }) else {
+        return false
+      }
+      return fill(\.anyWords, values.joined(separator: " "))
+    }
+    if token.count > 1, token.hasPrefix("-"), !token.contains(where: { "\"():".contains($0) }) {
+      excludedWords += (excludedWords.isEmpty ? "" : " ") + token.dropFirst()
+      return true
+    }
+    let parts = token.split(separator: ":", maxSplits: 1).map(String.init)
+    guard parts.count == 2 else { return false }
+    let digits = parts[1].utf8.allSatisfy { (48...57).contains($0) }
+    switch parts[0].lowercased() {
+    case "min_replies" where digits: return fill(\.minimumReplies, parts[1])
+    case "min_faves" where digits: return fill(\.minimumLikes, parts[1])
+    case "min_retweets" where digits: return fill(\.minimumReposts, parts[1])
+    case "since": return (try? Self.day(parts[1])) != nil && fill(\.sinceInput, parts[1])
+    case "until": return (try? Self.day(parts[1])) != nil && fill(\.untilInput, parts[1])
+    case "filter":
+      switch parts[1].lowercased() {
+      case "links": linksOnly = true
+      case "replies": repliesOnly = true
+      case "follows": peopleYouFollow = true
+      default: return false
+      }
+      return true
+    default: return false
+    }
   }
 
   /// The free-text fields, so a refusal can say which one it is about.
@@ -106,7 +201,8 @@ public nonisolated struct SearchRefinement: Sendable, Equatable {
       return syntax ? "\"" + word + "\"" : word
     }
     func group(_ values: [String]) -> String? {
-      values.isEmpty ? nil : "(" + values.joined(separator: " OR ") + ")"
+      // One value needs no parentheses, so a search typed without them is not rewritten.
+      values.count > 1 ? "(" + values.joined(separator: " OR ") + ")" : values.first
     }
     func accounts(_ text: String, prefix: String) throws -> String? {
       let values = try words(text).map { token in

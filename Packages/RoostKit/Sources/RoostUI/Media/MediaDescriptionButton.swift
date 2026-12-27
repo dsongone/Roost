@@ -35,7 +35,10 @@ struct MediaDescriptionButton: View {
         .buttonStyle(.plain).accessibilityIdentifier("media-alt-description")
         .sheet(isPresented: $showing) {
           MediaDescriptionSheetView(
-            description: description, isImage: isImage, onClose: { showing = false })
+            description: description, isImage: isImage, onClose: { showing = false }
+          )
+          // Over the gallery's black the sheet is dark throughout, its bar included.
+          .preferredColorScheme(inCapsule ? .dark : nil)
         }
       }
     }

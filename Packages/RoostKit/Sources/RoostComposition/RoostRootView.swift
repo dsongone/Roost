@@ -662,15 +662,14 @@
           profiles = saved.filter { current.contains($0.key) }
         }
         .sheet(item: $login) { presentation in
-          LoginSheet(presentation: presentation) {
+          LoginSheet(
+            presentation: presentation, saved: { renewed = presentation.lease.target }
+          ) {
             presentation.stop()
             Task {
               await service.endLogin(presentation.lease)
               beginLogin(target: presentation.lease.target)
             }
-          }
-          .onChange(of: presentation.saved) { _, saved in
-            if saved { renewed = presentation.lease.target }
           }
         }
         .alert(

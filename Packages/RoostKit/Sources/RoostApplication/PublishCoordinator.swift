@@ -105,6 +105,16 @@ public actor PublishCoordinator {
     changed()
   }
 
+  /// The published post was deleted from X: its record would only lead to an empty page.
+  package func forgetPublished(_ post: PostIdentity, owner: AccountRef) {
+    let gone = jobs.values.filter {
+      $0.snapshot.owner == owner && $0.snapshot.phase == .completed(post)
+    }
+    guard !gone.isEmpty else { return }
+    dismissedActivity.formUnion(gone.map(\.snapshot.attempt))
+    changed()
+  }
+
   public func task(_ id: UUID, owner: AccountRef) -> PublishTaskSnapshot? {
     guard jobs[id]?.snapshot.owner == owner else { return nil }
     return jobs[id]?.snapshot

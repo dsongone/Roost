@@ -204,6 +204,22 @@ struct SearchPage: View {
       .scrollDismissesKeyboard(.interactively)
       .searchSuggestions {
         if Self.showsSuggestions(focused: searchFocused, author: model.author) {
+          let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !typed.isEmpty {
+            // What the keyboard's Search key does, in sight above what X suggests.
+            Button {
+              search(typed)
+            } label: {
+              Label {
+                Text("Search “\(typed)”").lineLimit(1)
+              } icon: {
+                suggestionIcon("magnifyingglass")
+              }
+              .foregroundStyle(.primary)
+            }
+            .tint(.primary)
+            .accessibilityIdentifier("search-suggestion-typed")
+          }
           if exactUsername != nil || !suggestions.people.isEmpty || !suggestions.topics.isEmpty {
             Section("Suggestions") {
               if let username = exactUsername,
@@ -245,11 +261,7 @@ struct SearchPage: View {
               }
               ForEach(suggestions.topics, id: \.self) { topic in
                 Button {
-                  beginWithoutSavedFilter()
-                  searchFocused = false
-                  searchPresented = false
-                  text = topic
-                  submit(topic)
+                  search(topic)
                 } label: {
                   Label {
                     Text(topic)
@@ -408,6 +420,13 @@ struct SearchPage: View {
       searchPresented = false
     }
     suggestions.cancel()
+  }
+  private func search(_ term: String) {
+    beginWithoutSavedFilter()
+    searchFocused = false
+    searchPresented = false
+    text = term
+    submit(term)
   }
   private func choose(_ entry: RecentSearch) {
     beginWithoutSavedFilter()

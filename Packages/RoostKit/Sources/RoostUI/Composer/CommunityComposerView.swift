@@ -133,8 +133,9 @@ struct CommunityDestinationPicker: View {
                 joined: community)
             } label: {
               HStack(spacing: ReadingStyle.columnSpacing) {
-                EntityIcon(symbol: "person.3", size: ReadingStyle.smallAvatar)
-                Text(community.name).foregroundStyle(Color.primary)
+                EntityIcon(
+                  symbol: "person.3", size: ReadingStyle.smallAvatar, seed: community.id)
+                Text(community.name).foregroundStyle(Color.primary).dimsWhenDisabled()
                 Spacer()
                 if model.target.communityDestination?.id == community.id {
                   Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)

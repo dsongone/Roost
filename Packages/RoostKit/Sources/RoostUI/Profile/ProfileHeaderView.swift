@@ -257,7 +257,7 @@ struct ProfileHeaderView: View {
       } label: {
         EntityActionIcon(title: "Message", systemImage: "envelope")
       }
-      .quietCapsuleAction().minimumTapTarget(alignment: edge)
+      .headerCapsuleAction().minimumTapTarget(alignment: edge)
       .accessibilityIdentifier("profile-message")
     }
   }
@@ -269,7 +269,7 @@ struct ProfileHeaderView: View {
       // Editing is the reader's own tool, not a call to action: a bordered button in the label
       // colour.
       Button("Edit profile") { editing = true }
-        .quietCapsuleAction().minimumTapTarget(alignment: edge)
+        .headerCapsuleAction().minimumTapTarget(alignment: edge)
         .accessibilityIdentifier("profile-edit")
         .sheet(isPresented: $editing) {
           ProfileEditorView(

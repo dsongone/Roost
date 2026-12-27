@@ -11,6 +11,7 @@ struct NotificationsPage: View {
   @State private var keyboardSelection = ReadingKeyboardSelection()
   @Environment(\.timelinePageVisible) private var active
   @Environment(\.readingServices.notificationAttention) private var attention
+  @Environment(\.readingServices.preferences) private var preferences
   var body: some View {
     let allTitle = tabTitle(.all)
     let mentionsTitle = tabTitle(.mentions)
@@ -39,7 +40,13 @@ struct NotificationsPage: View {
     }
     .stackedTimelineNavigation(query: query(tab), account: account)
     .environment(\.readingKeyboardSelection, keyboardSelection)
+    // Coming back from a post counts as a new visit, as switching tabs does.
+    .onAppear { attention?.beginVisit(tab, preferences: preferences) }
+    .onChange(of: active) {
+      if active { attention?.beginVisit(tab, preferences: preferences) }
+    }
     .onChange(of: tab, initial: true) {
+      attention?.beginVisit(tab, preferences: preferences)
       visited.insert(tab)
       keyboardSelection.select(query(tab), owner: account)
     }

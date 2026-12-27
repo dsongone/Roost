@@ -36,7 +36,10 @@ struct AccountAboutView: View {
             ).accessibilityIdentifier(
               "profile-about-based-in")
           }
-          if let source = value.source { LabeledContent("Connected via", value: source) }
+          if let source = value.source {
+            LabeledContent(
+              "Connected via", value: ProfileRegionFormat.source(source, locale: locale))
+          }
           if let count = value.usernameChanges {
             LabeledContent("Username changes", value: count.formatted()).accessibilityIdentifier(
               "profile-about-username-changes")
@@ -45,20 +48,9 @@ struct AccountAboutView: View {
             LabeledContent(
               "Last username change", value: ReadingDateFormat.absolute(date))
           }
-          if let blue = value.blueVerified {
-            LabeledContent(
-              "Verified subscription",
-              value: blue ? String(localized: "Yes") : String(localized: "No"))
-          }
-          if let verified = value.verified {
-            LabeledContent(
-              "Verified account",
-              value: verified ? String(localized: "Yes") : String(localized: "No"))
-          }
-          if let identity = value.identityVerified {
-            LabeledContent(
-              "Identity verified",
-              value: identity ? String(localized: "Yes") : String(localized: "No"))
+          if let verification = value.verificationSummary {
+            LabeledContent("Verification status", value: verification)
+              .accessibilityIdentifier("profile-about-verification")
           }
           if let date = value.verifiedSince {
             LabeledContent(
@@ -168,5 +160,20 @@ struct ProfileFollowingContextView: View {
     .task(id: active ? target : nil) {
       if active { contexts?.loadIfNeeded(target) }
     }
+  }
+}
+
+extension AccountAbout {
+  /// What the account's badge stands for, on one line: X reports each kind on its own, and three
+  /// rows of Yes and No read as three answers to one question. Nil while X stated none.
+  nonisolated var verificationSummary: String? {
+    guard blueVerified != nil || verified != nil || identityVerified != nil else { return nil }
+    var kinds: [String] = []
+    if blueVerified == true { kinds.append(String(localized: "Paid subscription")) }
+    if identityVerified == true { kinds.append(String(localized: "Identity document")) }
+    if verified == true { kinds.append(String(localized: "Before subscriptions")) }
+    return kinds.isEmpty
+      ? String(localized: "Not verified")
+      : kinds.formatted(.list(type: .and, width: .narrow))
   }
 }

@@ -236,6 +236,8 @@ package enum ReadingStyle {
   package static let loadingDelay: Duration = .milliseconds(200)
   /// How long before a load that is still going on says so in words.
   package static let slowLoadingDelay: Duration = .seconds(5)
+  /// The pause in typing after which a search that asks X runs by itself.
+  package static let typingPause: Duration = .milliseconds(500)
 }
 
 /// A symbol beside short text in a post row (a warning, an unavailable post, a disclosure): the
@@ -540,6 +542,18 @@ struct MenuPickerLabel<Title: View, Value: View>: View {
       }
     }
     .frame(minHeight: ReadingStyle.minimumTap).contentShape(Rectangle())
+  }
+}
+
+extension View {
+  /// For a label whose control does not dim it while it is off, such as a menu's or a switch's:
+  /// it fades as a disabled plain button does.
+  func dimsWhenDisabled() -> some View { modifier(DisabledDimming()) }
+}
+private struct DisabledDimming: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  func body(content: Content) -> some View {
+    content.opacity(isEnabled ? 1 : 0.5)
   }
 }
 

@@ -19,16 +19,19 @@ struct EditorField<Input: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
-      Text(title).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-      input
-      if focused || count >= limit - Self.nearLimit {
-        Text(verbatim: "\(count) / \(limit)")
-          .font(.caption).monospacedDigit()
-          .foregroundStyle(count > limit ? Color.red : Color.secondary)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .accessibilityLabel(Text("\(count) / \(limit) characters"))
-          .accessibilityIdentifier(countIdentifier ?? "editor-field-count")
+      // The length shares the title's line, so its coming and going moves nothing below.
+      HStack(alignment: .firstTextBaseline, spacing: ReadingStyle.columnSpacing) {
+        Text(title).foregroundStyle(.secondary).accessibilityHidden(true)
+        Spacer(minLength: 0)
+        if focused || count >= limit - Self.nearLimit {
+          Text(verbatim: "\(count) / \(limit)").monospacedDigit()
+            .foregroundStyle(count > limit ? Color.red : Color.secondary)
+            .accessibilityLabel(Text("\(count) / \(limit) characters"))
+            .accessibilityIdentifier(countIdentifier ?? "editor-field-count")
+        }
       }
+      .font(.caption)
+      input
     }
     .padding(.vertical, ReadingStyle.lineGap)
   }

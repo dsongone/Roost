@@ -191,7 +191,7 @@ private struct FilteringSettingsView: View {
             "To hide post types in one timeline, use “…” on Home or the page title elsewhere."
           )
           Text(
-            "Sensitive photos and videos show without a cover unless X restricts them for this account. Turn this off to follow your setting on X."
+            "Photos and videos marked as sensitive show at once, unless X holds them back from this account. Turn this off to cover them as your setting on X says."
           )
         }
       }

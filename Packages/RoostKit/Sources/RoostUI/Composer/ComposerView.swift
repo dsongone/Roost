@@ -530,7 +530,10 @@
               // A keyboard the finger is dragging down changes the height on every frame; the
               // text stays where the finger puts it.
               guard !scrollEdge.userScrolling else { return }
-              if let focusedPollChoice {
+              if showsFeedbackBar {
+                // What needs the writer came in over the text: show the post from its start.
+                proxy.scrollTo("composer-body", anchor: .top)
+              } else if let focusedPollChoice {
                 proxy.scrollTo(
                   ComposerPollSection.choiceScrollAnchor(focusedPollChoice), anchor: .top)
               } else if editorFocused {
@@ -613,7 +616,7 @@
         ReadingMenu {
           attachmentControls.labelStyle(.titleAndIcon)
           if showsPollTool {
-            Button("Add poll", systemImage: "chart.bar.xaxis", action: addPoll)
+            Button("Add poll", systemImage: "chart.bar", action: addPoll)
               .disabled(!model.canAddPoll).accessibilityIdentifier("composer-add-poll")
           }
           // Secondary here: a narrow bar keeps its room for the count and Drafts.
@@ -638,7 +641,7 @@
           Button {
             addPoll()
           } label: {
-            Label("Add poll", systemImage: "chart.bar.xaxis").composerTool()
+            Label("Add poll", systemImage: "chart.bar").composerTool()
           }.disabled(!model.canAddPoll).accessibilityIdentifier("composer-add-poll")
             .accessibilityShowsLargeContentViewer()
         }

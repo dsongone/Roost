@@ -21,6 +21,8 @@ nonisolated enum ProfileMediaGridSection {
 
 struct ProfileMediaTile: View {
   let post: PostRowModel
+  /// What the grid lists; a post with both shows the kind asked for, not simply its first item.
+  let kind: UserMediaFilter?
   let images: any ImageLoading
   let environment: MediaEnvironment
   let zoomIdentities: [ReadingZoomIdentity]
@@ -29,7 +31,7 @@ struct ProfileMediaTile: View {
   @Environment(\.readingServices.sensitiveMediaSettings) private var sensitiveSettings
   var body: some View {
     if post.mediaAccess(settings: sensitiveSettings?.settings(for: post.owner)).isAllowed,
-      let media = post.readingMedia.first
+      let media = shownMedia
     {
       Button {
         open(media)
@@ -77,6 +79,12 @@ struct ProfileMediaTile: View {
           media: media, post: post, images: images,
           environment: environment, open: { open(media) }))
     }
+  }
+
+  private var shownMedia: Media? {
+    guard let kind else { return post.readingMedia.first }
+    return post.readingMedia.first { ($0.kind == .image) == (kind == .photos) }
+      ?? post.readingMedia.first
   }
 
   /// Whether `VideoDurationBadge` shows this item's length.

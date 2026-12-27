@@ -127,7 +127,9 @@ struct FeedStrip<ID: Hashable>: View {
       HStack(spacing: spacing) {
         ForEach(items) { item in
           HStack(spacing: ReadingStyle.inlineGap) {
-            shown(item).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+            FeedStripTitleWidth {
+              shown(item).font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
             if item.id == actionID { Image(systemName: "chevron.down").font(.caption) }
           }.padding(.horizontal, padding)
         }
@@ -149,7 +151,7 @@ struct FeedStrip<ID: Hashable>: View {
     } label: {
       // The chosen weight is reserved for every title, so choosing one does not move the others.
       HStack(spacing: ReadingStyle.inlineGap) {
-        ZStack {
+        FeedStripTitleWidth {
           title.fontWeight(.semibold).hidden()
           title.fontWeight(selected ? .semibold : .medium)
             .foregroundStyle(selected ? Color.primary : Color.secondary)
@@ -159,7 +161,7 @@ struct FeedStrip<ID: Hashable>: View {
 
         }
       }
-      .font(.subheadline).lineLimit(1).fixedSize()
+      .font(.subheadline).lineLimit(1)
       .padding(.vertical, ReadingStyle.componentSpacing)
       .padding(.horizontal, padding)
       .modifier(FeedStripCapsule(selected: selected, placement: placement))
@@ -174,6 +176,27 @@ struct FeedStrip<ID: Hashable>: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier(item.identifier)
     .id(item.id)
+  }
+}
+
+/// A title's own width, cut short only where one name would fill the row and hide the others.
+private struct FeedStripTitleWidth: Layout {
+  private static let maximum: CGFloat = 160
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    subviews.reduce(into: .zero) { size, view in
+      let natural = view.sizeThatFits(.unspecified)
+      size.width = max(size.width, min(natural.width, Self.maximum))
+      size.height = max(size.height, natural.height)
+    }
+  }
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    for view in subviews {
+      view.place(
+        at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+        proposal: ProposedViewSize(bounds.size))
+    }
   }
 }
 

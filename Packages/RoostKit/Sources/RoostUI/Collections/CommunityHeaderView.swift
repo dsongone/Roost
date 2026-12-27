@@ -28,7 +28,7 @@ struct CommunityHeaderView: View {
       squarePictureCorner: EntityHeaderMetrics.iconCorner(size: EntityHeaderMetrics.iconSize)
     ) {
       // The banner is across the top; the square under it keeps the community's symbol.
-      EntityIcon(symbol: "person.3.fill")
+      EntityIcon(symbol: "person.3.fill", seed: community.id)
     } actions: { trailing in
       // Membership and posting are sibling actions: one capsule family and one height, with at
       // most the join call prominent. Posting is offered only to members.
@@ -112,7 +112,7 @@ struct CommunityHeaderView: View {
         EntityActionIcon(title: "Post to community", systemImage: "square.and.pencil")
       }
       .disabled(membershipBusy)
-      .quietCapsuleAction()
+      .headerCapsuleAction()
       .accessibilityIdentifier("community-compose")
     }
   }

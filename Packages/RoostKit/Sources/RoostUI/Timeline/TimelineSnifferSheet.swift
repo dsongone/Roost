@@ -31,13 +31,8 @@
     @State private var syntheticCandidates: [SniffedTimelineCandidate] = []
     @State private var prepared = false
 
-    private var displayedCandidates: [SniffedTimelineCandidate] {
-      let raw =
-        model.syntheticCandidates != nil
-        ? syntheticCandidates : (controller?.state.candidates ?? [])
-      let timelines = raw.filter(\.looksLikeTimeline)
-      let others = raw.filter { !$0.looksLikeTimeline }
-      return timelines + others
+    private var candidates: [SniffedTimelineCandidate] {
+      model.syntheticCandidates != nil ? syntheticCandidates : (controller?.state.candidates ?? [])
     }
 
     var body: some View {
@@ -159,10 +154,29 @@
       }
     }
 
+    private func candidateRow(_ candidate: SniffedTimelineCandidate) -> some View {
+      NavigationLink(value: candidate) {
+        VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
+          Text(verbatim: candidate.suggestedTitle)
+          // The request's name and parameters, for whoever checks what Roost will read.
+          Text(verbatim: candidate.operationName)
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+          Text(verbatim: candidate.parameterSummary)
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+        }
+      }
+      .accessibilityIdentifier("sniffer-candidate-" + candidate.operationName)
+    }
+
     private var candidateList: some View {
-      ReadingList {
+      let timelines = candidates.filter(\.looksLikeTimeline)
+      let others = candidates.filter { !$0.looksLikeTimeline }
+      return ReadingList {
         Section {
-          if displayedCandidates.isEmpty {
+          if timelines.isEmpty {
             PageState(
               empty: Text("No timelines found yet"),
               systemImage: "dot.radiowaves.left.and.right",
@@ -170,32 +184,17 @@
                 "Open a list, topic, community or search above. Timelines the page reads appear here."
               ))
           } else {
-            ForEach(displayedCandidates) { candidate in
-              NavigationLink(value: candidate) {
-                VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
-                  Text(verbatim: candidate.suggestedTitle)
-                  // The request's name and parameters, for whoever checks what Roost will read.
-                  Text(verbatim: candidate.operationName)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                  Text(verbatim: candidate.parameterSummary)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                }
-              }
-              .accessibilityIdentifier("sniffer-candidate-" + candidate.operationName)
-            }
+            ForEach(timelines) { candidateRow($0) }
           }
         } header: {
           HStack {
-            if displayedCandidates.isEmpty {
+            if timelines.isEmpty {
               Text("Timelines found")
             } else {
-              Text("Timelines found · \(displayedCandidates.count)")
+              Text("Timelines found · \(timelines.count)")
             }
             Spacer()
-            if !displayedCandidates.isEmpty {
+            if !candidates.isEmpty {
               Button("Clear") { clearCandidates() }
                 .font(.caption)
                 .accessibilityIdentifier("sniffer-clear")
@@ -205,6 +204,18 @@
           Text(
             "Roost keeps only the parameters of requests that read. Cookies, headers, tokens and anything that writes are never kept."
           )
+        }
+        // Counts, settings and the like the page also reads: kept for a timeline whose name
+        // does not say so, folded because hardly any is one.
+        if !others.isEmpty {
+          Section {
+            DisclosureGroup {
+              ForEach(others) { candidateRow($0) }
+            } label: {
+              Text("Other requests · \(others.count)")
+            }
+            .accessibilityIdentifier("sniffer-other-requests")
+          }
         }
       }
       .listStyle(.insetGrouped)

@@ -74,8 +74,13 @@
             ForEach(pinned.filter(matches)) { item in
               row(item, pinned: true, changeable: canChange(item, pinned: true, availableRoutes))
             }
-            if pinned.isEmpty { InlineState(empty: Text("No pinned timelines yet.")) }
-            if pinned.count > 1 {
+            // Custom sources live on this device, so they follow the pins X keeps and are not part
+            // of the order saved there.
+            ForEach(pinnedSources) { customRow($0) }
+            if pinned.isEmpty, pinnedSources.isEmpty, search.isEmpty {
+              InlineState(empty: Text("No pinned timelines yet."))
+            }
+            if pinned.count > 1, search.isEmpty {
               // Reordering is its own page: the order is a draft saved to X in one write and
               // checked against the latest order, while pins here change one at a time.
               Button {
@@ -156,7 +161,10 @@
           if let order { PinnedOrderView(draft: order, model: model, page: pinnedPage) }
         }
         .sheet(isPresented: $sniffing) {
-          TimelineSnifferSheet(owner: owner, service: service, model: customModel)
+          TimelineSnifferSheet(owner: owner, service: service, model: customModel) { _ in
+            // The new source may not match what was searched for before.
+            search = ""
+          }
         }
         .alert(
           "Rename source",
@@ -203,8 +211,14 @@
         || source.operationName.localizedStandardContains(search)
     }
 
+    private var pinnedSources: [CustomTimelineSource] {
+      customModel.sources(owner: owner).filter { $0.pinnedToHome && matchesCustom($0) }
+    }
+
     @ViewBuilder private var customSourcesSection: some View {
-      let saved = customModel.sources(owner: owner).filter(matchesCustom)
+      let saved = customModel.sources(owner: owner).filter {
+        !$0.pinnedToHome && matchesCustom($0)
+      }
       if customModel.available || !saved.isEmpty {
         Section {
           if customModel.available {
@@ -232,7 +246,23 @@
     }
 
     private func customRow(_ source: CustomTimelineSource) -> some View {
-      HStack(spacing: ReadingStyle.columnSpacing) {
+      HStack(spacing: ReadingStyle.groupGap) {
+        Button {
+          ReadingHaptic.press.play(preferences)
+          togglePin(source)
+        } label: {
+          // The same leading mark as every other row that joins or leaves Home.
+          RowEditMark(adding: !source.pinnedToHome, enabled: !customModel.busy)
+            .frame(minWidth: ReadingStyle.minimumTap / 2)
+            .contentShape(Rectangle().inset(by: -ReadingStyle.cardInset))
+        }
+        .buttonStyle(.borderless)
+        .disabled(customModel.busy)
+        .accessibilityLabel(
+          source.pinnedToHome ? Text("Unpin from Home") : Text("Pin to Home")
+        )
+        .accessibilityIdentifier("custom-source-pin-" + source.id.uuidString)
+
         Button {
           openCustomSource?(source)
           dismiss()
@@ -251,24 +281,6 @@
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("custom-source-open-" + source.id.uuidString)
-
-        Button {
-          togglePin(source)
-        } label: {
-          // The app's one pin pair, as in the menus and on list and community pages: what a tap
-          // does, in the accent. Unpinning is not destructive, so it takes no warning colour.
-          Image(systemName: source.pinnedToHome ? "pin.slash" : "pin")
-            .font(.body)
-            .foregroundStyle(readingAccent)
-            .symbolSwap(source.pinnedToHome)
-            .minimumTapTarget()
-        }
-        .buttonStyle(.borderless)
-        .disabled(customModel.busy)
-        .accessibilityLabel(
-          source.pinnedToHome ? Text("Unpin from Home") : Text("Pin to Home")
-        )
-        .accessibilityIdentifier("custom-source-pin-" + source.id.uuidString)
       }
       .swipeActions(edge: .trailing, allowsFullSwipe: false) {
         Button(role: .destructive) {

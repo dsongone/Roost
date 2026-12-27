@@ -40,6 +40,10 @@ struct FilterSettingsView: View {
             KeywordFilterSettingsView(filters: filters, owner: owner, scope: .replies)
           }
           .accessibilityIdentifier("open-reply-keywords")
+        } footer: {
+          Text(
+            "Keywords hide posts whose text contains a word. The filters below can also match names or a pattern, and can collapse a post instead of hiding it. Rule lists are filters kept by someone else."
+          )
         }
         .disabled(filters.owner != owner)
         hardLaborSection

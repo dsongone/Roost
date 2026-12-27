@@ -134,6 +134,9 @@ struct EntityIcon: View {
   let symbol: String
   var size: CGFloat = EntityHeaderMetrics.iconSize
   var picture: EntityPicture? = nil
+  /// The entity's identifier, which gives its symbol one colour of its own wherever it shows, so
+  /// a list of communities without pictures is not a column of the same grey square.
+  var seed: String? = nil
   @Environment(\.displayScale) private var scale
   @State private var pictureShown = false
 
@@ -143,8 +146,12 @@ struct EntityIcon: View {
     // under the picture while that loads or if it cannot be read.
     Image(systemName: symbol)
       .font(.system(size: size * 0.42, weight: .medium))
-      .frame(width: size, height: size).foregroundStyle(.secondary)
-      .background(ReadingStyle.placeholderFill, in: shape)
+      .frame(width: size, height: size)
+      .foregroundStyle(Self.color(seed).map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+      .background(
+        Self.color(seed).map { AnyShapeStyle($0.opacity(0.14)) }
+          ?? AnyShapeStyle(ReadingStyle.placeholderFill), in: shape
+      )
       .overlay {
         if let picture {
           RemoteImage(
@@ -161,6 +168,18 @@ struct EntityIcon: View {
       .clipShape(shape)
       .hairline(in: shape)
       .accessibilityHidden(true)
+  }
+}
+
+extension EntityIcon {
+  private nonisolated static let colors: [Color] = [
+    .blue, .teal, .green, .orange, .pink, .purple, .indigo,
+  ]
+  /// The same colour for the same identifier in every launch, unlike `Hasher`.
+  nonisolated static func color(_ seed: String?) -> Color? {
+    guard let seed, !seed.isEmpty else { return nil }
+    let sum = seed.utf8.reduce(UInt32(5381)) { $0 &* 33 &+ UInt32($1) }
+    return colors[Int(sum % UInt32(colors.count))]
   }
 }
 
@@ -319,7 +338,7 @@ struct EntityActionIcon: View {
 }
 
 /// A header's More menu: the ellipsis in a bordered capsule in the label colour, like its
-/// siblings that are not the page's main action (`quietCapsuleAction()`). A menu takes taps
+/// siblings that are not the page's main action (`headerCapsuleAction()`). A menu takes taps
 /// only inside its own frame, so the 44 pt target is the label and the capsule within it is a
 /// system bordered button shown for its look, not tapped.
 struct EntityMoreMenu<Content: View>: View {
@@ -334,7 +353,7 @@ struct EntityMoreMenu<Content: View>: View {
       } label: {
         EntityActionIcon(title: "More", systemImage: "ellipsis")
       }
-      .quietCapsuleAction().allowsHitTesting(false).accessibilityHidden(true)
+      .headerCapsuleAction().allowsHitTesting(false).accessibilityHidden(true)
       .minimumTapTarget(alignment: alignment)
     }
     .buttonStyle(.plain).accessibilityLabel(Text("More"))

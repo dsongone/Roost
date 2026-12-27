@@ -479,7 +479,10 @@ extension TimelinePageView {
 
   var emptySectionTitle: LocalizedStringKey {
     // X may answer with an empty page and a next one: nothing is known to be missing yet.
-    if hasRemoteContinuation { return "Nothing found so far" }
+    if hasRemoteContinuation {
+      return query.child == ProfileSection.articles.rawValue
+        ? "No articles found so far" : "Nothing found so far"
+    }
     if query.child == ProfileSection.media.rawValue { return "No media yet" }
     if query.child == ProfileSection.replies.rawValue { return "No replies yet" }
     if query.child == ProfileSection.reposts.rawValue { return "No reposts yet" }
@@ -698,6 +701,16 @@ private struct TimelineNewPostsOverlay: View {
     return !titleHidden
   }
 
+  /// Bookmarks and likes are kept in the order they were added, so what is new there is the
+  /// saving, not the post.
+  private var newPostsTitle: Text {
+    switch query.timeline {
+    case .bookmarks: Text("\(model.newPostCount) new bookmarks")
+    case .likes: Text("\(model.newPostCount) newly liked posts")
+    default: Text("\(model.newPostCount) new posts")
+    }
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       if showsNewPostsNotice {
@@ -708,7 +721,7 @@ private struct TimelineNewPostsOverlay: View {
         } label: {
           Label {
             // One text, so a count that grows while the capsule shows rolls to the new number.
-            Text("\(model.newPostCount) new posts").rollingCount(model.newPostCount)
+            newPostsTitle.rollingCount(model.newPostCount)
           } icon: {
             Image(systemName: "arrow.up")
           }

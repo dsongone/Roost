@@ -13,6 +13,7 @@ nonisolated struct PostResultNotice: Equatable {
   enum Kind: Equatable {
     case post, reply, quote, thread, deleted, xDraft, localCopy, localCopyFailed, draftSaved
     case scheduled(Date)
+    case conversationMuted, conversationUnmuted, conversationMuteFailed, conversationMuteUnknown
   }
   let id = UUID()
   let owner: AccountRef
@@ -68,6 +69,15 @@ nonisolated struct PostResultNotice: Equatable {
     }
     self.init(owner: owner, tab: tab, kind: kind)
   }
+  init(mute change: PostActionsModel.MuteChange, owner: AccountRef, tab: AppTab) {
+    let kind: Kind =
+      switch change.outcome {
+      case .confirmed: change.muted ? .conversationMuted : .conversationUnmuted
+      case .notSent, .refused: .conversationMuteFailed
+      case .unknown: .conversationMuteUnknown
+      }
+    self.init(owner: owner, tab: tab, kind: kind)
+  }
   /// The same news again, for the page a confirmed post leads to: opening that page is the
   /// post's own doing and must not take its confirmation away.
   func reissued() -> Self { Self(owner: owner, tab: tab, kind: kind, post: post) }
@@ -110,6 +120,10 @@ nonisolated struct PostResultNotice: Equatable {
     case .draftSaved: "Saved to drafts"
     case .localCopy: "Local copy saved"
     case .localCopyFailed: "The local copy could not be saved. Try again."
+    case .conversationMuted: "Conversation muted"
+    case .conversationUnmuted: "Conversation unmuted"
+    case .conversationMuteFailed: "Couldn't change this conversation's notifications"
+    case .conversationMuteUnknown: "Result unknown. Check before trying again."
     case .scheduled(let date):
       "Scheduled for \(ReadingDateFormat.absolute(date, includesTime: true))"
     }
@@ -132,7 +146,13 @@ struct PostResultNoticeView: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("post-result-notice")
   }
-  private var tone: NoticeTone { notice.kind == .localCopyFailed ? .failure : .success }
+  private var tone: NoticeTone {
+    switch notice.kind {
+    case .localCopyFailed, .conversationMuteFailed: .failure
+    case .conversationMuteUnknown: .unknown
+    default: .success
+    }
+  }
   private var title: some View {
     Label {
       Text(notice.title)

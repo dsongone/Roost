@@ -48,7 +48,7 @@ struct SensitiveMediaRows: View {
           get: { enabled }, set: { value in Task { await model.change(value) } })
       ) {
         HStack(spacing: ReadingStyle.columnSpacing) {
-          Text("Display media that may contain sensitive content")
+          Text("Let X send media that may be sensitive")
           if model.busy { ProgressView().controlSize(.small) }
         }
       }

@@ -85,7 +85,11 @@ public struct TypeaheadUser: Sendable, Equatable, Codable, Identifiable {
     guard !id.userID.isEmpty, LinkGrammar.validUsername(username) else { return nil }
     self.id = id
     let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    self.name = trimmed.isEmpty ? username : trimmed
+    // A name of invisible characters, such as U+3164, would leave its line empty.
+    let visible = trimmed.unicodeScalars.contains {
+      !$0.properties.isDefaultIgnorableCodePoint && !$0.properties.isWhitespace && $0 != "\u{2800}"
+    }
+    self.name = visible ? trimmed : username
     self.username = username
     self.mediaTagging = mediaTagging
     self.avatarURL = avatarURL

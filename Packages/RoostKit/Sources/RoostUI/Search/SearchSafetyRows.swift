@@ -17,7 +17,7 @@ struct SearchSafetyRows: View {
           set: { enabled in Task { await model.change(.filtering, enabled: enabled) } })
       ) {
         HStack(spacing: ReadingStyle.columnSpacing) {
-          Text("Hide sensitive content")
+          Text("Hide sensitive search results")
           if model.isPending(.filtering) { ProgressView().controlSize(.small) }
         }
       }

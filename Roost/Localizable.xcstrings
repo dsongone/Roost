@@ -309,6 +309,34 @@
         }
       }
     },
+    "%lld new bookmarks": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new bookmark"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new bookmarks"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 条新书签"
+          }
+        }
+      }
+    },
     "%lld new posts": {
       "localizations": {
         "en": {
@@ -333,6 +361,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 条新帖"
+          }
+        }
+      }
+    },
+    "%lld newly liked posts": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld newly liked post"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld newly liked posts"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 条新赞的帖子"
           }
         }
       }
@@ -2049,6 +2105,22 @@
         }
       }
     },
+    "Android app (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android app (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android 应用（%@）"
+          }
+        }
+      }
+    },
     "Another account change is being saved. Please try again.": {
       "localizations": {
         "en": {
@@ -2205,6 +2277,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "任何人仍可通过隐藏回复页面查看这些回复。"
+          }
+        }
+      }
+    },
+    "App Store (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store（%@）"
           }
         }
       }
@@ -3021,6 +3109,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存前，Roost 会用这个账号读取一次时间线，确认可以显示。"
+          }
+        }
+      }
+    },
+    "Before subscriptions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before subscriptions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧版认证"
           }
         }
       }
@@ -4285,6 +4389,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择地点"
+          }
+        }
+      }
+    },
+    "Choose a photo, then crop it here. Nothing changes on X until you save.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a photo, then crop it here. Nothing changes on X until you save."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择照片后在这里裁剪。保存之前，X 上的资料不会改变。"
           }
         }
       }
@@ -5569,18 +5689,18 @@
         }
       }
     },
-    "Conversation mute status unknown": {
+    "Conversation muted": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conversation mute status unknown"
+            "value": "Conversation muted"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "会话静音状态未知"
+            "value": "已静音会话"
           }
         }
       }
@@ -5613,6 +5733,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法打开会话"
+          }
+        }
+      }
+    },
+    "Conversation unmuted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation unmuted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消静音会话"
           }
         }
       }
@@ -6093,6 +6229,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法保存自定义时间线源。"
+          }
+        }
+      }
+    },
+    "Couldn't change this conversation's notifications": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't change this conversation's notifications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改此会话的通知"
           }
         }
       }
@@ -7629,22 +7781,6 @@
         }
       }
     },
-    "Display media that may contain sensitive content": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Display media that may contain sensitive content"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示可能包含敏感内容的媒体"
-          }
-        }
-      }
-    },
     "Display mode is set to Original only, so posts stay in their original language until you tap Show translation.": {
       "localizations": {
         "en": {
@@ -8261,6 +8397,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "互动次数"
+          }
+        }
+      }
+    },
+    "Enter a name or username to find people to add.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a name or username to find people to add."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入名称或用户名，查找要添加的人。"
           }
         }
       }
@@ -10105,18 +10257,18 @@
         }
       }
     },
-    "Hide sensitive content": {
+    "Hide sensitive search results": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide sensitive content"
+            "value": "Hide sensitive search results"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏敏感内容"
+            "value": "隐藏敏感搜索结果"
           }
         }
       }
@@ -10393,18 +10545,18 @@
         }
       }
     },
-    "Identity verified": {
+    "Identity document": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Identity verified"
+            "value": "Identity document"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "身份已验证"
+            "value": "身份证件"
           }
         }
       }
@@ -11033,6 +11185,22 @@
         }
       }
     },
+    "Keywords hide posts whose text contains a word. The filters below can also match names or a pattern, and can collapse a post instead of hiding it. Rule lists are filters kept by someone else.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keywords hide posts whose text contains a word. The filters below can also match names or a pattern, and can collapse a post instead of hiding it. Rule lists are filters kept by someone else."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关键词会隐藏正文含有该词的帖子。下方的过滤规则还能匹配名称或模式，也可以只折叠而不隐藏。规则列表是由他人维护的过滤规则。"
+          }
+        }
+      }
+    },
     "Language": {
       "localizations": {
         "en": {
@@ -11349,6 +11517,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "裁剪框左边缘"
+          }
+        }
+      }
+    },
+    "Let X send media that may be sensitive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let X send media that may be sensitive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 X 提供可能敏感的媒体"
           }
         }
       }
@@ -13957,22 +14141,6 @@
         }
       }
     },
-    "No": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "否"
-          }
-        }
-      }
-    },
     "No GIFs found": {
       "localizations": {
         "en": {
@@ -14049,6 +14217,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有分析数据"
+          }
+        }
+      }
+    },
+    "No articles found so far": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No articles found so far"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前还没有找到文章"
           }
         }
       }
@@ -14161,6 +14345,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有过滤规则"
+          }
+        }
+      }
+    },
+    "No followers yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No followers yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有关注者"
           }
         }
       }
@@ -15061,6 +15261,22 @@
         }
       }
     },
+    "No verified followers yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No verified followers yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有认证关注者"
+          }
+        }
+      }
+    },
     "No visible likes": {
       "localizations": {
         "en": {
@@ -15173,6 +15389,22 @@
         }
       }
     },
+    "Not following anyone yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not following anyone yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有关注任何人"
+          }
+        }
+      }
+    },
     "Not now": {
       "localizations": {
         "en": {
@@ -15265,6 +15497,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有同步。"
+          }
+        }
+      }
+    },
+    "Not verified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未认证"
           }
         }
       }
@@ -16469,6 +16717,22 @@
         }
       }
     },
+    "Other requests · %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other requests · %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他请求 · %lld"
+          }
+        }
+      }
+    },
     "Owner": {
       "localizations": {
         "en": {
@@ -16529,6 +16793,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "付费合作"
+          }
+        }
+      }
+    },
+    "Paid subscription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paid subscription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "付费订阅"
           }
         }
       }
@@ -17009,6 +17289,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "照片"
+          }
+        }
+      }
+    },
+    "Photos and videos marked as sensitive show at once, unless X holds them back from this account. Turn this off to cover them as your setting on X says.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos and videos marked as sensitive show at once, unless X holds them back from this account. Turn this off to cover them as your setting on X says."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为敏感的照片和视频会直接显示，除非 X 不向此账号提供。关闭后按你在 X 的设置加遮罩。"
           }
         }
       }
@@ -20466,6 +20762,22 @@
         }
       }
     },
+    "Removes this person from the list.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes this person from the list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将此人移出列表。"
+          }
+        }
+      }
+    },
     "Removing account…": {
       "localizations": {
         "en": {
@@ -23186,6 +23498,22 @@
         }
       }
     },
+    "Search for the people in this photo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for the people in this photo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索这张照片里的人。"
+          }
+        }
+      }
+    },
     "Search loaded bookmarks": {
       "localizations": {
         "en": {
@@ -23410,6 +23738,22 @@
         }
       }
     },
+    "Search “%@”": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索“%@”"
+          }
+        }
+      }
+    },
     "Searches X. Results depend on what X makes available to this account.": {
       "localizations": {
         "en": {
@@ -23630,22 +23974,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "敏感媒体设置未知"
-          }
-        }
-      }
-    },
-    "Sensitive photos and videos show without a cover unless X restricts them for this account. Turn this off to follow your setting on X.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sensitive photos and videos show without a cover unless X restricts them for this account. Turn this off to follow your setting on X."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "敏感照片和视频会直接显示，除非 X 对此账号有限制。关闭后按你在 X 的设置处理。"
           }
         }
       }
@@ -24258,18 +24586,18 @@
         }
       }
     },
-    "Show sensitive content": {
+    "Show sensitive media without a cover": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show sensitive content"
+            "value": "Show sensitive media without a cover"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示敏感内容"
+            "value": "敏感媒体不加遮罩"
           }
         }
       }
@@ -25498,22 +25826,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放时会按网络调整画质，保存的视频保持下载画质。"
-          }
-        }
-      }
-    },
-    "Submit a name or username to find people to add.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submit a name or username to find people to add."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提交名称或用户名，查找要添加的用户。"
           }
         }
       }
@@ -31186,6 +31498,22 @@
         }
       }
     },
+    "Verification status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "认证情况"
+          }
+        }
+      }
+    },
     "Verification unavailable": {
       "localizations": {
         "en": {
@@ -31234,22 +31562,6 @@
         }
       }
     },
-    "Verified account": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verified account"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "认证账号"
-          }
-        }
-      }
-    },
     "Verified accounts": {
       "localizations": {
         "en": {
@@ -31294,22 +31606,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "认证时间"
-          }
-        }
-      }
-    },
-    "Verified subscription": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verified subscription"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "认证订阅"
           }
         }
       }
@@ -31950,6 +32246,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Roost 中观看"
+          }
+        }
+      }
+    },
+    "Web": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页"
           }
         }
       }
@@ -32738,6 +33050,22 @@
         }
       }
     },
+    "X is limiting posts and didn't confirm this one. Check your profile before posting it again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "X is limiting posts and didn't confirm this one. Check your profile before posting it again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "X 正在限制发帖，这条的结果也没有确认。再次发布前，请先检查你的个人资料。"
+          }
+        }
+      }
+    },
     "X is temporarily limiting posts. Your draft is saved. Wait for the limit to reset.": {
       "localizations": {
         "en": {
@@ -33182,22 +33510,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "年份可见性"
-          }
-        }
-      }
-    },
-    "Yes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "是"
           }
         }
       }

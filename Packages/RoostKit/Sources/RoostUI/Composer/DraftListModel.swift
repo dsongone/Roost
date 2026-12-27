@@ -45,6 +45,30 @@ public final class DraftListModel: Identifiable {
   /// Threads still to finish; one posted in full belongs with the post activity.
   public var openThreads: [ThreadDraft] { currentThreads.filter { !$0.isComplete } }
   public var postedThreads: [ThreadDraft] { currentThreads.filter(\.isComplete) }
+  /// Published posts and finished threads as one list, the latest first.
+  enum PostedActivity: Identifiable {
+    case post(DraftActivity)
+    case thread(ThreadDraft)
+    var id: UUID {
+      switch self {
+      case .post(let activity): activity.id
+      case .thread(let thread): thread.id
+      }
+    }
+    var date: Date {
+      switch self {
+      case .post(let activity): activity.draft.updatedAt
+      case .thread(let thread): thread.updatedAt
+      }
+    }
+  }
+  var postedActivity: [PostedActivity] {
+    let posts = activities.filter {
+      $0.publication != nil && $0.draft.unsent?.auxiliary != true
+    }
+    return (posts.map(PostedActivity.post) + postedThreads.map(PostedActivity.thread))
+      .sorted { $0.date > $1.date }
+  }
   public private(set) var committingDeletions = false
   private enum PendingDeletion {
     case post(Draft)

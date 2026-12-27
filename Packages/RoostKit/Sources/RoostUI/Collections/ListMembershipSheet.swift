@@ -136,7 +136,7 @@ struct ListMembershipRequest: Identifiable {
       } label: {
         HStack(spacing: ReadingStyle.columnSpacing) {
           // The list's symbol, as its directory row shows it.
-          EntityIcon(symbol: "list.bullet", size: ReadingStyle.smallAvatar)
+          EntityIcon(symbol: "list.bullet", size: ReadingStyle.smallAvatar, seed: list.id)
           VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
             HStack(spacing: ReadingStyle.inlineGap) {
               Text(list.name).font(ReadingStyle.name)

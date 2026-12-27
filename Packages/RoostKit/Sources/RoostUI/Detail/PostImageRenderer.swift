@@ -152,8 +152,11 @@ struct PostImageCanvas: View {
         headerLayout {
           avatar(level)
           VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
-            Text(author.name).font(.headline)
-              .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: ReadingStyle.inlineGap) {
+              Text(author.name).font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+              VerifiedBadge(verified: author.verified == true, font: .subheadline)
+            }
             if let username = author.username {
               Text("@\(username)").font(.subheadline).opacity(Metrics.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)

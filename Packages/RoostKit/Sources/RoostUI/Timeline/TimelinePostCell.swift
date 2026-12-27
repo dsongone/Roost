@@ -131,7 +131,8 @@ struct TimelinePostCell: View {
   @ViewBuilder private func content(feedback: PostRecommendationFeedback? = nil) -> some View {
     if mediaGrid {
       ProfileMediaTile(
-        post: post, images: images, environment: environment,
+        post: post, kind: UserMediaFilter(rawValue: entry.query.filter), images: images,
+        environment: environment,
         zoomIdentities: profileMediaZoomIdentities(), zoomScope: zoomScope,
         open: { openMedia($0, galleryOrigin(), false) })
     } else {

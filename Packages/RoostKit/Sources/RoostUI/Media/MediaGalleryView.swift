@@ -137,7 +137,10 @@ struct MediaGalleryView: View {
         ZStack {
           if canView, item.media.kind == .video, playback.isHoldingPlaybackRate {
             VideoHoldRateToast(rate: playback.activeHoldPlaybackRate)
-              .padding(.top, ReadingStyle.columnSpacing)
+              .padding(
+                .top,
+                ReadingStyle.columnSpacing + (videoImmersive ? ReadingStyle.minimumTap : 0)
+              )
               .transition(ReadingStyle.insertion(reduced: reduceMotion, anchor: .top))
           }
         }
@@ -630,7 +633,7 @@ struct MediaGalleryView: View {
     fullscreen = true
   }
   private var videoOverlayControls: some View {
-    HStack {
+    HStack(spacing: ReadingStyle.columnSpacing) {
       Button {
         closeForDismissal()
       } label: {
@@ -641,7 +644,6 @@ struct MediaGalleryView: View {
       .buttonStyle(.plain)
       .accessibilityShowsLargeContentViewer()
       .accessibilityIdentifier("gallery-close-fullscreen")
-      Spacer()
       Button {
         // The bars come back and the video makes room for them in one motion; D31 keeps them
         // beside the video rather than over it, so its size does change.
@@ -655,14 +657,12 @@ struct MediaGalleryView: View {
       .accessibilityIdentifier("gallery-show-controls")
     }
     // The same system glass as the bar's close button in the ordinary mode, so switching modes
-    // changes only where they sit. AVKit owns its top transport row; ours stay below it,
-    // without changing the player's viewport or replacing its system controls.
+    // changes only where they sit. AVKit keeps its own controls in both top corners, so ours
+    // share that row in its middle instead of making a second row under it.
     .foregroundStyle(.white)
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-    .padding(.horizontal, ReadingStyle.pageInset).padding(.top, Self.immersiveControlsTop)
+    .padding(.top, ReadingStyle.inlineGap)
   }
-  /// How far below the top the immersive video's controls sit: under AVKit's transport row.
-  private static let immersiveControlsTop: CGFloat = 52
   private func page(_ media: Media) -> some View {
     let mediaAllowed = canView(media)
     return GalleryMediaPage(

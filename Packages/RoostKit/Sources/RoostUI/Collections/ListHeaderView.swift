@@ -27,7 +27,7 @@ struct ListHeaderView: View {
       banner: banner, pictureSize: EntityHeaderMetrics.iconSize,
       squarePictureCorner: EntityHeaderMetrics.iconCorner(size: EntityHeaderMetrics.iconSize)
     ) {
-      EntityIcon(symbol: "list.bullet")
+      EntityIcon(symbol: "list.bullet", seed: list.id)
     } actions: { trailing in
       if trailing {
         moreMenu(.trailing)

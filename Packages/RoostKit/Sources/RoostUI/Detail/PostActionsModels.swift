@@ -208,6 +208,13 @@ public import RoostIdentity
   }
   public let owner: AccountRef?
   public private(set) var isInvalidated = false
+  /// The last mute the reader asked for and how it went, for the notice that says so.
+  struct MuteChange: Equatable {
+    let id = UUID()
+    let muted: Bool
+    let outcome: PostActionOutcome
+  }
+  private(set) var lastMuteChange: MuteChange?
   /// Unobserved: views read one conversation through `muteState(_:)` and `isBusy(_:)`, so a
   /// change redraws only the posts of that conversation.
   @ObservationIgnored public private(set) var mutes: [PostIdentity: MuteState] = [:] {
@@ -245,6 +252,7 @@ public import RoostIdentity
     isInvalidated = true
     generation = UUID()
     mutes = [:]
+    lastMuteChange = nil
     busy = []
     tickets = [:]
   }
@@ -286,6 +294,7 @@ public import RoostIdentity
     }
     acceptResult(result, post: post, into: &state)
     mutes[conversation] = state
+    lastMuteChange = MuteChange(muted: desired, outcome: result.outcome)
   }
   public func restoreMute(_ post: PostRowModel) async {
     guard !isInvalidated, let muting, owner == post.owner, let conversation = post.conversation

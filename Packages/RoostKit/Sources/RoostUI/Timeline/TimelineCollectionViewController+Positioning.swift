@@ -37,13 +37,30 @@
       if previous.query == next.query, previous.account == next.account { return replyOrderAnchor }
       guard previous.isDetailPage, next.isDetailPage, previous.account == next.account,
         previous.query.sort != next.query.sort, previous.query.owner == next.query.owner,
-        previous.query.child == next.query.child, let anchor = captureCurrentVisualAnchor(),
+        previous.query.child == next.query.child, let current = captureCurrentVisualAnchor(),
+        let anchor = replyOrderPlace(from: current, in: previous),
         let item = anchor.itemID.underReplyOrder(
           from: previous.query, to: next.query, account: next.account)
       else { return nil }
       return TimelineVisualAnchor(
         itemID: item, intraRowOffset: anchor.intraRowOffset,
         intraRowFraction: anchor.intraRowFraction)
+    }
+
+    /// Past the focused post the replies on screen are about to be replaced, so the place kept is
+    /// the post's end, right above the reordered replies.
+    private func replyOrderPlace(
+      from anchor: TimelineVisualAnchor, in input: TimelineCollectionInput
+    ) -> TimelineVisualAnchor? {
+      let focal = TimelineRowRenderingIdentity.focal(input.query, input.account)
+      guard anchor.itemID.renderingIdentity != focal else { return anchor }
+      guard let last = appliedItems.last(where: { $0.renderingIdentity == focal }),
+        let frame = layout.frame(for: last)
+      else { return nil }
+      let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+      return TimelineVisualAnchor(
+        itemID: last, intraRowOffset: min(visibleTop - frame.minY, frame.height),
+        intraRowFraction: 1)
     }
 
     func resolvePositioningAction(

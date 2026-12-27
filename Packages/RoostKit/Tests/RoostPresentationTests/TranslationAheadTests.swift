@@ -76,6 +76,39 @@ struct TranslationAheadTests {
     #expect(posts.compactMap { $0.id?.postID } == ["a", "b", "c", "d", "e"])
   }
 
+  @Test func theAuthorsOwnThreadReadsAsTheFocalPost() async {
+    let prefs = await preferences([.translationTargetLanguage: "zh-Hans"])
+    func user(_ id: String) -> UserRowModel {
+      UserRowModel(
+        id: UserIdentity(userID: id), name: id, username: id, avatar: nil, bio: nil,
+        followers: nil, following: nil, verified: nil, available: true)
+    }
+    func reply(by author: String, to parent: String) -> PostRowModel {
+      PostRowModel(
+        id: PostIdentity(postID: "r"), owner: account, revision: 1, author: user(author),
+        text: AttributedString("The spring flowers are blooming in our garden."), createdAt: nil,
+        counts: [:], media: [], quote: nil, repostedBy: nil, article: nil, available: true,
+        language: "en", replyTo: PostIdentity(postID: "focal"),
+        replyAuthor: UserIdentity(userID: parent))
+    }
+    var focal = FocalPostTranslation(
+      owner: account, post: PostIdentity(postID: "focal"), model: PostTranslationModel())
+    func translates(_ post: PostRowModel, _ prefs: PreferencesModel) async -> Bool {
+      await PostTranslationSnapshot.prefetchRequest(
+        post: post, preferences: prefs, translationSettings: nil, focalTranslation: focal) != nil
+    }
+    // Until the focal post is read its author is unknown, and a reply is a reply.
+    #expect(await !translates(reply(by: "author", to: "author"), prefs))
+    focal.author = UserIdentity(userID: "author")
+    #expect(await translates(reply(by: "author", to: "author"), prefs))
+    #expect(await !translates(reply(by: "author", to: "reader"), prefs))
+    #expect(await !translates(reply(by: "reader", to: "reader"), prefs))
+    let off = await preferences([
+      .translationTargetLanguage: "zh-Hans", .autoTranslateTimelinePosts: "off",
+    ])
+    #expect(await !translates(reply(by: "author", to: "author"), off))
+  }
+
   @Test func checksReplyScopeAndLanguageBeforeRequesting() async {
     let prefs = await preferences([
       .autoTranslateTimelinePosts: "off", .autoTranslateReplies: "on",

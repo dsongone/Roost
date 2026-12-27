@@ -85,14 +85,17 @@
             hidesEmpty: hasRows, presentation: unsentPresentation
           ).disabled(unsent.busy)
         }
-        let posted = list.postedThreads
-        let published = list.activities.filter {
-          $0.publication != nil && $0.draft.unsent?.auxiliary != true
-        }
-        if !posted.isEmpty || !published.isEmpty {
+        let posted = list.postedActivity
+        if !posted.isEmpty {
           Section {
-            activityRows(published)
-            ForEach(posted) { threadRow($0, open: openThread) }
+            ForEach(posted) { item in
+              VStack(spacing: 0) {
+                switch item {
+                case .post(let activity): activityRow(activity)
+                case .thread(let thread): threadRow(thread, open: openThread)
+                }
+              }
+            }
           } header: {
             Text("Post activity")
           } footer: {
@@ -250,36 +253,38 @@
     }
 
     private func activityRows(_ activities: [DraftActivity]) -> some View {
-      ForEach(activities) { activity in
-        // One view per row keeps the list on SwiftUI's fast path; a bare condition did not.
-        VStack(spacing: 0) {
-          if activity.canOpen {
-            Button {
-              open(activity.draft)
-            } label: {
-              row(activity).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("draft-open-" + activity.id.uuidString)
-          } else if case .completed(let post)? = activity.publication?.phase,
-            let openPosted
-          {
-            // Posted: the row opens the post, as a posted thread's row opens the thread.
-            Button {
-              openPosted(post)
-            } label: {
-              row(activity).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("draft-open-post-" + activity.id.uuidString)
-          } else {
-            row(activity)
+      ForEach(activities) { activityRow($0) }
+    }
+
+    private func activityRow(_ activity: DraftActivity) -> some View {
+      // One view per row keeps the list on SwiftUI's fast path; a bare condition did not.
+      VStack(spacing: 0) {
+        if activity.canOpen {
+          Button {
+            open(activity.draft)
+          } label: {
+            row(activity).contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("draft-open-" + activity.id.uuidString)
+        } else if case .completed(let post)? = activity.publication?.phase,
+          let openPosted
+        {
+          // Posted: the row opens the post, as a posted thread's row opens the thread.
+          Button {
+            openPosted(post)
+          } label: {
+            row(activity).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("draft-open-post-" + activity.id.uuidString)
+        } else {
+          row(activity)
         }
-        // A deletion waits for Undo in the scene's notice, so it needs no confirmation.
-        .deletable(activity.canDelete, id: activity.id) {
-          list.stageDeletion(activity.draft)
-        }
+      }
+      // A deletion waits for Undo in the scene's notice, so it needs no confirmation.
+      .deletable(activity.canDelete, id: activity.id) {
+        list.stageDeletion(activity.draft)
       }
     }
 

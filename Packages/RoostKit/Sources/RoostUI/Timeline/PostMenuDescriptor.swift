@@ -282,7 +282,7 @@ nonisolated enum PostMenuBuilder {
             .item(
               PostMenuItem(
                 title: String(localized: "Hidden replies"),
-                systemImage: "bubble.left",
+                systemImage: "eye.slash",
                 identifier: "post-hidden-replies",
                 action: .hiddenReplies(id))))
         } else if let root = replyRoot, root != id, post.replyTo != nil, !isOwnPost {
@@ -501,12 +501,6 @@ nonisolated enum PostMenuBuilder {
     let known = context.conversationMuteValue
     let unknown = context.conversationMuteOutcome == .unknown
     var children: [PostMenuNode] = []
-    if known == nil {
-      children.append(
-        .infoText(
-          title: String(localized: "Conversation mute status unknown"),
-          identifier: "conversation-mute-unknown"))
-    }
     if known != true {
       children.append(
         .item(
@@ -561,7 +555,8 @@ nonisolated enum PostMenuBuilder {
     }
     return .submenu(
       title: String(localized: "Conversation notifications"),
-      systemImage: "bell.slash",
+      // A struck bell says the conversation is muted, so it shows only once that is known.
+      systemImage: known == true ? "bell.slash" : "bell",
       identifier: "conversation-mute-menu",
       disabled: context.conversationMuteBusy,
       children: children)

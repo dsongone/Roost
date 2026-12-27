@@ -85,7 +85,7 @@ import SwiftUI
             if activeSubmitted.isEmpty {
               PageState(
                 empty: Text("Find people"), systemImage: "person.crop.circle.badge.plus",
-                description: Text("Submit a name or username to find people to add."))
+                description: Text("Enter a name or username to find people to add."))
             } else {
               ListPeopleResults(
                 query: QueryIdentity(
@@ -112,7 +112,9 @@ import SwiftUI
             .accessibilityIdentifier("list-members-mode")
         }
         if mode != .suggested {
-          ListMembersSearchBar(title: searchTitle, resetToken: currentSearchScope) { query in
+          ListMembersSearchBar(
+            title: searchTitle, resetToken: currentSearchScope, readsX: mode == .find
+          ) { query in
             let next = ScopedSearch(scope: currentSearchScope, query: query)
             if submittedState != next { submittedState = next }
           }
@@ -148,6 +150,8 @@ import SwiftUI
   private struct ListMembersSearchBar<ResetToken: Equatable>: View {
     let title: LocalizedStringKey
     let resetToken: ResetToken
+    /// Finding people asks X, so it waits for a pause in typing; members are searched here.
+    let readsX: Bool
     let onSubmit: (String) -> Void
     @State private var text = ""
     @FocusState private var searchFocused: Bool
@@ -159,13 +163,21 @@ import SwiftUI
     /// The field searches from the keyboard's Search key, as the system search bar does; a
     /// separate Search button beside it would be a second way to do the same.
     var body: some View {
-      // Clearing empties the field for a new word; the results stay until it is searched.
+      // Results follow the typing; the Search key asks at once.
       CapsuleSearchField(
         Text(title), text: $text, focus: $searchFocused,
         fieldIdentifier: "list-members-search",
         clearIdentifier: "list-members-search-clear", submit: submitSearch
       )
       .readingColumn()
+      .task(id: text) {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if readsX, !typed.isEmpty {
+          do { try await Task.sleep(for: ReadingStyle.typingPause) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        submitSearch()
+      }
       .onChange(of: resetToken) {
         text = ""
       }
@@ -454,17 +466,22 @@ import SwiftUI
           StatefulFollowButton(
             title: memberDirectory ? "Remove" : member ? "Added" : "Add",
             prominent: !memberDirectory && !member, pending: pending,
+            reserving: memberDirectory ? [] : ["Add", "Added"],
             identifier: memberDirectory
               ? "list-member-remove" : member ? "list-member-added" : "list-member-add"
           ) {
-            let desired = !memberDirectory
+            // Added, tapped again, takes the person back out, as Following does.
+            let desired = !memberDirectory && !member
             Task {
               await manager.changeMember(
                 desired, user: user.id, list: list, owner: owner,
                 profile: desired ? user : nil)
             }
           }
-          .disabled(pending || (!memberDirectory && member))
+          .accessibilityHint(
+            !memberDirectory && member ? Text("Removes this person from the list.") : Text("")
+          )
+          .disabled(pending)
         } else {
           UserFollowButton(user: user, owner: owner, identifier: "user-row-follow")
         }

@@ -23,11 +23,36 @@
     @Binding var selection: CGRect
     /// An avatar's crop: what is kept is the circle the profile shows, so outside it is dimmed.
     var circular = false
+    /// Keeps one height for the photo and the photo on its side, so what is below stays where it
+    /// is as the photo turns.
+    var steadyHeight = false
     @State private var activeHandle: PhotoCropHandle?
     @State private var initialSelection = CGRect.zero
     @GestureState private var dragging = false
 
+    private var maximumHeight: CGFloat {
+      verticalSizeClass == .compact
+        ? PhotoCropMetrics.compactHeight : ReadingStyle.mediaMaximumHeight
+    }
+
     var body: some View {
+      Group {
+        if steadyHeight, sourceSize.width > 0, sourceSize.height > 0 {
+          let sides = (sourceSize.width, sourceSize.height)
+          Color.clear
+            .aspectRatio(min(sides.0, sides.1) / max(sides.0, sides.1), contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: maximumHeight)
+            .overlay { photo }
+        } else {
+          photo.frame(maxHeight: maximumHeight)
+        }
+      }
+      .padding(PhotoCropMetrics.margin).frame(maxWidth: .infinity)
+      .background(.black, in: RoundedRectangle(cornerRadius: ReadingStyle.mediaRadius))
+      .onChange(of: dragging) { if !dragging { activeHandle = nil } }
+    }
+
+    private var photo: some View {
       Image(uiImage: image).resizable().scaledToFit()
         .accessibilityIdentifier("media-edit-photo-preview")
         .overlay {
@@ -70,13 +95,6 @@
             }.coordinateSpace(name: "photo-crop-canvas")
           }
         }
-        .frame(
-          maxHeight: verticalSizeClass == .compact
-            ? PhotoCropMetrics.compactHeight : ReadingStyle.mediaMaximumHeight
-        )
-        .padding(PhotoCropMetrics.margin).frame(maxWidth: .infinity)
-        .background(.black, in: RoundedRectangle(cornerRadius: ReadingStyle.mediaRadius))
-        .onChange(of: dragging) { if !dragging { activeHandle = nil } }
     }
 
     private func cropLines(_ selected: CGRect) -> some View {

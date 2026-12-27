@@ -72,13 +72,14 @@
             if let date = post.createdAt { PostTimeSuffix(date: date) }
           }
           if let text = post.text, !text.characters.isEmpty {
-            Text(text).font(display.typography.body).lineLimit(8)
+            Text(text.excerpt()).font(display.typography.body).lineLimit(8)
               .readingLineSpacing(text)
               .fixedSize(horizontal: false, vertical: true)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .readingLinkTint()
       .accessibilityElement(children: .combine)
     }
   }

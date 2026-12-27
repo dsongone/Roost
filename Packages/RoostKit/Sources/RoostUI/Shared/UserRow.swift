@@ -119,9 +119,16 @@ extension TimelineEntryRow {
 /// A user's bio under the handle, when the account has one.
 struct UserRowBio: View {
   let bio: String?
+  /// The words on as few lines as they take: a row has two, and a line break or the spaces that
+  /// laid out the profile would leave one of them empty.
+  nonisolated static func preview(_ text: String) -> String {
+    text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
   var body: some View {
     // The row opens the account, so its bio's links are only text, shortened as on the profile.
-    if let bio, !bio.isEmpty { Text(verbatim: ProfileBio.rendered(bio).text) }
+    if let bio, !bio.isEmpty {
+      Text(verbatim: Self.preview(ProfileBio.rendered(bio).text))
+    }
   }
 }
 
@@ -153,6 +160,9 @@ struct StatefulFollowButton: View {
   let prominent: Bool
   var pending = false
   var asks = false
+  /// The button's other titles, whose width it keeps: beside text that wraps, a wider title
+  /// would move the rows below.
+  var reserving: [LocalizedStringResource] = []
   let identifier: String
   let action: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -175,11 +185,14 @@ struct StatefulFollowButton: View {
   }
 
   private var label: some View {
-    Text(title).opacity(pending ? 0 : 1)
-      .overlay {
-        if pending { ProgressView().controlSize(.small).accessibilityHidden(true) }
-      }
-      .accessibilityLabel(Text(title))
+    ZStack {
+      ForEach(reserving, id: \.key) { Text($0).hidden().accessibilityHidden(true) }
+      Text(title).opacity(pending ? 0 : 1)
+    }
+    .overlay {
+      if pending { ProgressView().controlSize(.small).accessibilityHidden(true) }
+    }
+    .accessibilityLabel(Text(title))
   }
 }
 
@@ -217,6 +230,14 @@ private struct FollowCapsuleStyle: ButtonStyle {
         .animation(
           configuration.isPressed ? nil : ReadingStyle.fade, value: configuration.isPressed)
     }
+  }
+}
+
+extension View {
+  /// An action beside a header's Follow or Join that is not the main one: their capsule unfilled,
+  /// in the label colour, so the buttons of one row share one grey.
+  func headerCapsuleAction() -> some View {
+    buttonStyle(FollowCapsuleStyle(prominent: false)).tint(.primary)
   }
 }
 

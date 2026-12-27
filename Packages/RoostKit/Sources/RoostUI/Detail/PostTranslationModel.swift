@@ -10,10 +10,12 @@ struct FocalPostTranslation: Equatable {
   let post: PostIdentity
   let model: PostTranslationModel
   var replies: Bool? = nil
+  /// Who wrote the focal post, once its row is read.
+  var author: UserIdentity? = nil
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.owner == rhs.owner && lhs.post == rhs.post && lhs.model === rhs.model
-      && lhs.replies == rhs.replies
+      && lhs.replies == rhs.replies && lhs.author == rhs.author
   }
 }
 
@@ -23,8 +25,17 @@ extension PostRowModel {
     return replyTo != nil
   }
 
+  /// A further part of the author's own thread on its page reads on from the focal post, so it
+  /// is translated as that post is, whatever is chosen for replies.
+  func continuesThread(in focal: FocalPostTranslation?) -> Bool {
+    guard let focal, owner == focal.owner, id != focal.post, let author = focal.author
+    else { return false }
+    return self.author?.id == author && replyAuthor == author
+  }
+
   func allowsQuote(in focal: FocalPostTranslation?, preferences: PreferencesModel?) -> Bool {
-    !isTranslationReply(in: focal) || (focal?.replies ?? preferences?.autoTranslateReplies ?? false)
+    !isTranslationReply(in: focal) || continuesThread(in: focal)
+      || (focal?.replies ?? preferences?.autoTranslateReplies ?? false)
   }
 }
 
@@ -688,10 +699,12 @@ struct PostTranslationSnapshot: Equatable {
       post.author?.id.userID != post.owner.id.userID
     else { return .disabled }
     let isReplyScene = post.isTranslationReply(in: focalTranslation)
+    let posts = preferences?.autoTranslateTimelinePosts != false
     let sceneEnabled =
       isReplyScene
       ? (focalTranslation?.replies ?? preferences?.autoTranslateReplies ?? false)
-      : (preferences?.autoTranslateTimelinePosts != false)
+        || (posts && post.continuesThread(in: focalTranslation))
+      : posts
     guard sceneEnabled else { return .disabled }
     if isUsingCloudTranslation, translationSettings?.isActiveCloudServiceReadyForAuto != true {
       return .disabled

@@ -108,7 +108,7 @@ public nonisolated struct RetainedPages<Key: Hashable & Sendable>: Sendable, Equ
           Picker("Communities", selection: $section) {
             Text("Joined").tag(Section.joined)
             Text("Posts").tag(Section.posts)
-            Text("Discover").tag(Section.explore)
+            Text("Topics").tag(Section.explore)
           }
           .categoryPickerStyle()
           .accessibilityIdentifier("communities-section")
@@ -133,8 +133,9 @@ public nonisolated struct RetainedPages<Key: Hashable & Sendable>: Sendable, Equ
       .stackedTimelineNavigation(query: nil, account: account)
       .toolbar {
         ToolbarItem(placement: .primaryAction) {
-          // A word, not Search's magnifying glass; "Discover" is already a section below.
-          Button("Suggested") { openRoute?.open(.communityDiscovery) }
+          // A word, not Search's magnifying glass, and the one place that finds communities: the
+          // section by topics below lists posts.
+          Button("Discover") { openRoute?.open(.communityDiscovery) }
             .secondaryToolbarTool()
             .accessibilityLabel(Text("Discover communities"))
             .accessibilityIdentifier("communities-discover")

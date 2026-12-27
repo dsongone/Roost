@@ -321,6 +321,10 @@ nonisolated enum ProfilePhotoEditorWork {
             }.accessibilityIdentifier("profile-photo-library")
             Button("Choose file", systemImage: "folder") { importing = true }
               .accessibilityIdentifier("profile-photo-file")
+          } footer: {
+            if session.source == nil {
+              Text("Choose a photo, then crop it here. Nothing changes on X until you save.")
+            }
           }.disabled(busy)
           if let source = session.source, let image = previews.image(for: source) {
             // The same direct crop as a list's banner; an avatar shows the circle it becomes.
@@ -341,7 +345,9 @@ nonisolated enum ProfilePhotoEditorWork {
             .disabled(busy)
           }
         }
-        .pageStatusBars(edge: .bottom) {
+        // Over the top edge, as in the profile editor: at the bottom the form's rows showed
+        // through the text.
+        .pageStatusBars(edge: .top) {
           status
         }
         .navigationTitle(

@@ -32,6 +32,13 @@
           else { return }
           notices.resultNotice = notice
         }
+        .onChange(of: features.actions.native.lastMuteChange) {
+          guard navigation.account == account, accountVisible,
+            let change = features.actions.native.lastMuteChange
+          else { return }
+          notices.resultNotice = PostResultNotice(
+            mute: change, owner: account, tab: navigation.selectedTab)
+        }
         .modifier(
           PostResultNoticeLifecycle(
             notices: notices, navigation: navigation, draftsPresented: router.browsingDrafts != nil)
@@ -107,9 +114,12 @@
           router.listMembershipUser = ListMembershipRequest(owner: account, user: user)
         },
         delete: { post in
-          await Self.deletePost(
+          let deleted = await Self.deletePost(
             post, account: account, navigation: navigation, deletion: features.actions.deletion,
             service: service, notices: notices)
+          // Drafts still listed it as posted, leading to an empty page.
+          if deleted, let id = post.id { await publishing?.forgetPublished(id, owner: account) }
+          return deleted
         })
     }
     func readingServices<Content: View>(_ content: Content) -> some View {

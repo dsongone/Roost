@@ -107,6 +107,15 @@ struct TimelineEmptyStateView: View {
     let failure: TimelineFailure?
     let entriesRemain: Bool
   }
+  private var emptyPeopleTitle: LocalizedStringKey {
+    guard query.timeline == .userDirectory else { return "No people to show" }
+    return switch query.child {
+    case UserDirectory.followers.rawValue: "No followers yet"
+    case UserDirectory.following.rawValue: "Not following anyone yet"
+    case UserDirectory.verified.rawValue: "No verified followers yet"
+    default: "No people to show"
+    }
+  }
   private var failureContent: some View {
     PageState(
       failure: failureTitle,
@@ -161,7 +170,7 @@ struct TimelineEmptyStateView: View {
     } else if query.timeline == .userDirectory || query.timeline == .listFollowers
       || query.timeline == .listMembers
     {
-      PageState(empty: Text("No people to show"), systemImage: "person.2")
+      PageState(empty: Text(emptyPeopleTitle), systemImage: "person.2")
     } else if query.timeline == .communityMembers {
       PageState(
         empty: Text(

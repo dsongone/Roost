@@ -45,6 +45,7 @@
       pageVisible: Bool,
       inlinePlaybackEnabled: Bool,
       managedConversationRoot: PostIdentity?,
+      focalAuthor: UserIdentity? = nil,
       pollPostRefresh: PollPostRefreshAction? = nil,
       replyOrderToken: String,
       dismissPage: @escaping @MainActor () -> Void
@@ -63,6 +64,7 @@
       var context = env.postContext
       context.rowState = rowState
       context.managedConversationRoot = managedConversationRoot
+      context.focalPostTranslation?.author = focalAuthor
       context.pollPostRefresh = pollPostRefresh
       context.dismissPage = dismissPage
       self.postContext = context

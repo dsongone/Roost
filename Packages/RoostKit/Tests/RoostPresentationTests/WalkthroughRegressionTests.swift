@@ -70,6 +70,68 @@ struct WalkthroughRegressionTests {
     }
   }
 
+  @Test func aTypedSearchComesBackFromItsFieldsUnchanged() throws {
+    let typed = "富士山 #photography from:nasa min_faves:500 since:2026-11-27 -rain"
+    let draft = SearchRefinement(typed: typed)
+    #expect(draft.term == "富士山" && draft.hashtags == "photography" && draft.exactPhrase.isEmpty)
+    #expect(draft.author == "nasa" && draft.minimumLikes == "500" && draft.excludedWords == "rain")
+    #expect(draft.sinceInput == "2026-11-27")
+    let query = try draft.query()
+    #expect(Set(query.split(separator: " ")) == Set(typed.split(separator: " ")))
+    // Something no field holds keeps the whole search as typed, rather than losing that part.
+    let kept = SearchRefinement(typed: "cats near:paris #photography")
+    #expect(kept.term == "cats near:paris #photography" && kept.hashtags.isEmpty)
+  }
+
+  @Test func anExcerptEndsInTheTextNotInEmptyLines() {
+    let text = AttributedString("  One.\n\nTwo.\nThree.\n\n")
+    #expect(String(text.excerpt().characters) == "One.\u{2028}\u{2028}Two.\u{2028}Three.")
+    #expect(
+      String(text.excerpt(joiningBlankLines: true).characters)
+        == "One.\u{2028}Two.\u{2028}Three.")
+    var linked = AttributedString("a\n\nlink")
+    let range = linked.range(of: "link")!
+    linked[range].link = URL(string: "https://x.com")
+    let kept = linked.excerpt()
+    #expect(kept[kept.range(of: "link")!].link != nil)
+    #expect(UserRowBio.preview(" ・ Photos\n\n   Tokyo ") == "・ Photos Tokyo")
+  }
+
+  @Test func anInvisibleNameGivesWayToTheUsername() {
+    func name(_ value: String?) -> String? {
+      TypeaheadUser(
+        id: UserIdentity(userID: "1"), name: value, username: "someone", mediaTagging: nil)?.name
+    }
+    for blank in [nil, "", "  ", "\u{3164}", "\u{200B}\u{200D}", "\u{2800}"] {
+      #expect(name(blank) == "someone")
+    }
+    #expect(name(" Ada ") == "Ada" && name("🌿") == "🌿")
+  }
+
+  @Test func howAnAccountConnectsReadsInTheReadersLanguage() {
+    let locale = Locale(identifier: "zh-Hans")
+    #expect(ProfileRegionFormat.source("United States App Store", locale: locale).contains("美国"))
+    #expect(ProfileRegionFormat.source("Japan Android App", locale: locale).contains("日本"))
+    #expect(ProfileRegionFormat.source("Something new", locale: locale) == "Something new")
+    #expect(ProfileRegionFormat.source(" App Store", locale: locale) == " App Store")
+  }
+
+  @Test func aConversationMuteSaysHowItWent() {
+    func kind(_ muted: Bool, _ outcome: PostActionOutcome) -> PostResultNotice.Kind {
+      PostResultNotice(mute: .init(muted: muted, outcome: outcome), owner: owner, tab: .home).kind
+    }
+    #expect(kind(true, .confirmed(.ack)) == .conversationMuted)
+    #expect(kind(false, .confirmed(.ack)) == .conversationUnmuted)
+    #expect(kind(true, .refused([])) == .conversationMuteFailed)
+    #expect(kind(true, .notSent(.offline)) == .conversationMuteFailed)
+    #expect(kind(true, .unknown) == .conversationMuteUnknown)
+  }
+
+  @Test func anEntityKeepsOneColour() {
+    #expect(EntityIcon.color("1471580197908586507") == EntityIcon.color("1471580197908586507"))
+    #expect(EntityIcon.color(nil) == nil && EntityIcon.color("") == nil)
+  }
+
   @Test func aRefusedSearchNamesItsField() {
     var draft = SearchRefinement(term: "fine")
     draft.excludedWords = "bad\"quote"

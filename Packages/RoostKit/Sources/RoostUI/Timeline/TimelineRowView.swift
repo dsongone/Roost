@@ -37,6 +37,7 @@ struct TimelineRowView: View, Equatable {
   let reveal: (String) -> Void
   let openMedia: (PostRowModel, Media, GalleryZoomOrigin?, MediaPlaybackPlacement?, Bool) -> Void
   @Environment(\.openRoute) private var openRoute
+  @Environment(\.readingServices.notificationAttention) private var notificationAttention
   @Environment(\.dynamicTypeSize) private var dynamicType
   @Environment(\.readingDisplay.density) private var density
   @Environment(\.readingDisplay.typography) private var typography
@@ -185,35 +186,45 @@ struct TimelineRowView: View, Equatable {
         && {
           if case .gap = row.children[index - 1].content { true } else { false }
         }()
-      VStack(alignment: .leading, spacing: layout.moduleSpacing) {
+      VStack(alignment: .leading, spacing: 0) {
         if row.dividesRow(before: index) {
-          // Accounts in one module are rows of their own, divided by the row hairline.
+          // Accounts in one module are rows of their own, divided by the row hairline. Its two
+          // paddings add up to more than nothing: a hairline cannot give away height it lacks.
           UserRowDivider().padding(.horizontal, -ReadingStyle.pageInset)
+            .padding(.bottom, layout.rowTop)
             .padding(.top, layout.rowBottom - layout.moduleSpacing)
-            .padding(.bottom, layout.rowTop - layout.moduleSpacing)
         }
-        if childPostSection != .articleTail {
-          if showsWindowGaps, row.windowGaps.contains(child.id) {
-            TimelineWindowGapView(
-              canReadEarlier: canReadEarlier, isLoading: windowLoading,
-              load: { if ownsPage { model.loadWindow() } })
-          } else if connection.hasGapAbove, !previousIsGap, let target = connection.threadTarget {
-            TimelineConversationGapCueView(target: target) { postID in
-              if ownsPage { openRoute?.open(.post(postID)) }
+        VStack(alignment: .leading, spacing: layout.moduleSpacing) {
+          if childPostSection != .articleTail {
+            if showsWindowGaps, row.windowGaps.contains(child.id) {
+              TimelineWindowGapView(
+                canReadEarlier: canReadEarlier, isLoading: windowLoading,
+                load: { if ownsPage { model.loadWindow() } })
+            } else if connection.hasGapAbove, !previousIsGap, let target = connection.threadTarget {
+              TimelineConversationGapCueView(target: target) { postID in
+                if ownsPage { openRoute?.open(.post(postID)) }
+              }
             }
           }
+          childView(
+            child.content,
+            childIndex: index,
+            occurrence: rendered.occurrence,
+            entry: row.id, child: child.id,
+            rowStateItem: rendered.id == .focal
+              ? .focal(query, account) : .entry(row.id, child: child.id),
+            renderingID: renderingID, unread: marksNew,
+            scope: scope, connection: connection, postSection: childPostSection)
         }
-        childView(
-          child.content,
-          childIndex: index,
-          occurrence: rendered.occurrence,
-          entry: row.id, child: child.id,
-          rowStateItem: rendered.id == .focal
-            ? .focal(query, account) : .entry(row.id, child: child.id),
-          renderingID: renderingID, unread: row.unread,
-          scope: scope, connection: connection, postSection: childPostSection)
       }
     }
+  }
+  /// X's unread flag, for what was not already read here on an earlier visit.
+  private var marksNew: Bool? {
+    guard row.unread == true, let tab = NotificationTab(query: query), let notificationAttention
+    else { return row.unread }
+    let sources = row.notificationSources.isEmpty ? [row.id.entryID] : row.notificationSources
+    return notificationAttention.marksNew(sources, in: tab)
   }
   @ViewBuilder private func childView(
     _ content: TimelineRowContent, childIndex: Int, occurrence: OccurrenceIdentity?,
@@ -278,7 +289,8 @@ struct TimelineRowView: View, Equatable {
         // standing in for the spacing; the row's hairline then closes the post.
         VStack(alignment: .leading, spacing: 0) {
           cell
-          FocalReplyOrderControl()
+          // With no reply there is nothing to order.
+          if post.counts[.replies] != 0 { FocalReplyOrderControl() }
         }
       } else {
         cell
@@ -320,7 +332,7 @@ struct TimelineRowView: View, Equatable {
       HStack(alignment: .center, spacing: ReadingStyle.columnSpacing) {
         RouteLink(.list(list.id)) {
           entityRowLayout(centered: list.description == nil).callAsFunction {
-            entityIcon("list.bullet")
+            entityIcon("list.bullet", seed: list.id)
             VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
               HStack(spacing: ReadingStyle.componentSpacing) {
                 Text(list.name).font(typography.name).lineLimit(1)
@@ -330,7 +342,7 @@ struct TimelineRowView: View, Equatable {
                 }
               }
               if let description = list.description {
-                Text(description).font(typography.metadata).lineLimit(2)
+                Text(UserRowBio.preview(description)).font(typography.metadata).lineLimit(2)
               }
               let metadataLayout =
                 dynamicType.isAccessibilitySize
@@ -366,7 +378,7 @@ struct TimelineRowView: View, Equatable {
           centered: query.timeline == .communities || community.description == nil
         ).callAsFunction {
           entityIcon(
-            "person.3.fill",
+            "person.3.fill", seed: community.id,
             picture: EntityPicture(
               url: community.banner, owner: account, images: images, environment: environment))
           VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
@@ -377,7 +389,7 @@ struct TimelineRowView: View, Equatable {
             }
             // Suggested communities say what they are about; joined ones are already known.
             if query.timeline != .communities, let description = community.description {
-              Text(description).font(typography.metadata).lineLimit(2)
+              Text(UserRowBio.preview(description)).font(typography.metadata).lineLimit(2)
             }
           }
         }.fullWidthTapTarget()
@@ -560,7 +572,8 @@ struct TimelineRowView: View, Equatable {
       if let context = notification.contextText {
         Text(
           notificationLabel(
-            context, ownsLink: notification.target != nil || notification.url != nil)
+            context.excerpt(joiningBlankLines: true),
+            ownsLink: notification.target != nil || notification.url != nil)
         )
         .font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
         .accessibilityIdentifier("notification-post-context")
@@ -590,8 +603,10 @@ struct TimelineRowView: View, Equatable {
   }
 
   /// A list's or community's symbol, as round as an avatar and growing with the text.
-  private func entityIcon(_ symbol: String, picture: EntityPicture? = nil) -> some View {
-    EntityIcon(symbol: symbol, size: min(entityIconSize, 64), picture: picture)
+  private func entityIcon(_ symbol: String, seed: String, picture: EntityPicture? = nil)
+    -> some View
+  {
+    EntityIcon(symbol: symbol, size: min(entityIconSize, 64), picture: picture, seed: seed)
   }
 
   /// The visible avatar keeps its size in the grid; its link answers taps across 44 pt.

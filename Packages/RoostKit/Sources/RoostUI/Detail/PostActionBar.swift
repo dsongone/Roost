@@ -232,6 +232,11 @@ struct PostActionBar: View {
   ) -> some View {
     ZStack(alignment: alignment.frameAlignment) {
       switch action {
+      case .replyInteractive(_, let count) where mode == .preview:
+        // Nothing to tap: a plain button would fade by itself while off, unlike the actions
+        // beside it.
+        actionLabel(count, systemImage: "bubble.left", alignment: alignment, short: short)
+          .accessibilityLabel(Text("Reply"))
       case .replyInteractive(let id, let count):
         replyButton(id: id, count: count, alignment: alignment, short: short)
       case .replyCount(let count):
@@ -256,7 +261,6 @@ struct PostActionBar: View {
     id: PostIdentity, count: Int?, alignment: PostActionAlignment, short: Bool
   ) -> some View {
     Button {
-      guard mode == .interactive else { return }
       compose?.open(
         .reply(id),
         ComposeContext(post))

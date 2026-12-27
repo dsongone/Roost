@@ -23,6 +23,22 @@ nonisolated enum ProfileRegionFormat {
     else { return value }
     return locale.localizedString(forRegionCode: region.identifier) ?? value
   }
+  /// How the account connects, which X writes in English as a region's store ("United States
+  /// App Store") or a client's name; anything else shows as X wrote it.
+  static func source(_ value: String, locale: Locale = .current) -> String {
+    let input = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    func region(before suffix: String) -> String? {
+      guard input.count > suffix.count, input.hasSuffix(suffix) else { return nil }
+      return name(String(input.dropLast(suffix.count)), locale: locale)
+    }
+    if let region = region(before: " App Store") {
+      return String(localized: "App Store (\(region))")
+    }
+    if let region = region(before: " Android App") {
+      return String(localized: "Android app (\(region))")
+    }
+    return input == "Web" ? String(localized: "Web") : value
+  }
 }
 
 /// A preview count never substitutes for X's explicit total.

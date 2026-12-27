@@ -16,6 +16,8 @@ final class NotificationAttention {
     let unread: Set<String>
   }
   private var tabs: [NotificationTab: Attention] = [:]
+  /// What had been read here when the shown visit to each tab began.
+  private var seenBefore: [NotificationTab: NotificationViews] = [:]
   init(owner: AccountRef) { self.owner = owner }
   func update(_ state: TimelineState?, owner: AccountRef) {
     guard self.owner == owner, let state, state.query.account == owner.id,
@@ -33,6 +35,19 @@ final class NotificationAttention {
     guard let unread = tabs[tab]?.unread, !unread.isEmpty else { return false }
     let viewed = preferences.notificationViews(for: tab)
     return unread.contains { !viewed.contains($0) }
+  }
+  /// The page opens or is returned to. Rows read before now lose their dot; those that first
+  /// show during this visit keep it, so the dot says what is new since last time. X's own
+  /// unread flag never clears here, as Roost does not tell X what was read.
+  func beginVisit(_ tab: NotificationTab, preferences: PreferencesModel?) {
+    guard let preferences, preferences.account == owner else { return }
+    let seen = preferences.notificationViews(for: tab)
+    if seenBefore[tab] != seen { seenBefore[tab] = seen }
+  }
+  /// Whether an unread row, which may stand for several notifications, is new in this visit.
+  func marksNew(_ ids: [String], in tab: NotificationTab) -> Bool {
+    guard let seen = seenBefore[tab] else { return true }
+    return ids.contains { !seen.contains($0) }
   }
   /// Reads only the per-tab boolean so views that show a badge invalidate only when it flips.
   func hasNew(for tab: NotificationTab = .all) -> Bool {

@@ -709,14 +709,14 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
       if composer.offersScheduling || composer.scheduleDate != nil {
         // The date, time zone and what stops scheduling come in with the switch.
         Toggle(
-          "Schedule",
           isOn: Binding(
             get: { composer.scheduleDate != nil },
             set: { composer.setScheduling($0) }
           ).animation(ReadingStyle.motion(reduced: reduceMotion))
-        ).disabled(composer.mediaIntentLocked || model.busy)
-          .frame(minHeight: ReadingStyle.minimumTap)
-          .accessibilityIdentifier("composer-schedule")
+        ) { Text("Schedule").dimsWhenDisabled() }
+        .disabled(composer.mediaIntentLocked || model.busy)
+        .frame(minHeight: ReadingStyle.minimumTap)
+        .accessibilityIdentifier("composer-schedule")
       }
     }
   }

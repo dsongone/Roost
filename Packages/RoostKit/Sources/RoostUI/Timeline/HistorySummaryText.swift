@@ -54,15 +54,18 @@ struct HistorySummaryText: View {
       ? nil
       : HistoryTranslationLookup(entry: entry, account: account, settings: policy)
     let translated = result?.lookup == lookup ? result?.text : nil
+    let bilingual = services.preferences?.translationDisplayMode == .bilingual
     VStack(alignment: .leading, spacing: ReadingStyle.inlineGap) {
-      if translated == nil || services.preferences?.translationDisplayMode == .bilingual {
-        summary(original)
-      }
+      if translated == nil || bilingual { summary(original) }
       if let translated {
+        // The bar tells the translation from the original above it; alone, the translation
+        // starts at the same edge as every other row.
         summary(translated)
-          .padding(.leading, ReadingStyle.inlineGap)
+          .padding(.leading, bilingual ? ReadingStyle.inlineGap : 0)
           .overlay(alignment: .leading) {
-            Capsule().fill(.tertiary).frame(width: PostRowMetrics.bilingualBarWidth)
+            if bilingual {
+              Capsule().fill(.tertiary).frame(width: PostRowMetrics.bilingualBarWidth)
+            }
           }
       }
     }

@@ -357,6 +357,8 @@ final class GalleryPresentationBridge {
       .environment(\.timelinePageVisible, env.timelinePageVisible)
       .environment(\.timelineOverlayPresented, env.timelineOverlayPresented)
       .environment(\.networkPath, env.networkPath)
+      // A hosting controller of its own starts at `.background`, where no video plays.
+      .environment(\.scenePhase, env.scenePhase)
       .environment(\.openURL, env.openURL)
       .environment(\.locale, environmentBox.locale)
       .tint(env.tint)

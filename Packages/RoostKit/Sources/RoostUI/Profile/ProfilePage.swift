@@ -111,8 +111,9 @@ struct ProfilePage: View {
   }
 
   /// The sections, then what orders or lays out the shown one at the row's trailing end, so the
-  /// list starts right under them. A section with neither gives the segments the whole row
-  /// rather than an empty slot. Accessibility sizes stack the two.
+  /// list starts right under them. The menus' place stays when a section has neither: segments
+  /// that widen as they are tapped put another section under the next tap. Accessibility sizes
+  /// stack the two.
   @ViewBuilder private func controls(for feed: ProfileSection) -> some View {
     if dynamicType.isAccessibilitySize {
       VStack(alignment: .leading, spacing: 8) {
@@ -126,10 +127,17 @@ struct ProfilePage: View {
     } else {
       HStack(alignment: .center, spacing: 12) {
         picker.categoryPickerStyle().accessibilityIdentifier("profile-sections")
-        switch feed {
-        case .posts: sortMenu
-        case .media: mediaMenu
-        default: EmptyView()
+        ZStack(alignment: .trailing) {
+          // The widest value either menu can show sets the width for them all.
+          ForEach(["Latest", "Popular", "Photos", "Videos"], id: \.self) { value in
+            MenuValueLabel { Text(LocalizedStringKey(value)) }.font(.subheadline).fixedSize()
+          }
+          .hidden().accessibilityHidden(true)
+          switch feed {
+          case .posts: sortMenu
+          case .media: mediaMenu
+          default: EmptyView()
+          }
         }
       }
     }

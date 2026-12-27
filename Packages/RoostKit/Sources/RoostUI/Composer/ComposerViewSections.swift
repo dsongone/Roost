@@ -359,6 +359,7 @@
           } value: {
             Text(Self.title(model.options.reply))
           }
+          .dimsWhenDisabled()
         }
         .disabled(!model.canChangeReplyAudience)
         .accessibilityIdentifier("composer-reply-audience")
@@ -370,18 +371,16 @@
         EmptyView()
       }
       Toggle(
-        "Made with AI",
         isOn: Binding(
           get: { model.options.madeWithAI }, set: { model.setMadeWithAI($0) })
-      )
+      ) { Text("Made with AI").dimsWhenDisabled() }
       .disabled(!model.canChangeDisclosures)
       .frame(minHeight: ReadingStyle.minimumTap)
       .accessibilityIdentifier("composer-disclosure-ai")
       Toggle(
-        "Paid partnership",
         isOn: Binding(
           get: { model.options.paidPartnership }, set: { model.setPaidPartnership($0) })
-      )
+      ) { Text("Paid partnership").dimsWhenDisabled() }
       .disabled(!model.canChangeDisclosures)
       .frame(minHeight: ReadingStyle.minimumTap)
       .accessibilityIdentifier("composer-disclosure-paid")
