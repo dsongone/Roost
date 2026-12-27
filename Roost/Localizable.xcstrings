@@ -18570,6 +18570,22 @@
         }
       }
     },
+    "Posts an author adds to their own thread follow Timeline posts, not Replies.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posts an author adds to their own thread follow Timeline posts, not Replies."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作者在自己的连续帖里续写的帖子跟随“时间线帖子”，不算回复。"
+          }
+        }
+      }
+    },
     "Posts from": {
       "localizations": {
         "en": {

@@ -231,8 +231,12 @@ struct TranslationServiceEditorView: View {
       }
       .accessibilityIdentifier("translation-editor-kind")
 
-      TextField("Service name", text: $name)
+      TitledField("Service name") {
+        TextField(
+          "Service name", text: $name, prompt: Text(verbatim: providerKindTitle(kind))
+        )
         .accessibilityIdentifier("translation-editor-name")
+      }
 
       if kind == .deepL {
         Picker("DeepL endpoint", selection: $deepLPreset) {
@@ -249,37 +253,46 @@ struct TranslationServiceEditorView: View {
         .accessibilityIdentifier("translation-editor-deepl-preset")
       }
 
-      TextField("API base URL", text: $baseURL)
-        #if os(iOS)
-          .keyboardType(.URL)
-          .textInputAutocapitalization(.never)
-        #endif
-        .autocorrectionDisabled()
-        .onChange(of: baseURL) { _, value in
-          if kind == .deepL {
-            let matched = DeepLEndpointPreset.matching(baseURL: value)
-            if matched != deepLPreset { deepLPreset = matched }
-          }
-          translation.resetTestState()
-        }
-        .accessibilityIdentifier("translation-editor-url")
-
-      if kind.requiresModel {
-        TextField("Model", text: $model)
+      TitledField("API base URL") {
+        TextField("API base URL", text: $baseURL, prompt: Text(verbatim: "https://"))
           #if os(iOS)
+            .keyboardType(.URL)
             .textInputAutocapitalization(.never)
           #endif
           .autocorrectionDisabled()
-          .accessibilityIdentifier("translation-editor-model")
+          .onChange(of: baseURL) { _, value in
+            if kind == .deepL {
+              let matched = DeepLEndpointPreset.matching(baseURL: value)
+              if matched != deepLPreset { deepLPreset = matched }
+            }
+            translation.resetTestState()
+          }
+          .accessibilityIdentifier("translation-editor-url")
+      }
+
+      if kind.requiresModel {
+        TitledField("Model") {
+          TextField("Model", text: $model, prompt: Text(verbatim: "model-name"))
+            #if os(iOS)
+              .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
+            .accessibilityIdentifier("translation-editor-model")
+        }
       }
 
       if kind == .anthropic {
-        TextField("Inference region (optional)", text: $anthropicInferenceGeo)
+        TitledField("Inference region (optional)") {
+          TextField(
+            "Inference region (optional)", text: $anthropicInferenceGeo,
+            prompt: Text(verbatim: "us")
+          )
           #if os(iOS)
             .textInputAutocapitalization(.never)
           #endif
           .autocorrectionDisabled()
           .accessibilityIdentifier("translation-editor-inference-geo")
+        }
       }
 
       if kind == .deepL {

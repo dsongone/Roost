@@ -295,34 +295,41 @@ struct TranslationSettingsView: View {
     } header: {
       Text("Automatic translation")
     } footer: {
-      if preferences.translationDisplayMode == .original {
-        Text(
-          "Display mode is set to Original only, so posts stay in their original language until you tap Show translation."
-        )
-      } else if preferences.automaticTranslation && preferences.translateAhead {
-        Text(
-          "Roost translates up to 5 upcoming posts or replies, including their quotes, or 3 article paragraphs. Cloud services may charge for content you skip."
-        )
-      } else {
-        Text(
-          "Applies to visible posts, replies, and quoted posts when the app is active. Tap Show original to switch back."
-        )
-      }
-      if preferences.automaticTranslation && preferences.autoTranslateArticles
-        && preferences.translationDisplayMode != .original
-      {
-        if !translation.articleServiceReady {
-          Text("Article translation is paused. Check the API key and destination authorization.")
-        } else if let service = translation.configuration.service(
-          forProviderKey: translation.configuration.articleProviderKey
-        ) {
+      SettingsFooterLines {
+        if preferences.translationDisplayMode == .original {
           Text(
-            "Article text is sent to \(service.displayName) in batches as you read. Charges may apply."
+            "Display mode is set to Original only, so posts stay in their original language until you tap Show translation."
+          )
+        } else if preferences.automaticTranslation && preferences.translateAhead {
+          Text(
+            "Roost translates up to 5 upcoming posts or replies, including their quotes, or 3 article paragraphs. Cloud services may charge for content you skip."
           )
         } else {
           Text(
-            "Article paragraphs are translated on this device using installed Apple languages. Missing language pairs keep the original text."
+            "Applies to visible posts, replies, and quoted posts when the app is active. Tap Show original to switch back."
           )
+        }
+        if preferences.automaticTranslation, !preferences.autoTranslateReplies,
+          preferences.autoTranslateTimelinePosts, preferences.translationDisplayMode != .original
+        {
+          Text("Posts an author adds to their own thread follow Timeline posts, not Replies.")
+        }
+        if preferences.automaticTranslation && preferences.autoTranslateArticles
+          && preferences.translationDisplayMode != .original
+        {
+          if !translation.articleServiceReady {
+            Text("Article translation is paused. Check the API key and destination authorization.")
+          } else if let service = translation.configuration.service(
+            forProviderKey: translation.configuration.articleProviderKey
+          ) {
+            Text(
+              "Article text is sent to \(service.displayName) in batches as you read. Charges may apply."
+            )
+          } else {
+            Text(
+              "Article paragraphs are translated on this device using installed Apple languages. Missing language pairs keep the original text."
+            )
+          }
         }
       }
     }
@@ -357,12 +364,14 @@ struct TranslationSettingsView: View {
     } header: {
       Text("On-device cache")
     } footer: {
-      Text(
-        "Translations are cached on this device per account, post version, language, and service configuration."
-      )
-      Text(
-        "Reading history only shows matching translations from this device. It never requests new ones."
-      )
+      SettingsFooterLines {
+        Text(
+          "Translations are cached on this device per account, post version, language, and service configuration."
+        )
+        Text(
+          "Reading history only shows matching translations from this device. It never requests new ones."
+        )
+      }
     }
   }
 

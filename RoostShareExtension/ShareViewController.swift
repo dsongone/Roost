@@ -55,7 +55,8 @@ struct ShareView: View {
               .accessibilityIdentifier("share-cancel")
           }
           ToolbarItem(placement: .confirmationAction) {
-            Button("Save") { model.save() }
+            // The app's prominent confirm button (`ModalConfirmButton`).
+            Button("Save", role: .confirm) { model.save() }
               .disabled(!model.canSave)
               .accessibilityIdentifier("share-save")
           }

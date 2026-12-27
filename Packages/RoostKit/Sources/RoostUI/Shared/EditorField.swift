@@ -36,3 +36,21 @@ struct EditorField<Input: View>: View {
     .padding(.vertical, ReadingStyle.lineGap)
   }
 }
+
+/// One text field of a form row, named above itself like an editor's: a prompt alone names the
+/// field only until something is typed in it.
+struct TitledField<Input: View>: View {
+  let title: LocalizedStringKey
+  @ViewBuilder let input: Input
+  init(_ title: LocalizedStringKey, @ViewBuilder input: () -> Input) {
+    self.title = title
+    self.input = input()
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
+      Text(title).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+      input
+    }
+    .padding(.vertical, ReadingStyle.lineGap)
+  }
+}

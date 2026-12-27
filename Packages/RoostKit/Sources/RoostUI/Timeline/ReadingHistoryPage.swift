@@ -72,12 +72,14 @@ struct ReadingHistoryView: View {
       }
       Section {
       } footer: {
-        Text(
-          "Posts visible for at least one second are recorded on this device. Search covers saved text and authors. Older records may have no saved summary."
-        )
-        Text(
-          "History is separate from cached pages. Clearing it removes local summaries and leaves saved drafts and posts on X unchanged. Up to 10,000 posts are kept per account."
-        )
+        SettingsFooterLines {
+          Text(
+            "Posts visible for at least one second are recorded on this device. Search covers saved text and authors. Older records may have no saved summary."
+          )
+          Text(
+            "History is separate from cached pages. Clearing it removes local summaries and leaves saved drafts and posts on X unchanged. Up to 10,000 posts are kept per account."
+          )
+        }
       }
     }
     .groupedReadingColumn()

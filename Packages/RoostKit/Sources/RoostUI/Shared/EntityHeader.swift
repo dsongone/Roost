@@ -28,8 +28,8 @@ nonisolated enum EntityHeaderMetrics {
 /// picture (an avatar, or the entity's symbol) with the page's actions at the end of its row;
 /// the name and the handle or owner; then the page's own details (description, facts, counts,
 /// statuses). Over a banner the picture rises by half its height inside a ring of page colour.
-/// A landscape phone puts the name and actions beside the picture, so the first screen ends
-/// with them in view; accessibility sizes stack everything at the column's leading edge.
+/// A landscape phone puts the name and actions beside the picture, under any banner, so the first
+/// screen ends with them in view; accessibility sizes stack everything at the column's leading edge.
 struct EntityHeader<Picture: View, Actions: View, Identity: View, Details: View>: View {
   var banner: EntityBanner? = nil
   /// The picture's diameter, which sets how far it rises over a banner.
@@ -53,6 +53,20 @@ struct EntityHeader<Picture: View, Actions: View, Identity: View, Details: View>
         framedPicture.padding(.top, overlap)
         identity
         leadingActions
+      } else if verticalSizeClass == .compact, banner != nil {
+        // Only the picture rises over the banner; the name and the actions start under it, where
+        // the page's own colour is behind them.
+        HStack(alignment: .top, spacing: ReadingStyle.cardInset) {
+          framedPicture
+          Group {
+            VStack(alignment: .leading, spacing: ReadingStyle.lineGap) { identity }
+            Spacer(minLength: ReadingStyle.columnSpacing)
+            HStack(spacing: ReadingStyle.columnSpacing) { actions(true) }
+              .controlSize(.regular).buttonBorderShape(.capsule)
+          }
+          .padding(.top, -overlap)
+        }
+        .padding(.top, overlap)
       } else if verticalSizeClass == .compact {
         HStack(alignment: .center, spacing: ReadingStyle.cardInset) {
           framedPicture
@@ -61,7 +75,6 @@ struct EntityHeader<Picture: View, Actions: View, Identity: View, Details: View>
             leadingActions
           }
         }
-        .padding(.top, overlap)
       } else {
         // As on X, the actions end the picture's row instead of taking a row of their own.
         HStack(alignment: .bottom, spacing: ReadingStyle.columnSpacing) {

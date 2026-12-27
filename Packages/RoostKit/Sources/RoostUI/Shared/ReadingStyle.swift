@@ -675,10 +675,13 @@ private struct Hairline<S: InsettableShape>: ViewModifier {
 /// size; otherwise, and always at accessibility sizes, the fallback (a current-value menu).
 /// `ViewThatFits` measures the segments at their ideal width and then gives them the whole row.
 private struct CategoryPickerStyle: ViewModifier {
+  private static let menuInset: CGFloat = 16
   @Environment(\.dynamicTypeSize) private var dynamicType
   func body(content: Content) -> some View {
     if dynamicType.isAccessibilitySize {
-      content.pickerStyle(.menu)
+      // The system gives the menu its own padding, which would set its title in from
+      // everything else in the column.
+      content.pickerStyle(.menu).padding(.leading, -Self.menuInset)
     } else {
       ViewThatFits(in: .horizontal) {
         content.pickerStyle(.segmented)

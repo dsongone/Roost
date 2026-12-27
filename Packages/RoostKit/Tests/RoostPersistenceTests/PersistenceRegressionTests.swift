@@ -91,6 +91,45 @@ struct PersistenceRegressionTests {
     ])
   }
 
+  /// Each update of the app gives its data a container of a new name; the paths of the old ones
+  /// leave the manifest at the next registration, and what still exists or is elsewhere stays.
+  @Test func rootsOfContainersThatAreGoneLeaveTheManifest() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let containers = dir.appendingPathComponent("Containers/Data/Application", isDirectory: true)
+    func support(_ id: UUID) -> URL {
+      containers.appendingPathComponent(id.uuidString + "/Library/Roost", isDirectory: true)
+    }
+    let (current, kept, gone) = (UUID(), UUID(), UUID())
+    for id in [current, kept] {
+      try FileManager.default.createDirectory(at: support(id), withIntermediateDirectories: true)
+    }
+    let elsewhere = dir.appendingPathComponent("missing-elsewhere", isDirectory: true)
+    let manifest = dir.appendingPathComponent("roots.json")
+    let old = [support(kept), support(gone), elsewhere].map(\.path)
+    let token = UUID()
+    let stored: [String: Any] = [
+      "receiptRoots": old, "cacheRoots": old, "committedTokens": [token.uuidString],
+    ]
+    try JSONSerialization.data(withJSONObject: stored).write(to: manifest)
+
+    let root = try ApplicationSupportRoot.temporaryForTesting(support(current))
+    for _ in 0..<2 {
+      try AdditionalRootManifest.registerTransactional(
+        receiptRoot: root, cacheRoot: support(current),
+        durableReceipts: DurableAccountReceipts(root: root),
+        serviceManifestURL: manifest, serviceAllowTemporaryForTesting: true)
+      let loaded = try AdditionalRootManifest.loadServiceRootsStrict(
+        manifestURL: manifest, allowTemporaryForTesting: true)
+      let names = Set(loaded.receiptRoots.map(\.url.path))
+      #expect(names.count == 3 && loaded.cacheRoots.count == 3)
+      #expect(!names.contains { $0.contains(gone.uuidString) })
+      #expect(names.contains { $0.contains(kept.uuidString) })
+    }
+    // A write interrupted before this version is still recognised by its token.
+    #expect(try String(contentsOf: manifest, encoding: .utf8).contains(token.uuidString))
+  }
+
   // MARK: - P01-01: ListBannerFiles removal across roots, restart, fencing & symlink safety
 
   @Test func listBannerRemovalClearsTemporaryFilesAcrossRootsAndAfterRestart() throws {

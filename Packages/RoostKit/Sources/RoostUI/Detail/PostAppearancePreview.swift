@@ -87,17 +87,23 @@ struct AppearanceSettingsForm<Content: View>: View {
       .pageStatusBars(edge: .top) {
         if pinned {
           PostAppearancePreview(preferences: preferences).readingColumn()
-            // The hard edge lightens a page of its own colour into a band, so Dim and Paper
-            // draw the page itself behind the post, closed by the hairline a post ends with.
-            .background {
-              if let background { background.ignoresSafeArea(edges: .top) }
-            }
-            .overlay(alignment: .bottom) { if background != nil { Divider() } }
+            // The hard scroll edge would lighten this part of the page into a band, so the
+            // page's own colour goes behind the post, closed by the hairline a post ends with.
+            .background { page.ignoresSafeArea(edges: .top) }
+            .overlay(alignment: .bottom) { Divider() }
         }
       }
       .topBarScrollEdge(pinned)
-      .scrollEdgeEffectHidden(pinned && background != nil, for: .top)
+      .scrollEdgeEffectHidden(pinned, for: .top)
     }
+  }
+
+  private var page: Color {
+    #if canImport(UIKit)
+      background ?? Color(uiColor: .systemGroupedBackground)
+    #else
+      background ?? .clear
+    #endif
   }
 
   /// The post starts where the settings rows' text starts; its own row padding is the only

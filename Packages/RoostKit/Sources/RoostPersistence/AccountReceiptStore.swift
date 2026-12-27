@@ -122,12 +122,14 @@ package enum AdditionalRootManifest {
         let validatedCache = try validateCacheRoot(cacheRoot)
         let loadedService = try loadServiceRootsLocked(
           manifestURL: serviceManifestURL,
-          allowTemporaryForTesting: serviceAllowTemporaryForTesting)
+          allowTemporaryForTesting: serviceAllowTemporaryForTesting,
+          leavingOutContainersBefore: validatedReceipt.url.path)
         var receipts = loadedService.roots.receiptRoots
         var caches = loadedService.roots.cacheRoots
         let addedReceipt = receipts.insert(validatedReceipt).inserted
         let addedCache = caches.insert(validatedCache).inserted
-        serviceNeedsWrite = addedReceipt || addedCache || fenceNeedsWrite
+        serviceNeedsWrite =
+          addedReceipt || addedCache || fenceNeedsWrite || loadedService.leftOutSome
         if serviceNeedsWrite {
           var tokens = loadedService.committedTokens
           if fenceNeedsWrite {
@@ -268,16 +270,30 @@ package enum AdditionalRootManifest {
   }
 
   private static func loadServiceRootsLocked(
-    manifestURL: URL, allowTemporaryForTesting: Bool
-  ) throws -> (roots: LoadedServiceRoots, committedTokens: [UUID]) {
+    manifestURL: URL, allowTemporaryForTesting: Bool,
+    leavingOutContainersBefore currentPath: String? = nil
+  ) throws -> (roots: LoadedServiceRoots, committedTokens: [UUID], leftOutSome: Bool) {
     guard let data = try readRawRegularFileIfPresent(manifestURL) else {
-      return (LoadedServiceRoots(receiptRoots: [], cacheRoots: []), [])
+      return (LoadedServiceRoots(receiptRoots: [], cacheRoots: []), [], false)
     }
-    let record: ServiceRootsRecord
+    var record: ServiceRootsRecord
     do {
       record = try JSONDecoder().decode(ServiceRootsRecord.self, from: data)
     } catch {
       throw ReceiptStoreError.corrupt
+    }
+    var leftOutSome = false
+    if let currentPath {
+      let gone = goneContainers(in: record.receiptRoots + record.cacheRoots, current: currentPath)
+      if !gone.isEmpty {
+        func kept(_ paths: [String]) -> [String] {
+          paths.filter { path in container(of: path).map { !gone.contains($0) } ?? true }
+        }
+        record = ServiceRootsRecord(
+          receiptRoots: kept(record.receiptRoots), cacheRoots: kept(record.cacheRoots),
+          committedTokens: record.committedTokens)
+        leftOutSome = true
+      }
     }
     var receipts: Set<ApplicationSupportRoot> = []
     for path in record.receiptRoots {
@@ -294,8 +310,32 @@ package enum AdditionalRootManifest {
     }
     return (
       LoadedServiceRoots(receiptRoots: receipts, cacheRoots: caches),
-      record.committedTokens ?? []
+      record.committedTokens ?? [], leftOutSome
     )
+  }
+
+  /// The app's data container a path is in, such as `…/Containers/Data/Application/<UUID>`.
+  private static func container(of path: String) -> String? {
+    let marker = "/Containers/Data/Application/"
+    guard let range = path.range(of: marker) else { return nil }
+    let id = path[range.upperBound...].prefix { $0 != "/" }
+    guard UUID(uuidString: String(id)) != nil else { return nil }
+    return String(path[..<range.upperBound]) + id
+  }
+
+  /// iOS moves the app's data to a container of a new name when it is updated or installed
+  /// again, so every version added one more path here that no longer exists, and each launch
+  /// checked them all. Only containers beside the current one that cannot be found are named.
+  private static func goneContainers(in paths: [String], current: String) -> Set<String> {
+    guard let own = container(of: current) else { return [] }
+    let parent = (own as NSString).deletingLastPathComponent
+    return Set(paths.compactMap(container(of:))).filter { other in
+      guard other != own, (other as NSString).deletingLastPathComponent == parent else {
+        return false
+      }
+      var st = stat()
+      return unsafe lstat(other, &st) != 0
+    }
   }
 
   private static func validateReceiptRoot(
