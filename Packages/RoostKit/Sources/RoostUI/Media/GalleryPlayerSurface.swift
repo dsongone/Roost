@@ -7,6 +7,8 @@
   /// UIKit owns the transport controls and PiP presentation; the gallery owns its lifetime.
   @MainActor struct GalleryPlayerSurface: UIViewControllerRepresentable {
     let model: GalleryPlaybackModel
+    /// A video, unlike a GIF, plays faster while a finger rests on it.
+    let holdsForSpeed: Bool
 
     func makeCoordinator() -> Coordinator {
       Coordinator(model: model, token: model.generation)
@@ -20,6 +22,7 @@
       controller.player = model.player
       controller.allowsPictureInPicturePlayback = model.allowsPictureInPicture
       context.coordinator.observe(controller)
+      if holdsForSpeed { context.coordinator.addSpeedHold(to: controller.view) }
       return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
@@ -42,12 +45,52 @@
       coordinator.model.stop(ifGeneration: coordinator.token)
     }
 
-    @MainActor final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+    @MainActor
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate,
+      UIGestureRecognizerDelegate
+    {
       let model: GalleryPlaybackModel
       let token: UUID
       private var observation: NSKeyValueObservation?
       private var active = true
       private var restoreTasks: [UUID: Task<Void, Never>] = [:]
+      private var holdStart: CGFloat = 0
+      /// A long press that only watches the touches. A SwiftUI gesture around the player, even a
+      /// simultaneous one, keeps every button of the system controls from acting on a tap.
+      func addSpeedHold(to view: UIView) {
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(speedHold))
+        hold.minimumPressDuration = 0.35
+        hold.cancelsTouchesInView = false
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
+      }
+      @objc private func speedHold(_ recognizer: UILongPressGestureRecognizer) {
+        // Measured in the window: the page itself may move under the finger.
+        let x = recognizer.location(in: nil).x
+        switch recognizer.state {
+        case .began:
+          holdStart = x
+          model.beginHoldPlaybackRate()
+        case .changed: model.updateHoldPlaybackRate(horizontalTranslation: x - holdStart)
+        case .ended, .cancelled, .failed: model.endHoldPlaybackRate()
+        default: break
+        }
+      }
+      /// A press on a button or the timeline belongs to it.
+      func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch
+      ) -> Bool {
+        var cursor = touch.view
+        while let current = cursor, current !== gestureRecognizer.view {
+          if current is UIControl { return false }
+          cursor = current.superview
+        }
+        return true
+      }
+      func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+      ) -> Bool { true }
       func observe(_ controller: AVPlayerViewController) {
         observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) {
           [weak self] controller, _ in

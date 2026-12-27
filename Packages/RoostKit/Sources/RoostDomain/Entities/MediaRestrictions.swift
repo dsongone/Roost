@@ -39,6 +39,12 @@ extension EntityDelta {
         visibility[viewer.post] = value
       }
     }
+    var limited: [PostIdentity: Set<PostLimitedAction>] = [:]
+    for viewer in postViewers {
+      if case .value(let actions) = viewer.limitedActions, !actions.isEmpty {
+        limited[viewer.post, default: []].formUnion(actions)
+      }
+    }
     var result = self
     for index in result.posts.indices {
       let id = result.posts[index].id
@@ -55,6 +61,9 @@ extension EntityDelta {
       let id = result.postViewers[index].post
       if muted.contains(id) { result.postViewers[index].conversationMuted = .value(true) }
       if let value = visibility[id] { result.postViewers[index].visibility = .value(value) }
+      if let actions = limited[id] {
+        result.postViewers[index].limitedActions = .value(actions)
+      }
     }
     return result
   }

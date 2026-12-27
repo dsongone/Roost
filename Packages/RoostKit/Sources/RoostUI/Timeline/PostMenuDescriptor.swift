@@ -156,19 +156,23 @@ nonisolated enum PostMenuBuilder {
 
     if context.canCompose, let id = post.id, post.available {
       nodes.append(.divider)
-      nodes.append(
-        .item(
-          PostMenuItem(
-            title: String(localized: "Reply"),
-            systemImage: "bubble.left",
-            action: .reply(id, composeContext))))
-      nodes.append(
-        .item(
-          PostMenuItem(
-            title: String(localized: "Quote"),
-            systemImage: "quote.bubble",
-            identifier: "quote",
-            action: .quote(id, composeContext))))
+      if !post.isLimited(.reply) {
+        nodes.append(
+          .item(
+            PostMenuItem(
+              title: String(localized: "Reply"),
+              systemImage: "bubble.left",
+              action: .reply(id, composeContext))))
+      }
+      if !post.isLimited(.quote) {
+        nodes.append(
+          .item(
+            PostMenuItem(
+              title: String(localized: "Quote"),
+              systemImage: "quote.bubble",
+              identifier: "quote",
+              action: .quote(id, composeContext))))
+      }
       nodes.append(.divider)
     }
 

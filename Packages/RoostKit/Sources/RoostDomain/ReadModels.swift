@@ -73,6 +73,8 @@ public struct ViewerState: Sendable, Equatable, Codable {
   public var fields: [PostViewerField: Bool] = [:]
   public var visibility: PostVisibility?
   public var conversationMuted: Bool?
+  /// Nil when X limits nothing, so unlimited posts add nothing to a saved page.
+  public var limitedActions: Set<PostLimitedAction>?
   public init(account: AccountID) { self.account = account }
 }
 

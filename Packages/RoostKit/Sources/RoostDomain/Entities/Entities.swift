@@ -38,6 +38,11 @@ public enum PostVisibility: Sendable, Equatable, Codable {
   case limited(String?)
   case unavailable(String?)
 }
+/// An action X refuses on a post that can still be read, for example a reply where the author
+/// limits who can reply.
+public enum PostLimitedAction: String, Sendable, Codable, CaseIterable {
+  case reply, quote, repost, like, bookmark
+}
 public enum UserVisibility: Sendable, Equatable, Codable {
   case visible
   case unavailable(String?)
@@ -312,6 +317,8 @@ public struct PostViewerPatch: Sendable, Equatable, Codable {
   public var fields: [PostViewerField: FieldInput<Bool>]
   public var visibility: FieldInput<PostVisibility>
   public var conversationMuted: FieldInput<Bool>? = nil
+  /// A complete post states the whole set; an empty one lifts an earlier limit.
+  public var limitedActions: FieldInput<Set<PostLimitedAction>> = .missing
   public init(
     account: AccountID, post: PostIdentity, fields: [PostViewerField: FieldInput<Bool>],
     visibility: FieldInput<PostVisibility> = .missing

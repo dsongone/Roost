@@ -61,6 +61,44 @@ struct NormalizerFixTests {
         query: query, direction: .refresh, responseRevision: "fixture-v1"))
   }
 
+  @Test func aPostWithLimitedActionsStaysReadable() async throws {
+    func wrapped(_ id: String, _ extra: [String: JSONValue]) -> JSONValue {
+      var object = extra
+      object["__typename"] = .string("TweetWithVisibilityResults")
+      object["tweet"] = post(id)
+      return .object(object)
+    }
+    let limits: JSONValue = .object([
+      "limited_actions": .array(
+        ["Reply", "Like", "SomethingNew"].map { .object(["action": .string($0)]) })
+    ])
+    let batch = try await normalize(
+      response([
+        entry("limited", post: wrapped("limited", ["limitedActionResults": limits])),
+        // An interstitial beside the list still hides the post, as does a wrapper that says
+        // nothing about why it is there.
+        entry(
+          "hidden",
+          post: wrapped(
+            "hidden", ["limitedActionResults": limits, "tweetInterstitial": .object([:])])),
+        entry("bare", post: wrapped("bare", [:])),
+        entry("plain", post: post("plain")),
+      ]))
+    let viewers = Dictionary(
+      batch.entities.restrictiveUnion().postViewers.map { ($0.post.postID, $0) },
+      uniquingKeysWith: { _, last in last })
+    #expect(viewers["limited"]?.limitedActions == .value([.reply, .like]))
+    #expect(viewers["plain"]?.limitedActions == .value([]))
+    func visibility(_ id: String) -> FieldInput<PostVisibility>? {
+      batch.entities.restrictiveUnion().postViewers.first {
+        $0.post.postID == id && $0.visibility != .missing
+      }?.visibility
+    }
+    #expect(visibility("limited") == .value(.visible))
+    #expect(visibility("hidden") == .value(.limited(nil)))
+    #expect(visibility("bare") == .value(.limited(nil)))
+  }
+
   @Test(arguments: [false, true])
   func editHistoryTreatsHistoricalVersionAsFloorWithoutWeakeningStricterVisibility(
     latestFirst: Bool

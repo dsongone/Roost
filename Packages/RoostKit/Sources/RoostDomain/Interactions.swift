@@ -213,6 +213,13 @@ public enum PostAction: String, Sendable, Codable, CaseIterable {
     case .bookmark: .bookmarks
     }
   }
+  public var limit: PostLimitedAction {
+    switch self {
+    case .like: .like
+    case .repost: .repost
+    case .bookmark: .bookmark
+    }
+  }
 }
 
 /// Whether the server applied the change or reported that its state already matched.

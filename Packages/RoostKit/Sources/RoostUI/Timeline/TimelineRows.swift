@@ -436,6 +436,10 @@ public nonisolated struct PostRowModel: Sendable, Equatable, TranslationLanguage
     set { mutate { $0.restrictions = newValue } }
   }
   public var appearance: PostAppearance? { restrictions?.appearance }
+  /// What X refuses on this post; the rest of it stays usable.
+  func isLimited(_ action: PostLimitedAction) -> Bool {
+    restrictions?.content?.viewer.limitedActions?.contains(action) == true
+  }
   public var conversationMuted: Bool? {
     get { box.value.conversationMuted }
     set { mutate { $0.conversationMuted = newValue } }

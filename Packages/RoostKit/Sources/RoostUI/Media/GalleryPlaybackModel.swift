@@ -257,6 +257,8 @@ private actor SystemGalleryAudioBackend {
       }
       session.onControl = { [weak self] control in
         guard let self, self.accepts(token) else { return }
+        // Played again after its end: it has a position to keep and an end to reach once more.
+        if control == .playing { self.endEvent = nil }
         self.playback.receive(control)
       }
       session.observeAccessLog(

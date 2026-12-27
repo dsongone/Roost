@@ -99,6 +99,9 @@ extension InlinePlaybackSession {
   private var looperObservation: NSKeyValueObservation?
   private var initialItemObservation: NSKeyValueObservation?
   private var observer: (any NSObjectProtocol)?
+  private var rateObserver: (any NSObjectProtocol)?
+  /// Where a video that holds its last frame stopped.
+  private var endedAt: Double?
   private var currentItemObservation: NSKeyValueObservation?
   private var statusObservation: NSKeyValueObservation?
   private var controlObservation: NSKeyValueObservation?
@@ -170,9 +173,11 @@ extension InlinePlaybackSession {
       ) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self, !self.stopped else { return }
+          self.endedAt = self.position
           self.onEnd?()
         }
       }
+      if holdsAtEnd { observeReplay() }
     }
     controlObservation = queue.observe(\.timeControlStatus, options: [.initial, .new]) {
       [weak self] _, _ in
@@ -201,6 +206,22 @@ extension InlinePlaybackSession {
     accessLogTarget = (surface, kind, onSample)
     if let item = queue.currentItem {
       accessLogSampler.attach(to: item, surface: surface, kind: kind, onSample: onSample)
+    }
+  }
+  /// Playing again from the end starts over. X's streams stop a few hundredths of a second short
+  /// of the duration they state, so the system controls take the last frame for the middle of the
+  /// video and only set the rate, which plays nothing.
+  private func observeReplay() {
+    rateObserver = NotificationCenter.default.addObserver(
+      forName: AVPlayer.rateDidChangeNotification, object: queue, queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self, !self.stopped, self.queue.rate > 0, let end = self.endedAt else { return }
+        self.endedAt = nil
+        // Scrubbing back after the end leaves the place the reader chose.
+        guard let position = self.position, position >= end - 0.1 else { return }
+        await self.seek(to: 0)
+      }
     }
   }
   private func observeCurrentItem() {
@@ -244,6 +265,8 @@ extension InlinePlaybackSession {
     queue.removeAllItems()
     if let observer { NotificationCenter.default.removeObserver(observer) }
     observer = nil
+    if let rateObserver { NotificationCenter.default.removeObserver(rateObserver) }
+    rateObserver = nil
     onEnd = nil
     onFailure = nil
     onControl = nil

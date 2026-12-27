@@ -26,7 +26,8 @@ extension NormalizationState {
     let raw = value.at(["birdwatch_pivot"])
     let hasNote = value.at(["has_birdwatch_notes"])?.boolValue
     guard let raw, raw != .null else {
-      if hasNote == true { return .value(.unavailable) }
+      // X also sets `has_birdwatch_notes` while no note is shown publicly; only
+      // `birdwatch_pivot` carries one, so the flag alone is not a note that failed to read.
       return hasNote == false || raw == .null || isFreshReadingDetail(post) ? .null : .missing
     }
     guard hasNote != false,

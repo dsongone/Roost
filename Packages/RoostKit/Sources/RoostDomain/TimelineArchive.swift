@@ -469,6 +469,8 @@ public struct TimelineArchive: Sendable, Codable, Equatable {
         visibility: projection.viewer.visibility.map(FieldInput.value) ?? .missing)
       viewerPatch.conversationMuted =
         projection.viewer.conversationMuted.map(FieldInput.value) ?? .missing
+      viewerPatch.limitedActions =
+        projection.viewer.limitedActions.map(FieldInput.value) ?? .missing
       delta.postViewers.append(viewerPatch)
     }
     for record in users {

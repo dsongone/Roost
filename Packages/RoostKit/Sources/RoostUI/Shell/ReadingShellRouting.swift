@@ -55,6 +55,9 @@
           }
           .navigationDestination(for: AppRoute.self) { route in
             destination(route)
+              // Said here too: a stack built with its path in place (a changed tab bar) does not
+              // take the mode from its root.
+              .navigationBarTitleDisplayMode(.inline)
               .modifier(ReadingPageBackground())
               .environment(\.readingKeyboardSelection, nil)
               .modifier(ReadingNavigationBarVisibility(owner: account, tab: tab))

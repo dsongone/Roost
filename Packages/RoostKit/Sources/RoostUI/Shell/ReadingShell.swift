@@ -150,7 +150,12 @@
             // Unread notifications are a dot, as on the account picture and drawer row.
             .badge(tab == .notifications && hasUnreadNotifications ? Text(verbatim: "") : nil)
           }
-        },
+        }
+        // A changed bar is built anew. Changing it in place on iOS 27 crashes when a tab is added
+        // (`UITabBarController.setTabs` creates the pages of tabs not opened yet, and each
+        // rebuilds the bar's items before the others have one) and mixes up the symbols when the
+        // tabs are reordered. The pages keep their paths, which the scene's navigation holds.
+        .id(effectiveTabs),
         drawer: Isolated { accountDrawer })
     }
     package var body: some View {

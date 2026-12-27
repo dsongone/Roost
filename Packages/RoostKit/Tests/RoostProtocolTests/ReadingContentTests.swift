@@ -202,9 +202,9 @@ struct ReadingContentTests {
     #expect(fresh.communityNote(.object([:]), post: post) == .null)
     #expect(partial.article(.object([:]), post: post) == .missing)
     #expect(partial.communityNote(.object([:]), post: post) == .missing)
-    #expect(
-      partial.communityNote(try json(["has_birdwatch_notes": true]), post: post)
-        == .value(.unavailable))
+    // The flag alone carries no note: X also sets it while none is shown publicly.
+    #expect(partial.communityNote(try json(["has_birdwatch_notes": true]), post: post) == .missing)
+    #expect(fresh.communityNote(try json(["has_birdwatch_notes": true]), post: post) == .null)
     #expect(partial.communityNote(try json(["has_birdwatch_notes": false]), post: post) == .null)
     #expect(
       partial.article(try json(["article": ["article_results": ["result": [:]]]]), post: post)

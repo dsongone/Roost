@@ -37,6 +37,7 @@ public struct Translation: Sendable, Equatable, Codable {
   /// mentions, hashtags, and cashtags verified against the original post's entities.
   public func rendered(original: TextDocument?) -> AttributedString {
     let revision = renderingRevision
+    let text = restoringLinks(of: original)
     if provider != Self.xProvider {
       let verified = Self.verifiedCloudEntities(in: text, original: original, revision: revision)
       return TextRenderer.render(
@@ -60,6 +61,29 @@ public struct Translation: Sendable, Equatable, Codable {
         entities: entities + fallback
           + Self.hashtagEntities(in: text, known: tags, revision: revision))
     ).attributedString()
+  }
+
+  /// The translated text with every link of the original it lost put back at its end. X now and
+  /// then drops a closing link ("Read more: …"), which would leave no way to open it. Links that
+  /// stand for an attachment the post shows itself are left out, as is anything whose address
+  /// the original's text does not spell out, such as an Article's linked words.
+  private func restoringLinks(of original: TextDocument?) -> String {
+    guard let original else { return text }
+    var restored = text
+    var seen: Set<String> = []
+    for entity in original.entities where entity.kind == .url && !entity.associatedAttachment {
+      guard let raw = entity.rawURL, !raw.isEmpty, seen.insert(raw).inserted,
+        original.rawText.contains(raw)
+      else { continue }
+      let forms = [raw, entity.expandedURL, entity.display].compactMap { $0 }.flatMap {
+        [$0, $0.replacing(/^https?:\/\/(www\.)?/.ignoresCase(), with: "")]
+      }
+      guard !forms.contains(where: { !$0.isEmpty && restored.localizedStandardContains($0) })
+      else { continue }
+      if restored.last?.isWhitespace == false { restored += " " }
+      restored += raw
+    }
+    return restored
   }
 
   /// The hashtags the original links, by lowercased name.

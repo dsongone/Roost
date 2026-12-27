@@ -110,14 +110,14 @@ nonisolated struct PostReplyTarget: Equatable, Sendable {
 
   /// Nil while the focused post is unknown or still loading without its author, when it is
   /// unavailable or deleted, filtered without being revealed on this page, an earlier version,
-  /// or when the page cannot open the editor. Who may reply is X's to say when the reply is
-  /// sent, as for the reply button: the bar is there exactly when the focused post's reply
+  /// closed to replies by X, or when the page cannot open the editor. Beyond that, who may reply
+  /// is X's to say when the reply is sent, as for the reply button: the bar is there exactly when the focused post's reply
   /// button opens the editor.
   static func resolve(
     _ post: PostRowModel?, canCompose: Bool, revealed: Set<String> = []
   ) -> PostReplyTarget? {
     guard canCompose, let post, let id = post.id, post.available, !post.deletedByYou,
-      !post.readOnlyHistory,
+      !post.readOnlyHistory, !post.isLimited(.reply),
       post.filtered == nil || revealed.contains(id.postID),
       let handle = post.author?.username, !handle.isEmpty
     else { return nil }

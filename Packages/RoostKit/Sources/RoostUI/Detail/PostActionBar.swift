@@ -62,7 +62,11 @@ struct PostActionBar: View {
     actions.reserveCapacity(max(0, arrangement.order.count - arrangement.hidden.count))
     func appendInteraction(_ postAction: PostAction) {
       let count = countForAction(postAction)
-      if canInteract {
+      // An action already taken can still be taken back.
+      let limited = post.isLimited(postAction.limit) && post.viewer[postAction.field] != true
+      // Quoting opens from the repost button, so either one keeps it.
+      let quotes = postAction == .repost && canCompose && !post.isLimited(.quote)
+      if canInteract, !limited || quotes {
         actions.append(.interactive(postAction, count: count))
       } else if let count {
         actions.append(.countOnly(postAction, count: count))
@@ -71,7 +75,7 @@ struct PostActionBar: View {
     for action in arrangement.order where !arrangement.hidden.contains(action) {
       switch action {
       case .reply:
-        if let id = post.id, canCompose {
+        if let id = post.id, canCompose, !post.isLimited(.reply) {
           actions.append(.replyInteractive(id: id, count: post.counts[.replies]))
         } else if let replies = post.counts[.replies] {
           actions.append(.replyCount(replies))
@@ -152,7 +156,7 @@ struct PostActionBar: View {
             identifier: "repost-check-result",
             disabled: !interactions.canCheckResults || interactions.isChecking(.repost, of: post)
           ) { interactions.checkResult(.repost, of: post) })
-      } else {
+      } else if interactions.isOn(.repost, of: post) || !post.isLimited(.repost) {
         let reposted = interactions.isOn(.repost, of: post)
         items.append(
           BoundedPostMenuItem(
@@ -163,7 +167,7 @@ struct PostActionBar: View {
           ) { interactions.toggle(.repost, of: post) })
       }
     }
-    if let compose, let id = post.id {
+    if let compose, let id = post.id, !post.isLimited(.quote) {
       items.append(
         BoundedPostMenuItem(title: String(localized: "Quote"), image: "quote.bubble") {
           compose.open(

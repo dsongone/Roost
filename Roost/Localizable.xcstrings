@@ -20242,6 +20242,22 @@
         }
       }
     },
+    "Remove post options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove post options"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除帖子选项"
+          }
+        }
+      }
+    },
     "Remove post options from this part": {
       "localizations": {
         "en": {
@@ -28586,6 +28602,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务器已接受此帖，继续前需要重新读取详情确认。"
+          }
+        }
+      }
+    },
+    "This post's attachments or destination can't use its post options. Remove them to continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This post's attachments or destination can't use its post options. Remove them to continue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条帖子的附件或发布目标不支持已选的帖子选项，移除后才能发布。"
           }
         }
       }

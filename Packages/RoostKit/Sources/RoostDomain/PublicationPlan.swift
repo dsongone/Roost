@@ -55,6 +55,7 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
     let isCommunityDraft = target.communityDestination != nil
     let creationOptionsSupported = Self.creationOptionsSupported(
       isCommunityDraft: isCommunityDraft, hasPoll: poll != nil, isMixedMedia: isMixedMedia,
+      hasMediaIntent: hasUnsupportedMediaIntents || creationIntent != .plain,
       isThreadItem: isThreadItem, allowsThreadRootOptions: allowsThreadRootOptions)
     let replyAudienceSupported = creationOptionsSupported && !isReplyTarget
     let hasMixedAnimatedAttachments = Self.hasMixedAnimatedAttachments(
@@ -124,24 +125,28 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
   /// Whether the draft's shape allows a reply audience and content disclosures. It does not
   /// depend on the text, so option controls can read it without measuring the post.
   public static func creationOptionsSupported(
-    target: DraftTarget, poll: DraftPoll?, attachments: [DraftAttachment], isThreadItem: Bool,
+    target: DraftTarget, poll: DraftPoll?, attachments: [DraftAttachment],
+    videoSource: DraftVideoSource?, isThreadItem: Bool,
     allowsThreadRootOptions: Bool
   ) -> Bool {
     creationOptionsSupported(
       isCommunityDraft: target.communityDestination != nil, hasPoll: poll != nil,
       isMixedMedia: PostMediaComposition.classify(attachments) == .photoVideo,
+      hasMediaIntent: videoSource != nil
+        || attachments.contains { $0.isRemote || !$0.tags.isEmpty },
       isThreadItem: isThreadItem, allowsThreadRootOptions: allowsThreadRootOptions)
   }
 
   /// A reply audience additionally needs a target other than a reply. Text-independent.
   public static func replyAudienceSupported(
-    target: DraftTarget, poll: DraftPoll?, attachments: [DraftAttachment], isThreadItem: Bool,
+    target: DraftTarget, poll: DraftPoll?, attachments: [DraftAttachment],
+    videoSource: DraftVideoSource?, isThreadItem: Bool,
     allowsThreadRootOptions: Bool
   ) -> Bool {
     !isReplyTarget(target)
       && creationOptionsSupported(
-        target: target, poll: poll, attachments: attachments, isThreadItem: isThreadItem,
-        allowsThreadRootOptions: allowsThreadRootOptions)
+        target: target, poll: poll, attachments: attachments, videoSource: videoSource,
+        isThreadItem: isThreadItem, allowsThreadRootOptions: allowsThreadRootOptions)
   }
 
   /// A GIF or video combined with other attachments in a shape the media policy refuses.
@@ -157,11 +162,13 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
     if case .reply = target { true } else { false }
   }
 
+  /// An X GIF, a quoted video and tagged photos were only observed on a plain post.
   private static func creationOptionsSupported(
-    isCommunityDraft: Bool, hasPoll: Bool, isMixedMedia: Bool, isThreadItem: Bool,
-    allowsThreadRootOptions: Bool
+    isCommunityDraft: Bool, hasPoll: Bool, isMixedMedia: Bool, hasMediaIntent: Bool,
+    isThreadItem: Bool, allowsThreadRootOptions: Bool
   ) -> Bool {
     !isCommunityDraft && !hasPoll && (!isThreadItem || allowsThreadRootOptions) && !isMixedMedia
+      && !hasMediaIntent
   }
 
   public static func evaluate(

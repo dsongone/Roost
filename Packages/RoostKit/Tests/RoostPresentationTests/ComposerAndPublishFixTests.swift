@@ -478,6 +478,18 @@ struct ComposerAndPublishFixTests {
     let remoteAttachment = try #require(model.remoteGif)
     #expect(!remoteAttachment.supportsSensitiveWarnings)
     #expect(model.canPost)
+    // Post options were never observed with an X GIF, so they cannot be turned on beside one…
+    model.setReplyAudience(.following)
+    model.setMadeWithAI(true)
+    #expect(model.options.isDefault && model.replyAudienceAvailability == .unsupported)
+    // …and options chosen before the GIF can be removed instead of silently blocking the post.
+    let optionsFirst = ComposerModel(
+      owner: env.owner, drafts: env.drafts, attachments: env.attachments, publishing: coordinator)
+    optionsFirst.setReplyAudience(.following)
+    #expect(optionsFirst.attachRemoteGif(gif))
+    #expect(!optionsFirst.canPost && optionsFirst.canRemoveUnsupportedOptions)
+    optionsFirst.removeUnsupportedOptions()
+    #expect(optionsFirst.canPost && !optionsFirst.canRemoveUnsupportedOptions)
     model.setWarnings([.other], for: remoteAttachment.id)
     #expect(model.remoteGif?.sensitiveWarnings.isEmpty == true)
 

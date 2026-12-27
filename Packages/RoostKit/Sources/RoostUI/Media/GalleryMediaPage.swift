@@ -51,32 +51,8 @@ struct GalleryMediaPage: View {
         let presenting = selected && playback.presents(media, owner: owner)
         if presenting {
           #if os(iOS)
-            GalleryPlayerSurface(model: playback).id(playback.generation).accessibilityIdentifier(
-              "gallery-player"
-            )
-            .simultaneousGesture(
-              LongPressGesture(minimumDuration: 0.35)
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-                .onChanged { value in
-                  guard media.kind == .video else { return }
-                  switch value {
-                  case .first:
-                    break
-                  case .second(true, let drag):
-                    if !playback.isHoldingPlaybackRate {
-                      playback.beginHoldPlaybackRate()
-                    }
-                    if let drag {
-                      playback.updateHoldPlaybackRate(
-                        horizontalTranslation: drag.translation.width)
-                    }
-                  case .second(false, _):
-                    playback.endHoldPlaybackRate()
-                  }
-                }
-                .onEnded { _ in playback.endHoldPlaybackRate() },
-              including: media.kind == .video ? .all : .subviews
-            )
+            GalleryPlayerSurface(model: playback, holdsForSpeed: media.kind == .video)
+              .id(playback.generation).accessibilityIdentifier("gallery-player")
           #else
             VideoPlayer(player: playback.player)
           #endif

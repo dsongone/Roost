@@ -133,6 +133,109 @@ struct WalkthroughRegressionTests {
     #expect(rows.map(\.id.entryID) == ["2"])
   }
 
+  @Test func aPostWithLimitedActionsKeepsItsTextAndClosesOnlyThose() async throws {
+    let id = PostIdentity(postID: "p")
+    let author = UserIdentity(userID: "author")
+    let store = TimelineStore()
+    func commit(_ limits: Set<PostLimitedAction>, _ page: TimelineBinding) async throws {
+      let ticket = try await store.begin(.refresh, binding: page)
+      var post = PostPatch(id: id)
+      post.author = .value(author)
+      post.content = .value(
+        .plain(TextDocument(rawText: "Body", textRevision: "r", indexUnit: .utf16)))
+      post.counts[.replies] = .value(3)
+      var user = UserPatch(id: author, fetchedAt: Date())
+      user.name = .value("Author")
+      user.username = .value("author")
+      var viewer = PostViewerPatch(
+        account: owner.id, post: id, fields: [.liked: .value(true)], visibility: .value(.visible))
+      viewer.limitedActions = .value(limits)
+      var delta = EntityDelta()
+      delta.posts = [post]
+      delta.users = [user]
+      delta.postViewers = [viewer]
+      try await store.commit(
+        NormalizedBatch(
+          entities: delta,
+          patch: TimelinePatch(
+            query: query, direction: .refresh,
+            instructions: [
+              .add([
+                TimelineEntry(
+                  id: EntryIdentity(query: query, entryID: "e"), sortIndex: "1",
+                  content: .item(.post(.present(id), repost: nil)))
+              ])
+            ], cursors: [:]), issues: []), ticket: ticket,
+        lease: RequestLease(
+          credential: CredentialRef(account: owner, audience: .xWeb, mode: .cookie, revision: 1),
+          queryGeneration: ticket.generation))
+    }
+    func shown(_ snapshot: TimelineSnapshot) async throws -> PostRowModel {
+      let rows = try await TimelineProjector().project(snapshot)
+      guard case .post(let post)? = rows.first?.children.first?.content else {
+        throw CancellationError()
+      }
+      return post
+    }
+    func actions(_ post: PostRowModel) -> [PostActionBar.ResolvedAction] {
+      PostActionBar.resolveActions(
+        for: post, arrangement: .defaultValue, canCompose: true, canInteract: true,
+        countForAction: { _ in 1 })
+    }
+    let page = try await store.bind(slotID: UUID(), query: query, account: owner)
+    try await commit([.reply, .like, .bookmark], page)
+    let snapshot = try await store.snapshot(page)
+    let limited = try await shown(snapshot)
+    #expect(limited.available && limited.text.map { String($0.characters) } == "Body")
+    #expect(PostReplyTarget.resolve(limited, canCompose: true) == nil)
+    #expect(actions(limited).contains(.replyCount(3)))
+    #expect(actions(limited).contains(.countOnly(.bookmark, count: 1)))
+    // A like already given can still be taken back; nothing else is closed.
+    #expect(actions(limited).contains(.interactive(.like, count: 1)))
+    #expect(actions(limited).contains(.interactive(.repost, count: 1)))
+
+    // A saved page keeps the limits, and a later complete post lifts them.
+    let archive = try JSONDecoder().decode(
+      TimelineArchive.self, from: JSONEncoder().encode(TimelineArchive(snapshot: snapshot)))
+    let restored = TimelineStore()
+    let restoredPage = try await restored.bind(slotID: UUID(), query: query, account: owner)
+    try await restored.replay(archive, ticket: restored.beginReplay(restoredPage))
+    #expect(try await shown(restored.snapshot(restoredPage)).isLimited(.reply))
+    try await commit([], page)
+    #expect(try await !shown(store.snapshot(page)).isLimited(.reply))
+  }
+
+  @Test func aTranslationKeepsALinkItsServiceDropped() {
+    func link(_ raw: String, _ address: String, attached: Bool = false) -> TextEntity {
+      TextEntity(
+        range: TextOffsets(0, 0), kind: .url, textRevision: "r", rawURL: raw,
+        expandedURL: "https://" + address, display: address, associatedAttachment: attached)
+    }
+    let original = TextDocument(
+      rawText: "Read more: https://t.co/one https://t.co/card", textRevision: "r",
+      indexUnit: .utf16,
+      entities: [
+        link("https://t.co/one", "forbes.com/a"),
+        // Its card shows below the post, so the text never repeats it.
+        link("https://t.co/card", "example.com/b", attached: true),
+        // An Article links words; no address is spelled out to be lost.
+        link("the words", "example.com/c"),
+      ])
+    func shown(_ text: String, _ provider: String) -> AttributedString {
+      RoostDomain.Translation(
+        sourceRevision: "r", text: text, detectedSource: "en", provider: provider
+      ).rendered(original: original)
+    }
+    for provider in [RoostDomain.Translation.stratoProvider, RoostDomain.Translation.xProvider] {
+      let restored = shown("阅读更多：", provider)
+      #expect(String(restored.characters) == "阅读更多： forbes.com/a", "\(provider)")
+      #expect(restored.runs.contains { $0.link != nil })
+      #expect(String(shown("更多 https://t.co/one", provider).characters) == "更多 forbes.com/a")
+      // Written out by the service in another form, it is not repeated.
+      #expect(!String(shown("见 forbes.com/a 。", provider).characters).hasSuffix("forbes.com/a"))
+    }
+  }
+
   @Test func aTranslationLinksTheOriginalsHashtagsBesideHanText() {
     let source = "Meet #Robot and #AI today"
     let original = TextDocument(

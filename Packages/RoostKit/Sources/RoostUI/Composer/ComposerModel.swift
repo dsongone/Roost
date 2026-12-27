@@ -221,18 +221,19 @@ public final class ComposerModel {
   }
   /// The observed creation contexts for a reply audience and content disclosures: a new post,
   /// a reply, a quote or a thread's first item. Community posts, polls, later thread items and
-  /// mixed photo/video posts did not observe them. Independent of the text.
+  /// mixed photo/video posts did not observe them, nor did posts with an X GIF, a quoted video or
+  /// tagged photos. Independent of the text.
   public var creationOptionsSupported: Bool {
     PublicationPlan.creationOptionsSupported(
-      target: target, poll: poll, attachments: attachments, isThreadItem: isThreadItem,
-      allowsThreadRootOptions: allowsThreadRootOptions)
+      target: target, poll: poll, attachments: attachments, videoSource: videoSource,
+      isThreadItem: isThreadItem, allowsThreadRootOptions: allowsThreadRootOptions)
   }
   /// X refused `conversation_control` on a reply with service code 430; the composer does not
   /// offer that choice for a reply. Content declarations were accepted on a reply.
   public var replyAudienceSupported: Bool {
     PublicationPlan.replyAudienceSupported(
-      target: target, poll: poll, attachments: attachments, isThreadItem: isThreadItem,
-      allowsThreadRootOptions: allowsThreadRootOptions)
+      target: target, poll: poll, attachments: attachments, videoSource: videoSource,
+      isThreadItem: isThreadItem, allowsThreadRootOptions: allowsThreadRootOptions)
   }
   /// Content declarations are available in every observed option context, including a reply.
   public var canChangeDisclosures: Bool {
@@ -255,16 +256,18 @@ public final class ComposerModel {
     if replyAudienceSupported { return .available }
     return isReplyTarget ? .reply : .unsupported
   }
-  /// A later thread item may not carry creation options. Its editor still offers a reset so a
-  /// moved first item can be repaired before the group starts.
+  /// A later thread item may not carry creation options.
   public var isThreadChild: Bool { isThreadItem && !allowsThreadRootOptions }
-  public var canResetThreadChildOptions: Bool {
-    isThreadChild && !options.isDefault && !mediaIntentLocked && !editingMedia
+  /// Options chosen before the draft took a shape that cannot carry them: a part moved from the
+  /// thread's start, or a poll, an X GIF or tags added since. Their controls are off then, so the
+  /// editor offers to remove them instead of leaving a post that cannot be sent.
+  public var canRemoveUnsupportedOptions: Bool {
+    !creationOptionsSupported && !options.isDefault && !mediaIntentLocked && !editingMedia
       && !importing && !selectingAttachments && postState != .posting
       && saveState != .saving
   }
-  public func resetThreadChildOptions() {
-    guard canResetThreadChildOptions else { return }
+  public func removeUnsupportedOptions() {
+    guard canRemoveUnsupportedOptions else { return }
     options = .default
     edited = true
   }

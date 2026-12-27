@@ -309,11 +309,16 @@ extension NormalizationState {
       guard let wrapped = value.at(["tweet"]), wrapped != .null else {
         return .unknown(id, rawType: kind)
       }
-      // A wrapper that only carries the observed media interstitial keeps a complete post
-      // usable: author, text, declarations and the owner menu remain available, and the media
-      // is masked in the view. Any other wrapper or an incomplete body stays limited.
+      // A wrapper that only carries the observed media interstitial or a list of limited
+      // actions keeps a complete post usable: author, text, declarations and the owner menu
+      // remain available, the media is masked in the view and the listed actions are closed.
+      // Any other wrapper or an incomplete body stays limited.
       let warning = PostMediaWarning.decode(value.at(["mediaVisibilityResults"]))
-      let onlyMediaVisibility = PostMediaWarning.onlyMediaVisibility(value)
+      let limitedActions = PostLimitedAction.decode(value.at(["limitedActionResults"]))
+      let readable =
+        PostLimitedAction.keepsPostReadable(value)
+        && (warning != nil || value.at(["mediaVisibilityResults"]) == nil)
+        && (warning != nil || limitedActions != nil)
       let reference = try post(wrapped, depth: depth + 1, visited: visited)
       guard case .present(let id) = reference,
         let index = entities.posts.lastIndex(where: { $0.id == id })
@@ -336,9 +341,14 @@ extension NormalizationState {
       } else {
         complete = false
       }
-      if !onlyMediaVisibility || warning == nil || !complete { restrictedPosts.insert(id) }
-      if onlyMediaVisibility, complete, let warning, !restrictedPosts.contains(id) {
-        entities.posts[index].mediaWarning = .value(warning)
+      if !readable || !complete { restrictedPosts.insert(id) }
+      if readable, complete, !restrictedPosts.contains(id) {
+        if let warning { entities.posts[index].mediaWarning = .value(warning) }
+        if let limitedActions, !limitedActions.isEmpty {
+          var patch = PostViewerPatch(account: context.query.account, post: id, fields: [:])
+          patch.limitedActions = .value(limitedActions)
+          entities.postViewers.append(patch)
+        }
         return reference
       }
       entities.postViewers.append(
@@ -446,6 +456,7 @@ extension NormalizationState {
       account: context.query.account, post: id, fields: viewer, visibility: visibility)
     viewerPatch.conversationMuted =
       ConversationMuteField.value(value).map(FieldInput.value) ?? .missing
+    if isComplete { viewerPatch.limitedActions = .value([]) }
     entities.postViewers.append(viewerPatch)
     patch.media = media(value, post: id)
     let directSensitive = value.at(["possibly_sensitive"])?.boolValue

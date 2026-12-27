@@ -391,6 +391,10 @@ struct EntityStore {
       current.value.visibility = Self.merge(
         patch.visibility, old: old.visibility, field: "visibility", order: order,
         orders: &current.fieldOrders)
+      let limited = Self.merge(
+        patch.limitedActions, old: old.limitedActions, field: "limitedActions", order: order,
+        orders: &current.fieldOrders)
+      current.value.limitedActions = limited?.isEmpty == true ? nil : limited
       if current.value != old || current.muteObservation != oldMuteOrder
         || current.fieldOrders["conversationMuted"] != oldUnscopedMuteOrder
       {

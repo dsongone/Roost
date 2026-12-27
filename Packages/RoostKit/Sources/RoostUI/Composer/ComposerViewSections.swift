@@ -273,9 +273,9 @@
         if model.isThreadChild {
           Text("Only the first part of a thread can carry a reply audience or content disclosure.")
             .font(.footnote).foregroundStyle(.secondary)
-          if model.canResetThreadChildOptions {
+          if model.canRemoveUnsupportedOptions {
             Button("Remove post options from this part", role: .destructive) {
-              model.resetThreadChildOptions()
+              model.removeUnsupportedOptions()
             }
             .accessibilityIdentifier("composer-remove-thread-options")
           }
@@ -318,6 +318,22 @@
             .accessibilityIdentifier("composer-options")
           }
           .disclosureGroupStyle(.row)
+          if !model.options.isDefault, !model.creationOptionsSupported {
+            StatusRow(
+              tone: .unknown,
+              Text(
+                "This post's attachments or destination can't use its post options. Remove them to continue."
+              )
+            )
+            .accessibilityIdentifier("composer-options-blocked")
+            if model.canRemoveUnsupportedOptions {
+              Button("Remove post options", role: .destructive) {
+                model.removeUnsupportedOptions()
+              }
+              .frame(minHeight: ReadingStyle.minimumTap)
+              .accessibilityIdentifier("composer-remove-options")
+            }
+          }
         }
       }
     }
@@ -369,12 +385,10 @@
       .disabled(!model.canChangeDisclosures)
       .frame(minHeight: ReadingStyle.minimumTap)
       .accessibilityIdentifier("composer-disclosure-paid")
-      if !model.options.isDefault, !model.creationOptionsSupported {
-        StatusRow(
-          tone: .unknown,
-          Text("These options are not available for this post's attachments or destination.")
-        )
-        .accessibilityIdentifier("composer-options-unsupported")
+      if !model.creationOptionsSupported {
+        Text("These options are not available for this post's attachments or destination.")
+          .font(.footnote).foregroundStyle(.secondary)
+          .accessibilityIdentifier("composer-options-unsupported")
       }
       if !model.canChangeDisclosures, model.creationOptionsSupported {
         Text("Options are locked while this draft is being saved or published.")

@@ -553,9 +553,8 @@ final class GalleryPresentationBridge {
         direction: direction)
     }
 
-    /// Over a player, the drag runs alongside the page's long press for playback speed (SwiftUI
-    /// recognizes it from touch down; the speed hold itself stops the drag through
-    /// `allowsInteractiveDismissNow`) and AVKit's pinch, but not its taps or pans: once the
+    /// Over a player, the drag runs alongside the page's long press for playback speed (the
+    /// speed hold itself stops the drag through `allowsInteractiveDismissNow`) and AVKit's pinch, but not its taps or pans: once the
     /// page moves, a tap no longer shows the controls and the timeline does not scrub.
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
