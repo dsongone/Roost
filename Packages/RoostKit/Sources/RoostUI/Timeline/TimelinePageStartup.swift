@@ -49,9 +49,7 @@ nonisolated enum TimelinePageStartup {
     refresh: Bool,
     initial: InitialContext,
     snapshotScope: TimelineSnapshotScope = .full,
-    projector: any TimelineProjecting,
-    preparePresentation:
-      @escaping @Sendable (TimelinePresentationInput) async throws -> TimelinePresentation,
+    projector: TimelineProjector,
     model: TimelinePageModel
   ) -> Task<Void, Never> {
     Task { [weak model] in
@@ -74,8 +72,7 @@ nonisolated enum TimelinePageStartup {
         try Task.checkCancellation()
 
         let prepared = try await prepareInitialSnapshot(
-          firstSnapshot, initial: initial, projector: projector,
-          preparePresentation: preparePresentation)
+          firstSnapshot, initial: initial, projector: projector)
         try Task.checkCancellation()
 
         let installed: Bool
@@ -111,9 +108,7 @@ nonisolated enum TimelinePageStartup {
   private static func prepareInitialSnapshot(
     _ snapshot: TimelineSnapshot?,
     initial: InitialContext,
-    projector: any TimelineProjecting,
-    preparePresentation:
-      @Sendable (TimelinePresentationInput) async throws -> TimelinePresentation
+    projector: TimelineProjector
   ) async throws -> PreparedSnapshot? {
     guard let snapshot, !snapshot.state.entries.isEmpty else { return nil }
     do {
@@ -126,7 +121,7 @@ nonisolated enum TimelinePageStartup {
         feedKeywords: initial.feedKeywords, replyKeywords: initial.replyKeywords,
         hardLabor: initial.hardLabor, previousRowVersions: [:],
         previousLocalRowVersions: [:], includeExposure: initial.includeExposure)
-      let presentation = try await preparePresentation(input)
+      let presentation = try await TimelinePresentation.prepare(input)
       try Task.checkCancellation()
       return PreparedSnapshot(
         snapshot: snapshot, rawRows: rawRows, presentation: presentation, context: initial)

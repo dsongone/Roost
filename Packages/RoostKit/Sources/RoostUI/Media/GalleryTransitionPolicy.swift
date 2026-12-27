@@ -44,7 +44,7 @@ struct GalleryZoomOrigin {
       entry: entry,
       child: child,
       post: post,
-      content: .media(mediaID))
+      media: mediaID)
   }
 
   func matchesOwner(_ owner: AccountRef) -> Bool {
@@ -61,48 +61,6 @@ struct GalleryZoomOrigin {
 /// Platform-independent decisions for UIKit gallery presentation, dynamic zoom-source
 /// resolution, carousel synchronization, and unified interactive dismiss gating.
 nonisolated enum GalleryTransitionPolicy {
-  enum PresentationStyle: Equatable, Sendable {
-    case zoom(target: ReadingZoomIdentity)
-    case standard
-  }
-
-  enum DismissSourceResolution: Equatable, Sendable {
-    case zoomTo(ReadingZoomIdentity)
-    case fallback
-  }
-
-  /// Decides whether opening the gallery uses UIKit's `.zoom` transition or a plain full-screen
-  /// presentation (e.g. for deep links, Reduce Motion, invalidated scope, or missing anchor).
-  static func presentationStyle(
-    originIdentity: ReadingZoomIdentity?,
-    scopeMatchesOwner: Bool,
-    scopeValid: Bool,
-    reduceMotion: Bool,
-    anchorAvailable: Bool
-  ) -> PresentationStyle {
-    guard let originIdentity, !reduceMotion, scopeMatchesOwner, scopeValid, anchorAvailable else {
-      return .standard
-    }
-    return .zoom(target: originIdentity)
-  }
-
-  /// Decides which zoom anchor to shrink back into on dismissal, or `.fallback` when the
-  /// current item has no valid visible anchor (offscreen, deleted, recycled, scope invalidated,
-  /// Reduce Motion, or deep link with no origin).
-  static func dismissSource(
-    currentTarget: ReadingZoomIdentity?,
-    scopeMatchesOwner: Bool,
-    scopeValid: Bool,
-    reduceMotion: Bool,
-    anchorVisibleOnScreen: Bool
-  ) -> DismissSourceResolution {
-    guard let currentTarget, !reduceMotion, scopeMatchesOwner, scopeValid, anchorVisibleOnScreen
-    else {
-      return .fallback
-    }
-    return .zoomTo(currentTarget)
-  }
-
   /// Decides which media item the originating post's horizontal carousel should synchronize to
   /// for the gallery's current selection, or `nil` when no carousel update applies.
   static func carouselSyncTarget(

@@ -1,5 +1,5 @@
-public import Foundation
-public import RoostIdentity
+package import Foundation
+package import RoostIdentity
 import Synchronization
 
 /// Background time granted by the host; ended when the task finishes.
@@ -20,18 +20,18 @@ public enum MediaTaskInterruption: String, Sendable, Equatable {
   case backgroundExpired
 }
 
-public enum MediaTaskExecutionError: Error, Sendable {
+package enum MediaTaskExecutionError: Error, Sendable {
   case interrupted(MediaTaskInterruption)
 }
 
-public enum MediaTaskState: Sendable, Equatable {
+package enum MediaTaskState: Sendable, Equatable {
   case running(UploadProgress?)
   case completed(UploadResult)
   case failed(UploadFailure)
   case cancelled
   case interrupted(MediaTaskInterruption)
 
-  public var isFinal: Bool { if case .running = self { false } else { true } }
+  var isFinal: Bool { if case .running = self { false } else { true } }
 }
 
 /// Media uploads that belong to the app rather than to a page. Closing the editor does not end
@@ -87,7 +87,7 @@ public actor MediaTaskCenter {
   private let host: any BackgroundExecutionHost
   private var jobs: [UUID: Job] = [:]
 
-  public init(host: any BackgroundExecutionHost) { self.host = host }
+  package init(host: any BackgroundExecutionHost) { self.host = host }
 
   private func currentState(of job: Job) -> MediaTaskState {
     if case .running = job.state {
@@ -96,16 +96,12 @@ public actor MediaTaskCenter {
     return job.state
   }
 
-  public func state(of id: UUID) -> MediaTaskState? {
+  package func state(of id: UUID) -> MediaTaskState? {
     jobs[id].map(currentState(of:))
   }
 
-  public func tasks(owner: AccountRef) -> [UUID: MediaTaskState] {
-    jobs.filter { $0.value.owner == owner }.mapValues(currentState(of:))
-  }
-
   /// Every state from the current one on; the stream ends with the final state.
-  public func updates(for id: UUID) -> AsyncStream<MediaTaskState> {
+  package func updates(for id: UUID) -> AsyncStream<MediaTaskState> {
     let (stream, continuation) = AsyncStream<MediaTaskState>.makeStream()
     guard let job = jobs[id] else {
       continuation.finish()
@@ -128,22 +124,10 @@ public actor MediaTaskCenter {
     return stream
   }
 
-  /// Starts a task once the host grants background time; a refusal is reported, not ignored.
-  /// Explicit cancellation and expiry also apply while the host is still acquiring that time.
-  @discardableResult
-  public func start(
-    _ id: UUID, owner: AccountRef,
-    work:
-      @escaping @Sendable (@escaping @Sendable (UploadProgress) -> Void) async throws
-      -> UploadResult
-  ) async -> MediaTaskState {
-    await start(id, owner: owner, attempt: Attempt(), work: work)
-  }
-
   /// Await a single owned attempt. Cancellation waits for the actual upload to unwind before
   /// returning, so the caller can safely remove prepared files. A cancelled observer alone
   /// must never leave work using files that its caller has already deleted.
-  public func perform(
+  package func perform(
     _ id: UUID, owner: AccountRef,
     work:
       @escaping @Sendable (@escaping @Sendable (UploadProgress) -> Void) async throws
@@ -258,8 +242,6 @@ public actor MediaTaskCenter {
     jobs[id]?.task = task
     return .running(nil)
   }
-
-  public func cancel(_ id: UUID) { interrupt(id, with: .cancelled) }
 
   private func expire(_ id: UUID, attempt: UUID) {
     guard jobs[id]?.attempt.id == attempt else { return }

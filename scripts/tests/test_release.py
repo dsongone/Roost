@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import plistlib
 import struct
@@ -9,11 +8,9 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
-spec = importlib.util.spec_from_file_location('release', SCRIPTS / 'check-release.py')
-release = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(release)
+from script_loader import load_script
+
+release = load_script('check-release')
 
 
 def binary(platform=2, cpu=0x0100000C):

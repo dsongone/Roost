@@ -54,38 +54,13 @@ struct TimelinePostView: View {
   @Environment(\.dynamicTypeSize) var dynamicType
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.verticalSizeClass) var verticalSizeClass
-  #if DEBUG
-    @Environment(\.readingDiagnostics) var diagnostics
-
-    func recordPostStackDepth() {
-      diagnostics.debugProbeSink.recordViewStackDepth("TimelinePostView.postContent")
-      diagnostics.debugProbeSink.readingTypography?(
-        Double(display.typography.bodySize),
-        Double(display.typography.nameSize),
-        Double(display.typography.metadataSize))
-    }
-
-    var shouldAutoRevealMediaWarning: Bool { diagnostics.revealsMediaWarningForDebug }
-  #else
-    func recordPostStackDepth() {}
-    var shouldAutoRevealMediaWarning: Bool { false }
-  #endif
   var preferences: PreferencesModel? { services.preferences }
   var translationSettings: TranslationSettingsModel? { services.translationSettings }
-  var imageQuality: ImageQualityPreference { display.imageQuality }
   var typography: ReadingTypography { display.typography }
-  var mediaSize: MediaSize { display.mediaSize }
-  var pageBackground: Color? { display.pageBackground }
   var density: ReadingDensity { display.density }
   var editHistoryAvailable: Bool { actions.editHistoryAvailable }
-  var postInteractionDirectories: Set<PostInteractionDirectory> { actions.interactionDirectories }
-  var mediaSaver: MediaSaver? { services.mediaSaver }
-  var nativeActions: PostActionsModel? { actions.native }
   var sensitiveSettings: SensitiveMediaSettingsModel? { services.sensitiveMediaSettings }
-  var deletePost: DeletePostAction? { actions.deletePost }
   var deletion: PostDeletionModel? { actions.deletion }
-  var mediaLayout: MediaLayoutModel? { services.mediaLayout }
-  var postDetailPreheat: PostDetailPreheatCoordinator? { services.postDetailPreheat }
   @State private var menuStateBox = LazyStateBox<TimelinePostMenuState>()
   var menuState: TimelinePostMenuState { menuStateBox.value }
   @State private var localShowingFullText = false
@@ -113,7 +88,7 @@ struct TimelinePostView: View {
     }
   }
   var estimatedWidth: CGFloat {
-    Self.estimatedContentWidth(
+    PostRowMetrics.contentWidth(
       containerWidth: containerWidth,
       hasAvatarColumn: post.available && post.author != nil && !dynamicType.isAccessibilitySize
         && !expanded,
@@ -153,14 +128,12 @@ struct TimelinePostView: View {
     }
     return localRevealedMediaWarning
   }
-  func revealMediaWarning(byReader: Bool = true) {
+  func revealMediaWarning() {
     if let activeRowState, let postStateKey {
-      activeRowState.setMediaWarningRevealed(true, for: postStateKey, byReader: byReader)
-    } else if byReader {
+      activeRowState.setMediaWarningRevealed(true, for: postStateKey)
+    } else {
       // Outside a list nothing else moves for it: the media takes the mask's place with motion.
       withAnimation(ReadingStyle.motion(reduced: reduceMotion)) { localRevealedMediaWarning = true }
-    } else {
-      localRevealedMediaWarning = true
     }
   }
   var body: some View {
@@ -206,7 +179,6 @@ struct TimelinePostView: View {
 
   func postContent(_ translationSnapshot: PostTranslationSnapshot, isDeleting: Bool) -> some View {
     VStack(alignment: .leading, spacing: ReadingLayout(density).componentSpacing) {
-      let _ = recordPostStackDepth()
       // The row's one sign of a deletion under way; the row itself stops taking input. In a
       // timeline it takes the actions' place, so the row does not grow (`postTrailingSections`).
       if isDeleting, expanded { deletingLabel }
@@ -237,8 +209,10 @@ struct TimelinePostView: View {
             .transition(Self.translationSwap).zIndex(1)
         }
         if let disclosure = post.disclosure { PostDisclosureLabels(disclosure: disclosure) }
-        if canOpenEditHistory {
-          PostStage { readingActions }
+        if editHistoryAvailable, !post.readOnlyHistory,
+          let latest = post.editHistory?.versions.last
+        {
+          PostStage { editHistoryButton(latest).buttonStyle(.plain) }
         }
         if let card = post.card {
           PostStage {
@@ -352,7 +326,7 @@ struct TimelinePostView: View {
         if previewOnly {
           authorLabel(author)
         } else {
-          authorRouteLink(author) {
+          RouteLink(.user(.id(author.id))) {
             authorLabel(author)
           }.buttonStyle(.plain).pointerHighlight().accessibilityIdentifier("post-author")
         }
@@ -379,7 +353,7 @@ struct TimelinePostView: View {
         if previewOnly {
           inlineAuthorText(author)
         } else {
-          authorRouteLink(author) {
+          RouteLink(.user(.id(author.id))) {
             inlineAuthorText(author)
           }.buttonStyle(.plain).pointerHighlight().accessibilityIdentifier("post-author")
         }
@@ -415,7 +389,7 @@ struct TimelinePostView: View {
         if previewOnly {
           authorLabel(author)
         } else {
-          authorRouteLink(author) {
+          RouteLink(.user(.id(author.id))) {
             authorLabel(author)
           }.buttonStyle(.plain).pointerHighlight().accessibilityIdentifier("post-author")
         }
@@ -506,7 +480,8 @@ struct TimelinePostView: View {
       allowsAutomatic: post.allowsQuote(in: focalTranslation, preferences: preferences),
       reply: post.isTranslationReply(in: focalTranslation),
       mirrorsRow: mirrorsRow, rowStateItem: resolvedRowStateItem,
-      openQuote: { openQuote($0) })
+      // Quoted posts push like ordinary posts; only media zooms out of its tile.
+      openQuote: { openRoute?.open(.post($0)) })
   }
 
   var bodyLayout: PostBodyLayout {
@@ -527,9 +502,6 @@ struct TimelinePostView: View {
 
   func interactionLifecycle<Content: View>(_ content: Content, isDeleting: Bool) -> some View {
     content
-      .onAppear {
-        if shouldAutoRevealMediaWarning { revealMediaWarning(byReader: false) }
-      }
       .disabled((previewOnly && !vividPreview) || isDeleting)
       .allowsHitTesting(!previewOnly && !isDeleting)
       .contentShape(Rectangle())
@@ -569,10 +541,10 @@ struct TimelinePostView: View {
               * ReadingStyle.pageInset),
           alignment: .leading
         )
-        .background(pageBackground.map(AnyShapeStyle.init) ?? AnyShapeStyle(.background))
+        .background(display.pageBackground.map(AnyShapeStyle.init) ?? AnyShapeStyle(.background))
       }
       .alert("Delete this post?", isPresented: $menuState.confirmingDelete) {
-        if let deletePost, post.id != nil {
+        if let deletePost = actions.deletePost, post.id != nil {
           Button("Delete", role: .destructive) {
             // A refused deletion is reported by the shell as a banner with Retry.
             Task { _ = await deletePost.perform(post) }
@@ -583,13 +555,13 @@ struct TimelinePostView: View {
         Text("It is removed from X. This can't be undone.")
       }
       .sheet(isPresented: $menuState.showsAnalytics) {
-        if let id = post.id, let source = nativeActions?.analytics {
+        if let id = post.id, let source = actions.native?.analytics {
           PostAnalyticsView(
             post: id, createdAt: post.createdAt, owner: post.owner, source: source)
         }
       }
       .sheet(item: $menuState.quickSave) { presentation in
-        if let mediaSaver {
+        if let mediaSaver = services.mediaSaver {
           MediaSaveResultsView(
             presentation: presentation, saver: mediaSaver,
             images: images, environment: environment)
@@ -615,17 +587,8 @@ struct TimelinePostView: View {
     if previewOnly {
       avatar
     } else {
-      authorRouteLink(author) { avatar }
+      RouteLink(.user(.id(author.id))) { avatar }
         .buttonStyle(.plain).pointerHighlight().accessibilityLabel(Text(author.name))
-    }
-  }
-  @ViewBuilder func authorRouteLink<Label: View>(
-    _ author: UserRowModel, @ViewBuilder label: () -> Label
-  ) -> some View {
-    if let openRoute {
-      Button(action: { openRoute.open(.user(.id(author.id))) }, label: label)
-    } else {
-      NavigationLink(value: AppRoute.user(.id(author.id)), label: label)
     }
   }
   func authorLabel(_ author: UserRowModel) -> some View {
@@ -661,14 +624,9 @@ struct TimelinePostView: View {
     let mediaAllowed = post.mediaAccess(
       settings: sensitiveSettings?.settings(for: post.owner), revealed: revealedMediaWarning
     ).isAllowed
-    postDetailPreheat?.preheat(
-      post, images: images, environment: environment, preference: imageQuality,
+    services.postDetailPreheat?.preheat(
+      post, images: images, environment: environment, preference: display.imageQuality,
       mediaAllowed: mediaAllowed, availableWidth: width, scale: scale)
-    openRoute?.open(.post(id))
-  }
-  /// A quoted post pushes as every post does, from a native row or a hosted one alike (as on
-  /// X); only media zooms out of its tile.
-  func openQuote(_ id: PostIdentity) {
     openRoute?.open(.post(id))
   }
   nonisolated enum QuoteBody: Equatable { case unavailable, text, none }
@@ -681,17 +639,6 @@ struct TimelinePostView: View {
   static let contextPreviewMaximumWidth: CGFloat = 440
   static let quoteAvatar: CGFloat = PostQuoteGeometry.avatar
   static let quoteThumbnail: CGFloat = PostQuoteGeometry.thumbnail
-  /// Computes the content column width from the collection container width, matching
-  /// `TimelineRowView` padding, reading-width cap, and the optional avatar gutter.
-  /// Falls back to `PostRowMetrics.fallbackContentWidth` in previews or standalone views without a container width.
-  static func estimatedContentWidth(
-    containerWidth: CGFloat?, hasAvatarColumn: Bool, density: ReadingDensity,
-    previewOnly: Bool = false
-  ) -> CGFloat {
-    PostRowMetrics.contentWidth(
-      containerWidth: containerWidth, hasAvatarColumn: hasAvatarColumn, density: density,
-      previewOnly: previewOnly)
-  }
   func postMenuContent(_ translationSnapshot: PostTranslationSnapshot) -> TimelinePostMenuContent {
     TimelinePostMenuContent(
       post: post,

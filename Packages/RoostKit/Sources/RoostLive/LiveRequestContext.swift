@@ -8,8 +8,8 @@ public import RoostPlatform
 /// Material bootstrap builds its providers first, then supplies this value to live services.
 public struct LiveRequestContext: Sendable {
   let sender: LiveRequestSender
-  let challenges: ChallengeCoordinator
-  public let observations: RequestObservationClock
+  var challenges: ChallengeCoordinator { sender.challenges }
+  public var observations: RequestObservationClock { sender.observations }
 
   #if DEBUG
     public init(
@@ -26,8 +26,6 @@ public struct LiveRequestContext: Sendable {
         transactions: transactions, credentialRecovery: credentialRecovery, responses: responses,
         report: report, observations: observations
       )
-      self.challenges = challenges
-      self.observations = observations ?? service.observations
     }
 
     /// Protocol families can omit web or transaction material while retaining the same account
@@ -54,8 +52,6 @@ public struct LiveRequestContext: Sendable {
         service: service, pipeline: pipeline, challenges: challenges, webClient: webClient,
         transactions: transactions, credentialRecovery: credentialRecovery,
         observations: observations)
-      self.challenges = challenges
-      self.observations = observations ?? service.observations
     }
 
     /// Protocol families can omit web or transaction material while retaining the same account

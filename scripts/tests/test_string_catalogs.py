@@ -1,13 +1,11 @@
-import importlib.util
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location(
-    'string_catalogs', Path(__file__).resolve().parents[1] / 'string_catalogs.py')
-catalogs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(catalogs)
+from script_loader import load_script
+
+catalogs = load_script('string_catalogs')
 
 
 class StringCatalogTests(unittest.TestCase):

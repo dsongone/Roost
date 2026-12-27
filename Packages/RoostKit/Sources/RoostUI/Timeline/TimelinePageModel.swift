@@ -5,14 +5,6 @@ import RoostDiagnostics
 public import RoostDomain
 public import RoostIdentity
 
-/// Internal projection boundary for deterministic scheduling tests; production uses the same
-/// protocol normalizer and projector actor as before.
-nonisolated protocol TimelineProjecting: Sendable {
-  func project(_ snapshot: TimelineSnapshot, filters: FilterRuleSet) async throws
-    -> [TimelineEntryRow]
-}
-extension TimelineProjector: TimelineProjecting {}
-
 public enum TimelinePagePhase: Sendable, Equatable { case idle, opening, ready, failed }
 
 /// Decides whether returning to a page asks for new data. Only a page in an active scene whose
@@ -253,25 +245,20 @@ public final class TimelinePageModel {
   @ObservationIgnored let rowState = TimelineRowStateStore()
   @ObservationIgnored let localSearchRowState = TimelineRowStateStore()
   @ObservationIgnored private let projectionPurpose: TimelineProjectionPurpose
-  @ObservationIgnored private let injectedProjector: (any TimelineProjecting)?
   @ObservationIgnored private(set) var ownedProjector: TimelineProjector?
   var snapshotScope: TimelineSnapshotScope {
-    guard injectedProjector == nil else { return .full }
     switch projectionPurpose {
     case .full: return .full
     case .ownProfileHeader: return .ownProfileHeader
     case .stateOnly: return .stateOnly
     }
   }
-  var projector: any TimelineProjecting {
-    if let injectedProjector { return injectedProjector }
+  var projector: TimelineProjector {
     if let ownedProjector { return ownedProjector }
     let created = TimelineProjector(purpose: projectionPurpose)
     ownedProjector = created
     return created
   }
-  @ObservationIgnored let preparePresentation:
-    @Sendable (TimelinePresentationInput) async throws -> TimelinePresentation
   @ObservationIgnored var localPresentation: Task<Void, Never>?
   @ObservationIgnored var presentationRevision = UUID()
   @ObservationIgnored var presentationInputRevision = UUID()
@@ -364,19 +351,6 @@ public final class TimelinePageModel {
     self.refreshGate = refreshGate
     self.now = now
     self.projectionPurpose = projectionPurpose
-    injectedProjector = nil
-    preparePresentation = TimelinePresentation.prepare
-  }
-  init(
-    projector: any TimelineProjecting,
-    prepare: @escaping @Sendable (TimelinePresentationInput) async throws -> TimelinePresentation =
-      TimelinePresentation.prepare
-  ) {
-    projectionPurpose = .full
-    injectedProjector = projector
-    preparePresentation = prepare
-    refreshGate = TimelineRefreshGate()
-    now = Date.init
   }
   isolated deinit {
     startup?.cancel()
@@ -418,7 +392,6 @@ public final class TimelinePageModel {
     phase = .opening
     let token = renderingID
     let projector = self.projector
-    let preparePresentation = self.preparePresentation
     let pendingClose = pendingCloses[query]?.task
     let initial = TimelinePageStartup.InitialContext(
       filters: filters.rules,
@@ -435,7 +408,7 @@ public final class TimelinePageModel {
     startup = TimelinePageStartup.startOpening(
       slot: slot, query: query, account: account, reader: reader, pendingClose: pendingClose,
       token: token, refresh: refresh, initial: initial, snapshotScope: snapshotScope,
-      projector: projector, preparePresentation: preparePresentation, model: self)
+      projector: projector, model: self)
   }
   @discardableResult
   public func stop() -> Task<Void, Never>? {

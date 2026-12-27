@@ -89,12 +89,6 @@ public actor RequestScheduler {
     serverNotBefore[origin] = max(serverNotBefore[origin] ?? now, now + delay)
   }
 
-  /// Admits a request without server gates (writes and tests). Waits in FIFO order for local
-  /// capacity.
-  public func acquire(origin: NetworkOrigin) async throws -> SchedulerPermit {
-    try await acquire(origin: origin, serverWaitBudget: nil)
-  }
-
   /// A read supplies its original remaining budget and revalidates ownership in that closure.
   /// A missing closure bypasses server gates (writes); a closure returning nil cannot wait for a
   /// server cooldown. Local capacity is always waited for in FIFO order.
@@ -127,7 +121,6 @@ public actor RequestScheduler {
     admit(at: observedTime)
   }
 
-  public var activeCount: Int { permits.count }
   public var queuedCount: Int { waiters.count }
 
   private func serverDelay(origin: NetworkOrigin) async -> Duration? {

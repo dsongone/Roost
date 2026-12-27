@@ -21,18 +21,7 @@ public enum OwnLikesNormalizer {
       throw NormalizationError.unexpectedIdentity
     }
     let batch = try await TimelineNormalizer.normalize(response, profile: profile, context: context)
-    let cursors = batch.patch.cursors.mapValues { value in
-      if case .value(let cursor) = value {
-        return FieldInput.value(
-          TimelineCursor(token: cursor.token, context: cursorContext(user: user)))
-      }
-      return value
-    }
-    return NormalizedBatch(
-      entities: batch.entities,
-      patch: TimelinePatch(
-        query: batch.patch.query, direction: batch.patch.direction,
-        instructions: (context.direction == .refresh ? [.clear] : []) + batch.patch.instructions,
-        cursors: cursors), issues: batch.issues)
+    return batch.asSnapshot(
+      cursors: batch.patch.cursors.rebinding(context: cursorContext(user: user)))
   }
 }

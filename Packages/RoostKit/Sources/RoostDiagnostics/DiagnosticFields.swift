@@ -8,7 +8,7 @@ public enum DiagnosticStage: String, Sendable, Codable {
   case cacheRead, cacheWrite, cacheOverlay, mediaStore, databaseCommit
   /// The step at which a saved session stopped restoring at launch.
   case vaultMissing, vaultCorrupt, vaultVersionMismatch, payloadUnreadable, payloadMismatch
-  case authTokenExpired, csrfTokenExpired, signInCookiesMissing, keychainUnavailable
+  case authTokenExpired, signInCookiesMissing, keychainUnavailable
   /// Runtime session recovery reasons and outcomes (value-free).
   case missingCSRF, csrfMismatch, invalidCredentials, expiredToken, unconfirmedUnauthorized
 }

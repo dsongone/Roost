@@ -3,15 +3,6 @@ import RoostDomain
 import RoostIdentity
 
 extension TimelineFileCache {
-  enum ReadStep: Sendable {
-    case afterDecode(QueryIdentity)
-    case joinedDecode(QueryIdentity)
-  }
-
-  enum WriteStep: Sendable {
-    case afterPrepare(QueryIdentity)
-  }
-
   /// Immutable on-disk content of `roost-timeline-pages-v1/<accountDigest>/<bodyDigest>.page`.
   /// Saved timestamp, viewport anchor, and overlay revision live in `timeline_page` so unchanged
   /// refreshes reuse the existing body file without rewriting it.
@@ -127,16 +118,11 @@ extension TimelineFileCache {
 
   @concurrent static func decodeLargePageBody(
     _ path: URL, expectedBytes: Int, expectedDigest: String, query: QueryIdentity,
-    maximumEntryBytes: Int, afterDecode: (@Sendable () async -> Void)? = nil
+    maximumEntryBytes: Int
   ) async throws -> PageBodyRead {
-    let decoded = try decodePageBody(
+    try decodePageBody(
       path, expectedBytes: expectedBytes, expectedDigest: expectedDigest, query: query,
       maximumEntryBytes: maximumEntryBytes)
-    if let afterDecode {
-      await afterDecode()
-      try Task.checkCancellation()
-    }
-    return decoded
   }
 
   static func decodeViewport(_ data: Data?) -> ViewportAnchor? {

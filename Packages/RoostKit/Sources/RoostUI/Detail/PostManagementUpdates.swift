@@ -172,20 +172,14 @@ nonisolated enum ProfileRecheckDecision: Equatable, Sendable {
 /// fires while hidden or backgrounded, never accelerates on failure or offline state, and stops
 /// once the expected change is visible, a refresh covered the slot, or access/rate-limit stops it.
 nonisolated struct ProfileRecheckTracker: Equatable, Sendable {
-  static let defaultDelays: [Duration] = [.seconds(5), .seconds(20)]
-
   struct Pending: Equatable, Sendable {
     let expectation: ProfileRecheckExpectation
     let recordedAt: ContinuousClock.Instant
     var nextDelayIndex: Int = 0
   }
 
-  let delays: [Duration]
+  let delays: [Duration] = [.seconds(5), .seconds(20)]
   private(set) var pending: Pending?
-
-  init(delays: [Duration] = Self.defaultDelays) {
-    self.delays = delays
-  }
 
   mutating func record(
     _ expectation: ProfileRecheckExpectation, at now: ContinuousClock.Instant

@@ -75,7 +75,6 @@ nonisolated enum PostMenuNode: Equatable, Sendable {
 /// Pure value inputs consumed by `PostMenuBuilder.build(context:)`.
 nonisolated struct PostMenuContext: Sendable {
   let post: PostRowModel
-  let expanded: Bool
   let previewOnly: Bool
   let recommendationPosition: FeedbackPosition?
   let recommendationTree: TimelineFeedback?
@@ -118,7 +117,7 @@ nonisolated enum PostMenuBuilder {
 
     var nodes: [PostMenuNode] = []
 
-    // 1. Top compact palette: Share via…, Copy link, Share as Image
+    // Top compact palette: Share via…, Copy link, Share as Image
     var palette: [PostMenuItem] = []
     if let url = post.canonicalLink {
       palette.append(
@@ -145,7 +144,6 @@ nonisolated enum PostMenuBuilder {
       nodes.append(.divider)
     }
 
-    // 2. Open in new window
     if context.canOpenInNewWindow, let id = post.id {
       nodes.append(
         .item(
@@ -156,7 +154,6 @@ nonisolated enum PostMenuBuilder {
             action: .openInNewWindow(id, post.owner))))
     }
 
-    // 3. Reply / Quote
     if context.canCompose, let id = post.id, post.available {
       nodes.append(.divider)
       nodes.append(
@@ -175,7 +172,6 @@ nonisolated enum PostMenuBuilder {
       nodes.append(.divider)
     }
 
-    // 4. Media save actions
     if context.canSaveMedia, post.available,
       post.mediaAccess(settings: context.sensitiveSettings, revealed: false).canExport
     {
@@ -184,14 +180,12 @@ nonisolated enum PostMenuBuilder {
 
     nodes.append(.divider)
 
-    // 5. Conversation mute submenu
     if context.canMuteConversation, post.conversation != nil, post.id != nil, post.available,
       !post.readOnlyHistory
     {
       nodes.append(conversationMuteNode(context: context))
     }
 
-    // 6. Post analytics (own post)
     if isOwnPost, post.available, !post.readOnlyHistory, context.hasAnalytics {
       nodes.append(
         .item(
@@ -202,7 +196,6 @@ nonisolated enum PostMenuBuilder {
             action: .postAnalytics)))
     }
 
-    // 7. Post interactions submenu
     if post.available, !post.readOnlyHistory, let id = post.id {
       var dirNodes: [PostMenuNode] = []
       if context.interactionDirectories.contains(.quotes) {
@@ -243,7 +236,6 @@ nonisolated enum PostMenuBuilder {
       }
     }
 
-    // 8. Edit history
     if context.editHistoryAvailable, !post.readOnlyHistory,
       let latest = post.editHistory?.versions.last, post.available
     {
@@ -256,7 +248,6 @@ nonisolated enum PostMenuBuilder {
             action: .editHistory(latest))))
     }
 
-    // 9. Report / Post management / Hidden replies / Manage reply
     if let id = post.id, post.available {
       if context.canReport, !isOwnPost {
         nodes.append(
@@ -304,7 +295,6 @@ nonisolated enum PostMenuBuilder {
 
     nodes.append(.divider)
 
-    // 10. More sharing options submenu
     var sharingChildren: [PostMenuNode] = []
     if let text = PostTranslationCopy.originalText(for: post) {
       sharingChildren.append(
@@ -360,7 +350,6 @@ nonisolated enum PostMenuBuilder {
         disabled: false,
         children: sharingChildren))
 
-    // 11. For You recommendation feedback section
     if let position = context.recommendationPosition, let tree = context.recommendationTree {
       let actions = tree.roots.compactMap { tree.actions[$0] }
       let feedbackItems: [PostMenuNode] = actions.map { action in
@@ -378,7 +367,7 @@ nonisolated enum PostMenuBuilder {
         .section(title: String(localized: "For you feedback"), children: feedbackItems))
     }
 
-    // 12. Delete post (always last and separated)
+    // Delete post (always last and separated)
     if isOwnPost, context.canDeletePost, post.id != nil {
       nodes.append(.divider)
       nodes.append(

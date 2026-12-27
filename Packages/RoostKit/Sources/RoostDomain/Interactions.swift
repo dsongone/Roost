@@ -380,11 +380,6 @@ public actor PostInteractionCoordinator {
     await queue.retain { owners.contains($0.owner) }
   }
 
-  /// The operation an unknown result waits on, captured before its read-only check.
-  public func unknownOperation(for target: PostInteractionTarget) async -> UUID? {
-    await queue.unknownOperation(for: target)
-  }
-
   /// Capture the operation before starting its read.
   public func operationForCheck(_ target: PostInteractionTarget) async -> UUID? {
     await queue.unknownOperation(for: target)

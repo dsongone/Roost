@@ -63,8 +63,7 @@ extension ReadingPersistenceActor {
   }
 
   private func loadCapacity(
-    _ account: AccountID, in conn: Database, local: inout [AccountID: SeenCapacity],
-    countQueriesDelta: inout Int
+    _ account: AccountID, in conn: Database, local: inout [AccountID: SeenCapacity]
   ) throws -> SeenCapacity {
     if let cached = local[account] { return cached }
     if let cached = seenCapacity[account] {
@@ -81,7 +80,6 @@ extension ReadingPersistenceActor {
         conn, sql: "SELECT COUNT(*) FROM seen_event WHERE account_key = ?", arguments: [key]) ?? 0
     let value = SeenCapacity(occurrences: occ, events: evt)
     local[account] = value
-    countQueriesDelta += 2
     return value
   }
 
@@ -90,18 +88,9 @@ extension ReadingPersistenceActor {
     var validatedHistory: [AccountID: UInt64] = [:]
     var sequences: [AccountID: SeenSequenceRow] = [:]
     var capacities: [AccountID: SeenCapacity] = [:]
-    var countQueriesDelta = 0
-    var didMutate = false
     var touchedHistoryAccounts: Set<AccountID> = []
     var updatedPolicies: [AccountID: HistoryPolicy] = [:]
-    var historyCountDeltas: [AccountID: Int] = [:]
     let encoder = JSONEncoder()
-  }
-
-  func recordSeen(_ event: SeenObservation, policy: SeenPolicy) throws -> SeenReceipt {
-    let receipts = try recordSeenBatch(
-      [SeenHistoryObservation(event: event, content: nil, startedAt: nil)], policy: policy)
-    return receipts[0]
   }
 
   func recordSeenBatch(_ batch: [SeenHistoryObservation], policy: SeenPolicy) throws
@@ -127,19 +116,16 @@ extension ReadingPersistenceActor {
             }
             let mutated = try applyReadingHistory(
               item.event, receipt: receipt, content: item.content,
-              owner: item.ticket?.owner ?? owner, startedAt: startedAt,
-              revision: item.ticket?.revision, in: conn,
+              startedAt: startedAt, in: conn,
               policies: &state.updatedPolicies, encoder: state.encoder)
             if mutated {
-              state.didMutate = true
               state.touchedHistoryAccounts.insert(owner.id)
             }
           }
           receipts.append(receipt)
         }
         for account in state.touchedHistoryAccounts {
-          let finalCount = try enforceHistoryCapacity(for: account, in: conn)
-          state.historyCountDeltas[account] = finalCount
+          try enforceHistoryCapacity(for: account, in: conn)
         }
         try Task.checkCancellation()
       }
@@ -149,11 +135,8 @@ extension ReadingPersistenceActor {
       throw error
     }
 
-    seenCountQueries += state.countQueriesDelta
     for (account, cap) in state.capacities { seenCapacity[account] = cap }
     for (account, pol) in state.updatedPolicies { historyPolicies[account] = pol }
-    for (account, cnt) in state.historyCountDeltas { historyCounts[account] = cnt }
-    if state.didMutate { commitCount += 1 }
     return receipts
   }
 
@@ -194,8 +177,7 @@ extension ReadingPersistenceActor {
       return SeenReceipt(observationID: event.id, observationOrder: evOrder, duplicate: true)
     }
 
-    let counts = try loadCapacity(
-      account, in: conn, local: &state.capacities, countQueriesDelta: &state.countQueriesDelta)
+    let counts = try loadCapacity(account, in: conn, local: &state.capacities)
     guard counts.events < policy.maximumEvents else { throw SeenError.capacity }
 
     let existingOcc = try Row.fetchOne(
@@ -257,70 +239,13 @@ extension ReadingPersistenceActor {
     state.capacities[account] = SeenCapacity(
       occurrences: counts.occurrences + (existingOcc == nil ? 1 : 0),
       events: counts.events + 1)
-    state.didMutate = true
     return SeenReceipt(observationID: event.id, observationOrder: newOrder, duplicate: false)
-  }
-
-  func seenSnapshot(owner: AccountRef) throws -> SeenSnapshot {
-    try validateSeen(owner)
-    let accountKey = owner.id.storageKey
-    let generation = owner.sessionGeneration
-    struct RawOcc {
-      let key: String
-      let accountKey: String
-      let postKey: String
-      let data: Data
-      let lastObservedAt: Double
-      let order: Int64
-      let exposures: Int64
-    }
-    let rows: [RawOcc] = try db.read { conn in
-      if try RoostReadingDatabase.isFenced(conn, accountKey: accountKey, generation: generation) {
-        throw SeenError.superseded
-      }
-      return try Row.fetchAll(
-        conn,
-        sql: """
-          SELECT key, account_key, post_key, occurrence_data, last_observed_at,
-                 observation_order, exposures
-          FROM seen_occurrence
-          WHERE account_key = ?
-          ORDER BY observation_order DESC, post_key ASC, key ASC
-          """,
-        arguments: [accountKey]
-      ).map { row in
-        RawOcc(
-          key: row["key"], accountKey: row["account_key"], postKey: row["post_key"],
-          data: row["occurrence_data"], lastObservedAt: row["last_observed_at"],
-          order: row["observation_order"], exposures: row["exposures"])
-      }
-    }
-    let decoder = JSONDecoder()
-    var values: [SeenOccurrence] = []
-    var corrupt = 0
-    for row in rows {
-      do {
-        let occurrence = try decoder.decode(OccurrenceIdentity.self, from: row.data)
-        guard occurrence.entry.query.account == owner.id, row.accountKey == accountKey,
-          row.key == (try occurrenceKey(occurrence)), row.postKey == postKey(occurrence.post),
-          row.order > 0, row.exposures > 0
-        else { throw SeenError.corruptRecord }
-        values.append(
-          SeenOccurrence(
-            identity: occurrence, lastObservedAt: Date(timeIntervalSince1970: row.lastObservedAt),
-            observationOrder: row.order, exposures: row.exposures))
-      } catch {
-        corrupt += 1
-      }
-    }
-    return SeenSnapshot(occurrences: values, corruptRecords: corrupt)
   }
 
   /// Atomically deletes expired seen occurrences and events for `owner` inside one SQLite
   /// transaction (unlike SwiftData batch deletes, rollback leaves zero partial deletions).
   func cleanupSeen(
-    owner: AccountRef, policy: SeenPolicy, now: Date, force: Bool,
-    afterOccurrenceDelete: @Sendable () throws -> Void = {}
+    owner: AccountRef, policy: SeenPolicy, now: Date, force: Bool
   ) throws -> SeenCleanup {
     try validateSeen(owner)
     let accountKey = owner.id.storageKey
@@ -344,7 +269,6 @@ extension ReadingPersistenceActor {
           sql: "DELETE FROM seen_occurrence WHERE account_key = ? AND last_observed_at < ?",
           arguments: [accountKey, cutoffTs])
         let expiredCount = conn.changesCount
-        if expiredCount > 0 { try afterOccurrenceDelete() }
         try Task.checkCancellation()
         try conn.execute(
           sql: "DELETE FROM seen_event WHERE account_key = ? AND observed_at < ?",
@@ -359,12 +283,9 @@ extension ReadingPersistenceActor {
           arguments: [accountKey, seq.value, nowTs])
         return SeenCleanup(occurrences: expiredCount, events: oldEventCount, skipped: false)
       }
-      if !result.skipped {
-        if result.occurrences > 0 || result.events > 0 {
-          seenCapacity.removeValue(forKey: owner.id)
-          db.incrementalVacuum()
-        }
-        commitCount += 1
+      if !result.skipped, result.occurrences > 0 || result.events > 0 {
+        seenCapacity.removeValue(forKey: owner.id)
+        db.incrementalVacuum()
       }
       return result
     } catch {
@@ -391,7 +312,6 @@ extension ReadingPersistenceActor {
       seenCapacity.removeAll()
       db.incrementalVacuum()
       try db.checkpointTruncate()
-      commitCount += 1
     }
   }
 }

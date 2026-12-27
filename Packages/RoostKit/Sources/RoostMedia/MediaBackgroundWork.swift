@@ -21,13 +21,6 @@ public enum MediaBackgroundWork {
     return try await work()
   }
 
-  @concurrent public static func inspectPhotoForEditing(
-    _ file: URL, mediaType: String
-  ) async throws -> PhotoEditSource {
-    try Task.checkCancellation()
-    return try PhotoUploadPreparation.inspectForEditing(file, mediaType: mediaType)
-  }
-
   /// A small upright preview of a local photo, or of a GIF's first frame, decoded straight
   /// from the file at the requested size: no hashing, full-size raster or whole-file read.
   @concurrent public static func thumbnail(

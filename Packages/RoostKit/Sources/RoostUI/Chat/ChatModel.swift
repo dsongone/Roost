@@ -275,10 +275,8 @@ public final class ChatModel {
       guard isCurrent(owner, token) else { return }
       requests = merged
       requestsNextCursor = nextCursor
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
     }
   }
 
@@ -295,10 +293,8 @@ public final class ChatModel {
         let updated = try await coordinator.conversations(owner: owner)
         if isCurrent(owner, token) { conversations = updated }
       }
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
     }
   }
 
@@ -320,10 +316,8 @@ public final class ChatModel {
       guard isCurrent(owner, token) else { return }
       messagesByConversation[conversationID] = loaded
       outboxItems = outbox
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
     }
   }
 
@@ -339,11 +333,8 @@ public final class ChatModel {
         conversations.insert(conversation, at: 0)
       }
       return conversation
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
-      return nil
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
       return nil
     }
   }
@@ -416,10 +407,8 @@ public final class ChatModel {
         outboxItems = outbox
         messagesByConversation[item.conversationID] = thread
       }
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
     }
   }
 
@@ -442,11 +431,14 @@ public final class ChatModel {
       requests = loadedRequests
       requestsNextCursor = nextCursor
       outboxItems = outbox
-    } catch let chatError as ChatError {
-      if isCurrent(owner, token) { error = chatError }
     } catch {
-      if isCurrent(owner, token) { self.error = .unavailable }
+      recordError(error, owner: owner, token: token)
     }
+  }
+
+  private func recordError(_ caught: any Error, owner: AccountRef, token: UUID) {
+    guard isCurrent(owner, token) else { return }
+    error = caught as? ChatError ?? .unavailable
   }
 
   private func resetDecryptedPresentation() {

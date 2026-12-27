@@ -5,12 +5,12 @@ import RoostApplication
 import RoostDomain
 import RoostIdentity
 import RoostMedia
+import RoostPersistence
 import RoostText
 import SwiftUI
 import Testing
 import UIKit
 
-@testable import RoostPersistence
 @testable import RoostUI
 
 /// Answers each read with the next delivery, the last one repeating; `age` dates it back.
@@ -31,29 +31,11 @@ private actor SearchFieldSource: TimelineDataSource {
     let delivery = deliveries[min(index, deliveries.count - 1)]
     index += 1
     if delay > .zero { try await Task.sleep(for: delay) }
-    let batch = NormalizedBatch(
-      entities: delivery.rows.1,
-      patch: TimelinePatch(
-        query: ticket.binding.query, direction: ticket.direction,
-        instructions: [.clear, .add(delivery.rows.0)]),
-      issues: [])
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    return TimelineReadDelivery(
-      batch: batch, lease: lease, receivedAt: Date().addingTimeInterval(-delivery.age))
+    return makeTimelineDelivery(
+      for: ticket, delivery.rows, receivedAt: Date().addingTimeInterval(-delivery.age))
   }
 
   func validate(_ lease: RequestLease) {}
-}
-
-private actor SearchFieldStubImages: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
 }
 
 @MainActor @Observable private final class SearchFieldHostState {
@@ -89,12 +71,7 @@ private actor SearchFieldStubImages: ImageLoading {
       $0.preferences = preferences
       $0.inlinePlaybackPool = pool
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: account.id)
     .environment(\.timelinePageVisible, true)
     .environment(\.timelineOverlayPresented, false)
   }
@@ -103,7 +80,7 @@ private actor SearchFieldStubImages: ImageLoading {
     Group {
       if let selection = state.selection {
         SearchResultsStack(
-          selection: selection, reader: reader, images: SearchFieldStubImages(),
+          selection: selection, reader: reader, images: NoImageLoader(),
           environment: MediaEnvironment(
             isExpensive: false, isConstrained: false, isLowPower: false))
       } else {
@@ -148,13 +125,6 @@ private actor SearchFieldStubImages: ImageLoading {
 @MainActor
 struct SearchFieldAfterSubmitTests {
   private let owner = AccountRef(id: AccountID(userID: "search-field"), sessionGeneration: 1)
-
-  private func controllers(in root: UIViewController) -> [TimelineCollectionViewController] {
-    var found: [TimelineCollectionViewController] = []
-    if let controller = root as? TimelineCollectionViewController { found.append(controller) }
-    for child in root.children { found.append(contentsOf: controllers(in: child)) }
-    return found
-  }
 
   private func searchBar(in root: UIViewController) -> UISearchBar? {
     if let bar = root.navigationItem.searchController?.searchBar, bar.window != nil { return bar }
@@ -209,23 +179,14 @@ struct SearchFieldAfterSubmitTests {
     let window: UIWindow
     let host: UIViewController
     let previous: UIWindow?
-    func unmount() {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    func unmount() { restoreTestWindow(window, previous: previous) }
   }
 
   private func mount(_ state: SearchFieldHostState, reader: TimelineReader) async throws
     -> Mounted
   {
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let prefs = try await makeTestPreferences()
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: SearchFieldHostView(
         state: state, account: owner, reader: reader, preferences: prefs,
@@ -273,10 +234,7 @@ struct SearchFieldAfterSubmitTests {
   @Test(.timeLimit(.minutes(1)))
   func searchingAgainOpensAtXsNewFirstResultWithTheFieldShown() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .search, filter: "SwiftUI")
     // The first visit is a day old by the second, when X ranks a new post first.
     let reader = TimelineReader(
@@ -302,10 +260,7 @@ struct SearchFieldAfterSubmitTests {
   @Test(.timeLimit(.minutes(1)))
   func reopeningARecentSearchAfterReadingDownStaysAtTheTopWithTheFieldShown() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .search, filter: "SwiftUI")
     // X answers after a moment, so the cached rows show first.
     let reader = TimelineReader(
@@ -366,10 +321,7 @@ struct SearchFieldAfterSubmitTests {
   @Test(.timeLimit(.minutes(1)))
   func searchChosenAfterTheIdlePageScrolledShowsItsTermInTheField() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .search, filter: "SwiftUI")
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),

@@ -1,17 +1,13 @@
 import copy
-import importlib.util
 import json
 import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
+from script_loader import ROOT, load_script
 from verification import docs_root
 
-spec = importlib.util.spec_from_file_location('gen_contracts', ROOT / 'scripts/gen-contracts.py')
-gen = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gen)
+gen = load_script('gen-contracts')
 
 
 class StandaloneContractsTests(unittest.TestCase):

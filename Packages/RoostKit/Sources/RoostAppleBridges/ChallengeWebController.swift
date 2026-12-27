@@ -80,14 +80,7 @@
       #if DEBUG
         webView.isInspectable = true
       #endif
-      webView.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(webView)
-      NSLayoutConstraint.activate([
-        webView.topAnchor.constraint(equalTo: view.topAnchor),
-        webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-        webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      ])
+      view.installFullscreen(webView)
       self.webView = webView
       let store = configuration.websiteDataStore.httpCookieStore
       cookieStore = store

@@ -85,16 +85,7 @@ extension PublishCoordinator {
       throw await createFailure(
         error, draft: current, claim: claim, owner: owner, threadRun: threadRun)
     }
-    do {
-      try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
-    } catch {
-      throw PublishFailure(
-        stage: .verifying, draft: current, cause: PublishFailure.classify(error), dispatched: true)
-    }
-    if Task.isCancelled {
-      throw PublishFailure(
-        stage: .verifying, draft: current, cause: .cancelled, dispatched: true)
-    }
+    try await recordAcknowledgement(receipt, post: post, draft: current, owner: owner)
     if mixed {
       let acknowledged = try await acknowledgedReceipt(current, owner: owner)
       return try await confirmAcknowledgedPublication(acknowledged, draft: current, owner: owner)
@@ -141,18 +132,25 @@ extension PublishCoordinator {
     } catch {
       throw await createFailure(error, draft: current, claim: claim, owner: owner)
     }
+    try await recordAcknowledgement(receipt, post: post, draft: current, owner: owner)
+    let acknowledged = try await acknowledgedReceipt(current, owner: owner)
+    return try await confirmAcknowledgedPublication(acknowledged, draft: current, owner: owner)
+  }
+
+  private func recordAcknowledgement(
+    _ receipt: DraftPublicationReceipt, post: PostIdentity, draft: Draft, owner: AccountRef,
+    failIfCancelled: Bool = true
+  ) async throws {
     do {
       try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
     } catch {
       throw PublishFailure(
-        stage: .verifying, draft: current, cause: PublishFailure.classify(error), dispatched: true)
+        stage: .verifying, draft: draft, cause: PublishFailure.classify(error), dispatched: true)
     }
-    if Task.isCancelled {
+    if failIfCancelled, Task.isCancelled {
       throw PublishFailure(
-        stage: .verifying, draft: current, cause: .cancelled, dispatched: true)
+        stage: .verifying, draft: draft, cause: .cancelled, dispatched: true)
     }
-    let acknowledged = try await acknowledgedReceipt(current, owner: owner)
-    return try await confirmAcknowledgedPublication(acknowledged, draft: current, owner: owner)
   }
 
   static func persistAcknowledgement(
@@ -273,16 +271,7 @@ extension PublishCoordinator {
     guard let receipt = await claim.receipt else {
       throw PublishFailure(stage: .preparing, draft: draft)
     }
-    do {
-      try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
-    } catch {
-      throw PublishFailure(
-        stage: .verifying, draft: draft, cause: PublishFailure.classify(error), dispatched: true)
-    }
-    if Task.isCancelled {
-      throw PublishFailure(
-        stage: .verifying, draft: draft, cause: .cancelled, dispatched: true)
-    }
+    try await recordAcknowledgement(receipt, post: post, draft: draft, owner: owner)
     return post
   }
 
@@ -311,12 +300,8 @@ extension PublishCoordinator {
     guard let receipt = await claim.receipt else {
       throw PublishFailure(stage: .preparing, draft: draft)
     }
-    do {
-      try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
-    } catch {
-      throw PublishFailure(
-        stage: .verifying, draft: draft, cause: PublishFailure.classify(error), dispatched: true)
-    }
+    try await recordAcknowledgement(
+      receipt, post: post, draft: draft, owner: owner, failIfCancelled: false)
     let acknowledged = try await acknowledgedReceipt(draft, owner: owner)
     return try await confirmAcknowledgedPublication(acknowledged, draft: draft, owner: owner)
   }
@@ -360,12 +345,8 @@ extension PublishCoordinator {
     guard let receipt = await claim.receipt else {
       throw PublishFailure(stage: .preparing, draft: draft)
     }
-    do {
-      try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
-    } catch {
-      throw PublishFailure(
-        stage: .verifying, draft: draft, cause: PublishFailure.classify(error), dispatched: true)
-    }
+    try await recordAcknowledgement(
+      receipt, post: post, draft: draft, owner: owner, failIfCancelled: false)
     let acknowledged = try await acknowledgedReceipt(draft, owner: owner)
     return try await confirmAcknowledgedPublication(acknowledged, draft: draft, owner: owner)
   }
@@ -494,16 +475,7 @@ extension PublishCoordinator {
       }
       throw await createFailure(error, draft: current, claim: claim, owner: owner)
     }
-    do {
-      try await Self.persistAcknowledgement(receipt, post: post, owner: owner, drafts: drafts)
-    } catch {
-      throw PublishFailure(
-        stage: .verifying, draft: current, cause: PublishFailure.classify(error), dispatched: true)
-    }
-    if Task.isCancelled {
-      throw PublishFailure(
-        stage: .verifying, draft: current, cause: .cancelled, dispatched: true)
-    }
+    try await recordAcknowledgement(receipt, post: post, draft: current, owner: owner)
     await cleanupConfirmedPublication(receipt, owner: owner)
     return post
   }

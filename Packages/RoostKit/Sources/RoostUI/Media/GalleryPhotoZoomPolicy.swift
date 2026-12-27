@@ -113,26 +113,6 @@ nonisolated enum GalleryPhotoZoomPolicy {
       contentOffset: CGPoint(x: -inset.left, y: -inset.top))
   }
 
-  static func doubleTapZoomRect(
-    tapPointInContent: CGPoint, viewport: CGSize, fittedSize: CGSize,
-    targetScale: CGFloat = doubleTapScale
-  ) -> CGRect {
-    guard viewport.width > 0, viewport.height > 0,
-      fittedSize.width > 0, fittedSize.height > 0,
-      targetScale > 0
-    else { return .zero }
-    let clampedTap = CGPoint(
-      x: min(fittedSize.width, max(0, tapPointInContent.x)),
-      y: min(fittedSize.height, max(0, tapPointInContent.y)))
-    let width = viewport.width / targetScale
-    let height = viewport.height / targetScale
-    return CGRect(
-      x: clampedTap.x - width / 2,
-      y: clampedTap.y - height / 2,
-      width: width,
-      height: height)
-  }
-
   static func doubleTapTarget(
     currentScale: CGFloat, tapPointInContent: CGPoint,
     viewport: CGSize, fittedSize: CGSize, isImageLoaded: Bool
@@ -144,12 +124,12 @@ nonisolated enum GalleryPhotoZoomPolicy {
       return resetState(viewport: viewport, fittedSize: fittedSize)
     }
     let targetScale = doubleTapScale
-    let zoomRect = doubleTapZoomRect(
-      tapPointInContent: tapPointInContent, viewport: viewport, fittedSize: fittedSize,
-      targetScale: targetScale)
+    let clampedTap = CGPoint(
+      x: min(fittedSize.width, max(0, tapPointInContent.x)),
+      y: min(fittedSize.height, max(0, tapPointInContent.y)))
     let desired = CGPoint(
-      x: zoomRect.midX * targetScale - viewport.width / 2,
-      y: zoomRect.midY * targetScale - viewport.height / 2)
+      x: clampedTap.x * targetScale - viewport.width / 2,
+      y: clampedTap.y * targetScale - viewport.height / 2)
     let inset = contentInset(viewport: viewport, fittedSize: fittedSize, zoomScale: targetScale)
     let offset = clampedOffset(
       desired, viewport: viewport, fittedSize: fittedSize, zoomScale: targetScale)

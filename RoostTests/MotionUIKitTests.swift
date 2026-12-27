@@ -140,11 +140,6 @@ struct MotionUIKitTests {
     }
   }
 
-  private func firstEditor(in view: UIView) -> UITextView? {
-    if let editor = view as? UITextView { return editor }
-    return view.subviews.lazy.compactMap { self.firstEditor(in: $0) }.first
-  }
-
   /// A post editor growing out of the New post button takes the keyboard once its page has
   /// grown, not while the page is still on its way; an ordinary sheet takes it at once.
   @Test func zoomedEditorTakesTheKeyboardAfterItsPageHasGrown() async throws {
@@ -153,18 +148,13 @@ struct MotionUIKitTests {
   }
 
   private func presentEditor(waits: Bool) async throws -> (duringTransition: Bool, after: Bool) {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let root = UIViewController()
     window.rootViewController = root
     window.makeKeyAndVisible()
     defer {
       root.dismiss(animated: false)
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
+      restoreTestWindow(window, previous: previous)
     }
     try await nextNativeFrame()
     let sheet = UIHostingController(rootView: PresentedEditor(waits: waits))
@@ -172,12 +162,12 @@ struct MotionUIKitTests {
     var duringTransition = false
     var frames = 0
     while sheet.isBeingPresented || sheet.transitionCoordinator != nil, frames < 120 {
-      if firstEditor(in: sheet.view)?.isFirstResponder == true { duringTransition = true }
+      if textView(in: sheet.view)?.isFirstResponder == true { duringTransition = true }
       try await nextNativeFrame()
       frames += 1
     }
     try await nextNativeFrame()
-    let editor = firstEditor(in: sheet.view)
+    let editor = textView(in: sheet.view)
     let after = editor?.isFirstResponder == true
     editor?.resignFirstResponder()
     return (duringTransition, after)

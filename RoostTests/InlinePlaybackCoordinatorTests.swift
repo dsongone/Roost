@@ -103,8 +103,6 @@ import Testing
 
   @Test func reevaluationDoesNotReplayPausedCompletedHiddenSuspendedOffscreenOrEvictedTiles() {
     let coordinator = TimelineInlinePlaybackCoordinator(clock: { 100 })
-    let pool = InlinePlaybackPool()
-    coordinator.pool = pool
     coordinator.viewportProvider = { CGRect(x: 0, y: 0, width: 390, height: 800) }
     let tileFrame = Mutex(CGRect(x: 0, y: 300, width: 350, height: 200))
 

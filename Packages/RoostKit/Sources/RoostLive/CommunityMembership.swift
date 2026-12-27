@@ -146,9 +146,9 @@ public struct LiveCommunityMembership: CommunityMembershipChanging {
       endpoint, bearer: profile.bearer, transactionIDs: profile.transactionIDs, owner: owner,
       browser: browser, challengePolicy: .stopWithoutReplay,
       record: {
-        record(
-          desired, endpoint: endpoint, requestingApproval: requestingApproval, failure: $0,
-          status: $1)
+        sender.recordCommunityMembership(
+          contractID: endpoint.key.contractID, desired: desired,
+          requestingApproval: requestingApproval, failure: $0, status: $1)
       },
       build: { try .graphQL(endpoint, payload: payload, headers: headers) },
       decode: { envelope in
@@ -164,14 +164,5 @@ public struct LiveCommunityMembership: CommunityMembershipChanging {
           desired ? ["Member", "Moderator", "Admin"].contains(role) : role == "NonMember"
         else { throw PublishingError.rejected }
       })
-  }
-
-  private func record(
-    _ desired: Bool, endpoint: PipelineEndpoint, requestingApproval: Bool, failure: (any Error)?,
-    status: Int?
-  ) {
-    sender.recordCommunityMembership(
-      contractID: endpoint.key.contractID, desired: desired,
-      requestingApproval: requestingApproval, failure: failure, status: status)
   }
 }

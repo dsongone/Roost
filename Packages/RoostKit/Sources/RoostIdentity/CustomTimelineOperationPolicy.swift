@@ -25,11 +25,10 @@ public enum CustomTimelineOperationPolicy {
     "FriendshipLookup",
   ]
 
-  public static func parseGraphQLReadURL(_ url: URL) -> (
-    operationID: String, operationName: String
+  package static func graphQLParts(_ url: URL) -> (
+    parts: URLComponents, operationID: String, operationName: String
   )? {
-    guard url.absoluteString.utf8.count <= 65_536,
-      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
       parts.scheme?.lowercased() == "https",
       parts.host?.lowercased() == "x.com",
       parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil
@@ -38,10 +37,17 @@ public enum CustomTimelineOperationPolicy {
     guard segments.count == 5,
       segments[0] == "i", segments[1] == "api", segments[2] == "graphql"
     else { return nil }
-    let operationID = String(segments[3])
-    let operationName = String(segments[4])
-    guard isPermittedReadOperation(id: operationID, name: operationName) else { return nil }
-    return (operationID, operationName)
+    return (parts, String(segments[3]), String(segments[4]))
+  }
+
+  public static func parseGraphQLReadURL(_ url: URL) -> (
+    operationID: String, operationName: String
+  )? {
+    guard url.absoluteString.utf8.count <= 65_536,
+      let parsed = graphQLParts(url),
+      isPermittedReadOperation(id: parsed.operationID, name: parsed.operationName)
+    else { return nil }
+    return (parsed.operationID, parsed.operationName)
   }
 
   public static func baseURL(operationID: String, operationName: String) -> URL? {

@@ -111,26 +111,6 @@
     var dismissedGalleryID: UUID?
     var pendingGalleryPresentationID: UUID?
     var pendingGalleryAfterTransition = false
-    var lastResolvedDismissZoom: GalleryTransitionPolicy.DismissSourceResolution?
-    private(set) var cellConfigurationCount = 0
-    private(set) var selfSizingMeasurementCount = 0
-    private(set) var applyInputCount = 0
-    private(set) var applyInputShortCircuitCount = 0
-
-    func resetScrollMetricsCounters() {
-      cellConfigurationCount = 0
-      selfSizingMeasurementCount = 0
-      applyInputCount = 0
-      applyInputShortCircuitCount = 0
-    }
-
-    func recordCellConfiguration() {
-      cellConfigurationCount += 1
-    }
-
-    func recordSelfSizingMeasurement() {
-      selfSizingMeasurementCount += 1
-    }
 
     init() {
       let layout = TimelineCollectionLayout()
@@ -393,8 +373,6 @@
 
     func configureHostedCell(_ cell: TimelineHostedCollectionCell, itemID: TimelineListItemID) {
       guard let input = currentInput, let content = appliedContents[itemID] else { return }
-      cellConfigurationCount += 1
-      cell.metricsController = self
 
       let visibility: TimelineHostedCellVisibility
       if cell.hostedItemID == itemID, let existing = cell.hostedVisibility {
@@ -479,7 +457,6 @@
         return
       }
       deferredLayoutInput = nil
-      applyInputCount += 1
 
       let previousInput = currentInput
       let pageIdentityChanged =
@@ -519,11 +496,9 @@
         bottomStatus: input.bottomStatusInsetHeight,
         bottomFloating: input.bottomFloatingInsetHeight)
 
-      // Check global layout cache key (width + typography + line height + density + media size + Dynamic Type).
       let currentKey = makeLayoutCacheKey(for: input)
       let layoutKeyInvalidated = layout.updateLayoutCacheKey(currentKey)
 
-      // Determine whether non-structural environment values changed enough to reconfigure visible cells.
       let envRenderingChanged =
         appliedEnvironment.map { input.environment.renderingDiffers(from: $0) } ?? false
       let envLayoutChanged =
@@ -592,7 +567,6 @@
         && input.pageState?.revision == previousInput?.pageState?.revision
         && input.cacheState == previousInput?.cacheState
       if canShortCircuitSnapshot {
-        applyInputShortCircuitCount += 1
         if input.environment.translationAhead != previousInput?.environment.translationAhead
           || input.isPageActive != previousInput?.isPageActive
           || input.galleryItem?.id != previousInput?.galleryItem?.id
@@ -723,7 +697,6 @@
         }
       }
 
-      // Decide positioning action before applying the snapshot.
       let positioningAction = resolvePositioningAction(
         input: input,
         pageIdentityChanged: pageIdentityChanged,

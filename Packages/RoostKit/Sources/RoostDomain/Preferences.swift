@@ -196,20 +196,15 @@ public enum PreferenceKey: String, Sendable, CaseIterable, Codable {
       Preference(self, domain: .device, default: ReadingTextSize.standard).erased
     case .imageQuality:
       Preference(self, domain: .device, default: SavedImageQuality.auto).erased
-    case .stripLinkTracking:
+    case .stripLinkTracking, .showViews, .previewTranslation, .automaticTranslation,
+      .autoTranslateTimelinePosts, .autoTranslateArticles, .translateAhead, .autoTranslateQuotes,
+      .automaticRefresh, .collapseLongPosts, .showAuthorHandle, .showVerificationBadge,
+      .haptics, .showSensitiveMedia:
       Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .inAppBrowser:
+    case .inAppBrowser, .showShare, .hideHomeComposer, .autoTranslateReplies, .closeVideoAtEnd,
+      .landscapeVideoFullscreen, .confirmLike, .confirmFollow, .confirmPost,
+      .checkUpdatesOnLaunch:
       Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .showShare:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .showViews:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .hideHomeComposer:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .previewTranslation:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .automaticTranslation:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
     case .translationDisplayMode:
       Preference(self, domain: .device, default: TranslationDisplayMode.translation).erased
     case .translationTargetLanguage:
@@ -224,22 +219,10 @@ public enum PreferenceKey: String, Sendable, CaseIterable, Codable {
         encode: \.storedValue,
         decode: TranslationSkipLanguages.init(storedValue:)
       ).erased
-    case .autoTranslateTimelinePosts, .autoTranslateArticles, .translateAhead:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .autoTranslateReplies:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .autoTranslateQuotes:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
     case .mediaAutoplay:
       Preference(self, domain: .device, default: MediaAutoplay.wifi).erased
     case .videoQuality:
       Preference(self, domain: .device, default: VideoQuality.auto).erased
-    case .closeVideoAtEnd:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .landscapeVideoFullscreen:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .automaticRefresh:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
     case .followingRefreshPosition:
       Preference(self, domain: .device, default: RefreshPosition.keepPosition).erased
     case .otherRefreshPosition:
@@ -248,20 +231,12 @@ public enum PreferenceKey: String, Sendable, CaseIterable, Codable {
       Preference(self, domain: .device, default: HomeReselection.topThenRefresh).erased
     case .homeChrome:
       Preference(self, domain: .device, default: HomeChrome.titleAndTabs).erased
-    case .confirmLike:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .confirmFollow:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
-    case .confirmPost:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
     case .countDisplay:
       Preference(self, domain: .device, default: CountDisplay.compact).erased
     case .postSendDelay:
       Preference(self, domain: .device, default: PostSendDelay.off).erased
     case .readingDensity:
       Preference(self, domain: .device, default: ReadingDensity.comfortable).erased
-    case .collapseLongPosts:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
     case .postLineLimit:
       Preference(
         self, domain: .device, default: PostLineLimit.defaultValue,
@@ -280,22 +255,12 @@ public enum PreferenceKey: String, Sendable, CaseIterable, Codable {
         encode: \.storedValue,
         decode: TimelineActionArrangement.init(storedValue:)
       ).erased
-    case .showAuthorHandle:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .showVerificationBadge:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .haptics:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
     case .lineHeight:
       Preference(self, domain: .device, default: ReadingLineHeight.standard).erased
     case .accentColor:
       Preference(self, domain: .device, default: AccentChoice.system).erased
     case .mediaSize:
       Preference(self, domain: .device, default: MediaSize.standard).erased
-    case .showSensitiveMedia:
-      Preference(self, domain: .device, default: ReadingSwitch.on).erased
-    case .checkUpdatesOnLaunch:
-      Preference(self, domain: .device, default: ReadingSwitch.off).erased
     case .homeSort:
       Preference(self, domain: .account, default: HomeTimelineSort.ranked).erased
     case .followingOrder:
@@ -330,12 +295,11 @@ public enum PreferenceKey: String, Sendable, CaseIterable, Codable {
         encode: \.storedValue,
         decode: TimelineContentFilters.init(storedValue:)
       ).erased
-    case .hideForYou, .hideAIPosts, .hidePaidPosts, .keepFollowedAI, .keepBookmarkedAI:
+    case .hideForYou, .hideAIPosts, .hidePaidPosts, .keepFollowedAI, .keepBookmarkedAI,
+      .deduplicateHome:
       Preference(self, domain: .account, default: ReadingSwitch.off).erased
     case .hideRecommendedFollows, .saveSearchHistory:
       Preference(self, domain: .account, default: ReadingSwitch.on).erased
-    case .deduplicateHome:
-      Preference(self, domain: .account, default: ReadingSwitch.off).erased
     }
   }
 

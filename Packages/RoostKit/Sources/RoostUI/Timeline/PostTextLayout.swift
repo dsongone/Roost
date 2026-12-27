@@ -252,7 +252,6 @@ nonisolated enum PostTextAttributedStringBuilder {
 
   private let textStorage: NSTextStorage
   private let layoutManager: NSLayoutManager
-  private let textContainer: NSTextContainer
   private let baseFont: PostTextPlatformFont
   private let linkRanges: [(range: NSRange, url: URL)]
   private var appliedInkCGColor: CGColor?
@@ -302,7 +301,6 @@ nonisolated enum PostTextAttributedStringBuilder {
 
     self.textStorage = storage
     self.layoutManager = manager
-    self.textContainer = container
     self.appliedInkCGColor = initialInk.cgColor
     self.appliedLinkCGColor = initialLink.cgColor
     self.linkRanges = key.runs.compactMap { run in

@@ -1,16 +1,16 @@
-public import Foundation
+package import Foundation
 import RoostDiagnostics
-public import RoostDomain
-public import RoostIdentity
+package import RoostDomain
+package import RoostIdentity
 import RoostMedia
-public import RoostPersistence
+package import RoostPersistence
 import RoostPlatform
 
 /// Applies the product retention (D6) to what Roost keeps on the device: timeline snapshots and
 /// media for 60 days within their size budgets, and reading history for 90 days.
 /// Passes run at launch and when the app returns to the foreground, never on a timer, and each
 /// cache skips a pass within a day of its last one. Removed accounts are cleaned elsewhere.
-public actor CacheMaintenance {
+package actor CacheMaintenance {
   private let timelines: TimelineFileCache
   private let media: MediaDiskCache
   private let seen: SeenStore
@@ -24,7 +24,7 @@ public actor CacheMaintenance {
   private static let persistentHistoryRetention: TimeInterval = 7 * 24 * 60 * 60
   private static let historyPruneInterval: TimeInterval = 24 * 60 * 60
 
-  public init(
+  package init(
     timelines: TimelineFileCache, media: MediaDiskCache, seen: SeenStore,
     mediaLayouts: MediaLayoutLockStore? = nil,
     translations: PersistentTranslationCache? = nil,
@@ -38,28 +38,22 @@ public actor CacheMaintenance {
     self.persistence = persistence
   }
 
-  /// Nil when another pass or a clear is still running.
-  @discardableResult
-  public func run(accounts: [AccountRef], now: Date = Date()) async -> CacheMaintenanceReport? {
-    guard !busy else { return nil }
+  /// Skips when another pass or a clear is still running.
+  package func run(accounts: [AccountRef], now: Date = Date()) async {
+    guard !busy else { return }
     busy = true
     defer { release() }
     var failures = 0
-    var timelineFiles: Int?
     do {
-      let result = try await timelines.cleanup(now: now)
-      timelineFiles = result.skipped ? nil : result.removedFiles
+      _ = try await timelines.cleanup(now: now)
     } catch { failures += 1 }
-    var mediaEntries: Int?
     do {
-      let result = try await media.cleanup()
-      mediaEntries = result.skipped ? nil : result.removedEntries + result.removedOrphans
+      _ = try await media.cleanup()
     } catch { failures += 1 }
-    var seenOccurrences = 0
     for account in accounts {
       guard !Task.isCancelled else { break }
       do {
-        seenOccurrences += try await seen.cleanup(owner: account, now: now).occurrences
+        _ = try await seen.cleanup(owner: account, now: now)
       } catch { failures += 1 }
       do { try await seen.readingHistory.cleanup(owner: account, now: now) } catch { failures += 1 }
     }
@@ -76,19 +70,11 @@ public actor CacheMaintenance {
       } catch { failures += 1 }
     }
     diagnostics.record(failures == 0 ? .cacheCleaned : .cacheCleanupFailed)
-    return CacheMaintenanceReport(
-      timelineFiles: timelineFiles, mediaEntries: mediaEntries, seenOccurrences: seenOccurrences,
-      failures: failures)
-  }
-
-  /// Disk space taken by saved pages and cached media; nil when it cannot be read.
-  public func usage() async -> Int? {
-    await usageBreakdown().totalBytes
   }
 
   /// An estimate rather than a promise of exact bytes to be released: cache writes, a pass or a
   /// clear may change disk usage while it is measured, so it does not wait behind them.
-  public func usageBreakdown() async -> CacheStorageUsage {
+  package func usageBreakdown() async -> CacheStorageUsage {
     let pages = try? await timelines.storedBytes()
     let mediaBytes = try? media.storedBytes()
     let layoutBytes = try? await mediaLayouts?.storedBytes()
@@ -111,7 +97,7 @@ public actor CacheMaintenance {
   /// Removes every saved page and cached media file for `accounts` and public media, waiting for
   /// a pass in progress. Drafts, reading history, preferences and credentials are not caches and
   /// stay. Returns whether everything was removed.
-  public func clear(accounts: [AccountRef]) async -> Bool {
+  package func clear(accounts: [AccountRef]) async -> Bool {
     if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
     defer { release() }
     var cleared = true

@@ -13,13 +13,9 @@
   public enum WebLoginNotice: Sendable, Equatable {
     case passkeyUnavailable
   }
-  public enum WebLoginPhase: Sendable, Equatable {
-    case preparing, browsing, saving, completed, failed
-  }
 
   @MainActor @Observable
   public final class WebLoginViewState {
-    public var phase: WebLoginPhase = .preparing
     public var host = "x.com"
     public var isLoading = false
     public var isLanding = false
@@ -59,33 +55,14 @@
     private var cookieStamp = UUID()
     private var lastDocumentURL: URL?
     private var shownPage = false
-    private var navigationPolicy = WebAuthenticationNavigation()
+    private let navigationPolicy = WebAuthenticationNavigation()
+    private static let initialLoginURL = URL(string: "https://x.com/i/flow/login")!
     #if DEBUG
-      private var tlsValidationPort: UInt16?
-
-      public convenience init(contextID: UUID, tlsValidationPort: UInt16) {
-        self.init(contextID: contextID)
-        self.tlsValidationPort = tlsValidationPort
-        navigationPolicy = WebAuthenticationNavigation(loginValidationPort: tlsValidationPort)
-        state.host = "127.0.0.1"
-      }
-
       private func configureWebViewInspection(_ webView: WKWebView) {
         webView.isInspectable = true
       }
-
-      private func initialLoginURL() -> URL {
-        if let tlsValidationPort {
-          return WebLoginValidationEndpoint.url(port: tlsValidationPort)
-        }
-        return URL(string: "https://x.com/i/flow/login")!
-      }
     #else
       private func configureWebViewInspection(_ webView: WKWebView) {}
-
-      private func initialLoginURL() -> URL {
-        URL(string: "https://x.com/i/flow/login")!
-      }
     #endif
 
     public init(contextID: UUID, profiles: BrowserProfileCache = BrowserProfileCache()) {
@@ -113,14 +90,7 @@
       // Past the page's ends the sheet's own colour shows, not white in the dark appearances.
       webView.underPageBackgroundColor = .systemBackground
       configureWebViewInspection(webView)
-      webView.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(webView)
-      NSLayoutConstraint.activate([
-        webView.topAnchor.constraint(equalTo: view.topAnchor),
-        webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-        webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      ])
+      view.installFullscreen(webView)
       rootWebView = webView
       urlObservation = webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
         Task { @MainActor [weak self, weak webView] in
@@ -184,11 +154,10 @@
 
     public func retry() {
       guard active, let webView = rootWebView else { return }
-      let url = initialLoginURL()
+      let url = Self.initialLoginURL
       state.failure = nil
       state.notice = nil
       state.isLanding = false
-      state.phase = .browsing
       state.canRetry = false
       stopWaitingForForm()
       guard let profile else {
@@ -288,7 +257,6 @@
 
     private func fail(_ reason: WebLoginFailure) {
       if reason == .tls { stop() }
-      state.phase = .failed
       state.failure = reason
       // A certificate failure is terminal: the page is never shown or submitted.
       state.canRetry = rootWebView != nil && reason != .tls
@@ -338,7 +306,6 @@
         active = false
         stopWaitingForForm()
         releaseViews()
-        state.phase = .saving
         state.isLoading = false
         state.failure = nil
         state.canRetry = false
@@ -534,26 +501,7 @@
       initiatedByFrame frame: WKFrameInfo,
       completionHandler: @escaping @MainActor @Sendable () -> Void
     ) {
-      let host = dialogHost
-      guard active, pendingDialogCancel == nil, !(host is UIAlertController) else {
-        completionHandler()
-        return
-      }
-      var completed = false
-      let complete: @MainActor () -> Void = { [weak self] in
-        guard !completed else { return }
-        completed = true
-        self?.pendingDialogAlert = nil
-        self?.pendingDialogCancel = nil
-        completionHandler()
-      }
-      let alert = UIAlertController(
-        title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
-      alert.addAction(
-        UIAlertAction(title: String(localized: "OK"), style: .default) { _ in complete() })
-      pendingDialogAlert = alert
-      pendingDialogCancel = complete
-      host.present(alert, animated: true)
+      presentDialog(message, frame: frame, cancelable: false) { _ in completionHandler() }
     }
 
     public func webView(
@@ -561,9 +509,16 @@
       initiatedByFrame frame: WKFrameInfo,
       completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
     ) {
+      presentDialog(message, frame: frame, cancelable: true, completion: completionHandler)
+    }
+
+    private func presentDialog(
+      _ message: String, frame: WKFrameInfo, cancelable: Bool,
+      completion: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
       let host = dialogHost
       guard active, pendingDialogCancel == nil, !(host is UIAlertController) else {
-        completionHandler(false)
+        completion(false)
         return
       }
       var completed = false
@@ -572,14 +527,16 @@
         completed = true
         self?.pendingDialogAlert = nil
         self?.pendingDialogCancel = nil
-        completionHandler(accepted)
+        completion(accepted)
       }
       let alert = UIAlertController(
         title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
-      alert.addAction(
-        UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in
-          complete(false)
-        })
+      if cancelable {
+        alert.addAction(
+          UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in
+            complete(false)
+          })
+      }
       alert.addAction(
         UIAlertAction(title: String(localized: "OK"), style: .default) { _ in
           complete(true)

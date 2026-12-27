@@ -10,13 +10,6 @@ import SwiftUI
   var waiting: Bool { until != nil }
   @ObservationIgnored private var timer: Task<Void, Never>?
   @ObservationIgnored private var generation = UUID()
-  @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
-
-  init(
-    wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-  ) {
-    self.wait = wait
-  }
   @discardableResult func record(_ error: any Error) -> Bool {
     guard let duration = ApplicationErrors.localRetryAfter(for: error) else { return false }
     record(after: duration)
@@ -37,9 +30,8 @@ import SwiftUI
     reset()
     self.until = until
     let token = generation
-    let wait = wait
     timer = Task { @MainActor [weak self] in
-      do { try await wait(duration) } catch { return }
+      do { try await Task.sleep(for: duration) } catch { return }
       guard let self, self.generation == token else { return }
       self.until = nil
       self.timer = nil

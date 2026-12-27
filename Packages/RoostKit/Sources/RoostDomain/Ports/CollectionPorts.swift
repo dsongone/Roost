@@ -45,15 +45,6 @@ public nonisolated protocol CommunityMembershipChanging: Sendable {
   func requestToJoin(answer: String, community: String, owner: AccountRef) async throws
 }
 
-extension CommunityMembershipChanging {
-  public nonisolated var requestsAvailable: Bool { false }
-  public nonisolated func requestToJoin(answer: String, community: String, owner: AccountRef)
-    async throws
-  {
-    throw PublishingError.unavailable
-  }
-}
-
 public struct ListAppearanceRead: Sendable, Equatable {
   public let value: ListAppearance
   public let observation: RequestObservation?

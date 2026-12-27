@@ -39,7 +39,7 @@ public enum PreferenceGroup: String, CaseIterable, Sendable {
       [.confirmLike, .confirmFollow, .confirmPost, .postSendDelay, .haptics]
     }
   }
-  public static var portableKeys: Set<PreferenceKey> { Set(allCases.flatMap(\.keys)) }
+  public static let portableKeys: Set<PreferenceKey> = Set(allCases.flatMap(\.keys))
 }
 
 public enum PreferenceTransferError: Error, Sendable {

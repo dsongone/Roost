@@ -196,16 +196,8 @@ package final class RoostReadingDatabase: Sendable {
   /// Records the temporary removal fence in an existing reading database during `beginRemoval`.
   func setAccountFence(account: AccountID, retiredGeneration: UInt64) throws {
     let key = account.storageKey
-    let gen = Int64(bitPattern: retiredGeneration)
     try writeDurable { conn in
-      try conn.execute(
-        sql: """
-          INSERT INTO account_fence (account_key, retired_generation)
-          VALUES (?, ?)
-          ON CONFLICT(account_key) DO UPDATE SET
-            retired_generation = MAX(account_fence.retired_generation, excluded.retired_generation)
-          """,
-        arguments: [key, gen])
+      try AccountFenceTable.upsert(conn, accountKey: key, retiredGeneration: retiredGeneration)
     }
   }
 
@@ -214,17 +206,10 @@ package final class RoostReadingDatabase: Sendable {
 
   func removeAccount(account: AccountID, retiredGeneration: UInt64) throws {
     let accountKey = account.storageKey
-    let gen = Int64(bitPattern: retiredGeneration)
     var deletedAny = false
     try writeDurable { conn in
-      try conn.execute(
-        sql: """
-          INSERT INTO account_fence (account_key, retired_generation)
-          VALUES (?, ?)
-          ON CONFLICT(account_key) DO UPDATE SET
-            retired_generation = MAX(account_fence.retired_generation, excluded.retired_generation)
-          """,
-        arguments: [accountKey, gen])
+      try AccountFenceTable.upsert(
+        conn, accountKey: accountKey, retiredGeneration: retiredGeneration)
       for table in [
         "seen_sequence", "seen_occurrence", "seen_event",
         "reading_history", "reading_history_policy",

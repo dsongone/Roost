@@ -74,7 +74,6 @@ extension ReadingAssemblyCore {
         service: $0, drafts: draftStore, journal: coordinatorJournal,
         attachments: attachmentStore, publisher: publishing, verifier: adapters.threadVerifier)
     }
-    constructed(.publishing)
     return PublishingServices(
       coordinator: publishing, threads: threadPublishing, community: adapters.publishing,
       unsent: unsent, drafts: draftStore, unsentJournal: journal, quoteAddress: quoteAddress)

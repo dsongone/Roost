@@ -89,7 +89,6 @@ struct TimelinePostMenuContent: View, Equatable {
     #endif
     return PostMenuContext(
       post: post,
-      expanded: expanded,
       previewOnly: previewOnly,
       recommendationPosition: recommendationFeedback?.position,
       recommendationTree: recommendationFeedback?.tree,
@@ -164,33 +163,22 @@ struct TimelinePostMenuContent: View, Equatable {
     case .item(let item):
       renderItem(item)
     case .submenu(let title, let image, let identifier, let disabled, let children):
+      let menu = ReadingMenu {
+        ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+          renderSubmenuNode(child)
+        }
+      } label: {
+        if let image {
+          Label(title, systemImage: image)
+        } else {
+          Text(verbatim: title)
+        }
+      }
+      .disabled(disabled)
       if let identifier {
-        ReadingMenu {
-          ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-            renderSubmenuNode(child)
-          }
-        } label: {
-          if let image {
-            Label(title, systemImage: image)
-          } else {
-            Text(verbatim: title)
-          }
-        }
-        .disabled(disabled)
-        .accessibilityIdentifier(identifier)
+        menu.accessibilityIdentifier(identifier)
       } else {
-        ReadingMenu {
-          ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-            renderSubmenuNode(child)
-          }
-        } label: {
-          if let image {
-            Label(title, systemImage: image)
-          } else {
-            Text(verbatim: title)
-          }
-        }
-        .disabled(disabled)
+        menu
       }
     case .section(let title, let children):
       Section(title) {
@@ -214,33 +202,22 @@ struct TimelinePostMenuContent: View, Equatable {
     case .item(let item):
       renderItem(item)
     case .submenu(let title, let image, let identifier, let disabled, let children):
+      let menu = ReadingMenu {
+        ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+          renderLeafNode(child)
+        }
+      } label: {
+        if let image {
+          Label(title, systemImage: image)
+        } else {
+          Text(verbatim: title)
+        }
+      }
+      .disabled(disabled)
       if let identifier {
-        ReadingMenu {
-          ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-            renderLeafNode(child)
-          }
-        } label: {
-          if let image {
-            Label(title, systemImage: image)
-          } else {
-            Text(verbatim: title)
-          }
-        }
-        .disabled(disabled)
-        .accessibilityIdentifier(identifier)
+        menu.accessibilityIdentifier(identifier)
       } else {
-        ReadingMenu {
-          ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-            renderLeafNode(child)
-          }
-        } label: {
-          if let image {
-            Label(title, systemImage: image)
-          } else {
-            Text(verbatim: title)
-          }
-        }
-        .disabled(disabled)
+        menu
       }
     case .section(let title, let children):
       Section(title) {
@@ -281,23 +258,12 @@ struct TimelinePostMenuContent: View, Equatable {
       ShareLink(item: url) {
         Label(item.title, systemImage: item.systemImage ?? "square.and.arrow.up")
       }
-    case .openInBrowser(let url):
-      #if canImport(UIKit)
-        Button {
-          perform(item.action)
-        } label: {
-          if let image = item.systemImage {
-            Label(item.title, systemImage: image)
-          } else {
-            Text(verbatim: item.title)
-          }
-        }
-        .disabled(item.disabled)
-      #else
+    #if !canImport(UIKit)
+      case .openInBrowser(let url):
         Link(destination: url) {
           Label(item.title, systemImage: item.systemImage ?? "safari")
         }
-      #endif
+    #endif
     default:
       let button = Button(role: item.destructive ? .destructive : nil) {
         perform(item.action)

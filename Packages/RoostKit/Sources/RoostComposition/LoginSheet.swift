@@ -85,7 +85,6 @@
         do {
           try await service.completeLogin(candidate, lease: lease)
           saved = true
-          webState.phase = .completed
         } catch AccountServiceError.reloadRequired {
           errorMessage = String(
             localized: "The account was saved. Reopen Roost to finish loading it.")

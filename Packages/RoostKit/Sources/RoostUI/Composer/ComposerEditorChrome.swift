@@ -45,7 +45,7 @@
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
       let morph = FloatingGlassMorph(id: "composer-bottom", namespace: glass)
-      FloatingGlassGroup {
+      GlassEffectContainer {
         if showsCountdown { countdown(morph) } else { tools(morph) }
       }
       .animation(ReadingStyle.motion(reduced: reduceMotion), value: showsCountdown)

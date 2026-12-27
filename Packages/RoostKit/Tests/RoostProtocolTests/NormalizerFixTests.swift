@@ -314,7 +314,9 @@ struct NormalizerFixTests {
     try await store.commit(seedBatch, ticket: ticket, lease: lease)
     try await store.seedCreatedPost(createdID, entities: createdDelta, owner: owner)
 
-    let storedQuotedProjection = try await store.mediaProjection(quotedID, owner: owner)
+    let storedQuotedProjection = try await store.effectiveRestrictions(
+      appearance: PostAppearance(post: quotedID), owner: owner
+    ).content
     let storedQuoted = try #require(storedQuotedProjection?.post)
     #expect(storedQuoted.possiblySensitive == true)
     #expect(storedQuoted.media?.first?.allowDownload == false)

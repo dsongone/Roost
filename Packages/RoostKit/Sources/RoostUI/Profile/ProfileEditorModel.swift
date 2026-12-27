@@ -6,7 +6,7 @@ public import RoostIdentity
 @MainActor @Observable
 public final class ProfileEditorModel {
   public enum Phase: Sendable {
-    case loading, ready, saving, saved, unavailable, changed, uncertain
+    case loading, ready, saving, saved, unavailable, uncertain
     /// A save that never reached X: the form stays editable and Save can run again.
     case notSaved
   }
@@ -95,9 +95,6 @@ public final class ProfileEditorModel {
       fields = result.snapshot.fields
       cacheSaved = result.cacheSaved
       phase = .saved
-    } catch ProfileEditingError.changed {
-      pendingReceipt = nil
-      phase = .changed
     } catch {
       let pending = try? await editor.pending(owner: owner)
       pendingReceipt = pending
@@ -139,9 +136,6 @@ public final class ProfileEditorModel {
       fields = textEdited ? edited : result.snapshot.fields
       cacheSaved = result.cacheSaved
       phase = .saved
-    } catch ProfileEditingError.changed {
-      pendingReceipt = nil
-      phase = .changed
     } catch {
       let pending = try? await editor.pending(owner: owner)
       pendingReceipt = pending

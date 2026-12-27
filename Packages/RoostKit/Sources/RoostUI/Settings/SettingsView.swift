@@ -322,16 +322,7 @@ private struct AppearanceMenus: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
   var body: some View {
-    Picker(
-      preferenceTitle(.appearance),
-      selection: Binding(
-        get: { preferences.appearance },
-        set: { preferences.set(.appearance, value: $0.rawValue) })
-    ) {
-      ForEach(AppAppearance.allCases, id: \.self) { appearance in
-        Text(preferenceValue(.appearance, appearance.rawValue)).tag(appearance)
-      }
-    }.disabled(!preferences.canWrite(.appearance)).accessibilityIdentifier("setting-appearance")
+    PreferencePicker(key: .appearance, value: \.appearance, preferences: preferences)
     Picker(
       preferenceTitle(.accentColor),
       selection: Binding(

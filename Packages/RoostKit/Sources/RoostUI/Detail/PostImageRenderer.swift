@@ -68,13 +68,7 @@ struct PostImageCanvas: View {
   @Environment(\.readingDisplay.lineHeight) private var readingLineHeight
   @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
 
-  private var resolvedDark: Bool {
-    switch options.style {
-    case .system: colorScheme == .dark
-    case .light, .paper: false
-    case .dark: true
-    }
-  }
+  private var resolvedDark: Bool { colorScheme == .dark }
   private var ink: Color {
     switch options.style {
     case .paper: Color(red: 0.122, green: 0.114, blue: 0.102)

@@ -2,7 +2,7 @@ public import Foundation
 public import RoostIdentity
 
 public enum ProfileEditingError: Error, Sendable, Equatable {
-  case unavailable, invalidFields, changed, uncertain, corruptJournal
+  case unavailable, invalidFields, uncertain, corruptJournal
 }
 
 public enum ProfileEditValidation {
@@ -65,14 +65,6 @@ public enum ProfileImageChange: Sendable {
     case .removeBanner: .removeBanner
     }
   }
-}
-extension OwnProfileEditing {
-  public var imagesAvailable: Bool { false }
-  public var bannerAvailable: Bool { false }
-  public var removeBannerAvailable: Bool { false }
-  public func saveImage(_ change: ProfileImageChange, baseline: OwnProfileSnapshot) async throws
-    -> ProfileEditResult
-  { throw ProfileEditingError.unavailable }
 }
 
 public struct ProfileEditResult: Sendable {

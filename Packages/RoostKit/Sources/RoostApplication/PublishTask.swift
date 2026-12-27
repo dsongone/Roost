@@ -82,13 +82,6 @@ public nonisolated struct PublishTaskSnapshot: Sendable, Equatable, Identifiable
     self.requiresCommunityConfirmation = requiresCommunityConfirmation
   }
 
-  /// Each attachment contributes equally. Byte counts apply only to the current upload,
-  /// because HEIC preparation can change its length and later files are not prepared yet.
-  public var attachmentFraction: Double? {
-    guard totalAttachments > 0 else { return nil }
-    let part = upload.map { Double($0.transferredBytes) / Double(max(1, $0.totalBytes)) } ?? 0
-    return min(1, max(0, (Double(completedAttachments) + part) / Double(totalAttachments)))
-  }
   public var canCancel: Bool { phase.canCancel && !stopping }
 }
 

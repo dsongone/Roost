@@ -76,27 +76,6 @@ nonisolated struct ListPeopleProjection: Sendable {
     managerOwner == owner ? membership[list] : nil
   }
 
-  /// Returns confirmed added member rows for `list` only when `managerOwner` matches `owner`
-  /// and each user's current override is still `true` (excluding removals and rollbacks).
-  static func addedMembers(
-    for list: String,
-    owner: AccountRef,
-    managerOwner: AccountRef?,
-    added: [String: [UserRowModel]],
-    overrides: [UserIdentity: Bool]?
-  ) -> [UserRowModel] {
-    guard managerOwner == owner, let users = added[list], !users.isEmpty, let overrides else {
-      return []
-    }
-    var result: [UserRowModel] = []
-    result.reserveCapacity(users.count)
-    var seen: Set<UserIdentity> = []
-    for user in users where overrides[user.id] == true && seen.insert(user.id).inserted {
-      result.append(user)
-    }
-    return result
-  }
-
   /// Resolves membership for Suggested / Find rows. Explicit overrides win over loaded directory
   /// evidence, while rolled-back (`nil`) overrides fall back to `knownMembers`.
   static func isMember(

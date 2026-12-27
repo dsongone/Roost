@@ -21,15 +21,12 @@ actor ReadingPersistenceActor {
   let db: RoostReadingDatabase
   private weak var persistence: PersistenceActor?
   var seenCapacity: [AccountID: SeenCapacity] = [:]
-  var seenCountQueries = 0
-  var commitCount = 0
   var seenGenerations: [AccountID: UInt64] = [:]
   var retiredGenerations: [AccountID: UInt64] = [:]
   var historyGenerations: [AccountID: UInt64] = [:]
   var historyAccounts: Set<AccountID>?
   var removedHistoryAccounts: Set<AccountID> = []
   var historyPolicies: [AccountID: HistoryPolicy] = [:]
-  var historyCounts: [AccountID: Int] = [:]
   var installEpoch: UInt64 = 0
   var installedAtEpoch: [AccountID: (epoch: UInt64, generation: UInt64)] = [:]
 
@@ -74,7 +71,6 @@ actor ReadingPersistenceActor {
 
   func resetHistoryCaches() {
     historyPolicies.removeAll()
-    historyCounts.removeAll()
   }
 }
 

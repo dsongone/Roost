@@ -52,11 +52,6 @@
     private var directoryCurrent: Bool {
       PinningModel.isCurrentDirectoryRead(directoryRead, requestedAt: requestedAt)
     }
-    private var readFailed: Bool {
-      if pinnedPage.phase == .failed || model.readFailure != nil { return true }
-      if case .failed = pinnedPage.state?.loads[.refresh] { return true }
-      return false
-    }
     private var loadingDirectory: Bool {
       if directory.phase == .opening || directory.phase == .idle { return true }
       if case .loading = directory.state?.loads[.refresh] { return true }
@@ -128,21 +123,8 @@
           }
           Section {
             LocalRequestCooldownNotice(cooldown: model.cooldown)
-            if !model.busy && !model.current {
-              if readFailed {
-                StatusRow(
-                  tone: .failure,
-                  Text("Couldn't read the latest pinned timelines. Your changes are kept here."),
-                  retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
-              } else {
-                StatusRow(working: Text("Reading pinned timelines…"))
-              }
-            } else if !model.busy && !model.complete {
-              StatusRow(
-                tone: .unknown,
-                Text(
-                  "Some pinned timelines could not be read. Refresh before changing their order."),
-                retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
+            if !model.busy {
+              PinnedReadStatus(model: model, page: pinnedPage)
             }
             if pinnedPage.cacheWriteFailed {
               StatusRow(

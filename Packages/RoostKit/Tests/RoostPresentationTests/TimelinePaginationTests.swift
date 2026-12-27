@@ -108,23 +108,15 @@ struct TimelinePaginationTests {
     model.start(
       query: query, account: owner, reader: reader, refresh: true, sceneActive: true,
       filters: filters, path: NetworkPathState(generation: 1, isSatisfied: true))
-    try await waitFor {
+    try await waitFor(attempts: 300) {
       model.phase == .ready && !model.hasActiveLoad && model.jobs.isEmpty
         && model.state?.lastRefresh != nil
     }
     return (model, root)
   }
 
-  private func waitFor(_ condition: @escaping @MainActor () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
-
   private func waitForSettled(_ model: TimelinePageModel, after revision: UInt64) async throws {
-    try await waitFor {
+    try await waitFor(attempts: 300) {
       model.jobs.isEmpty && !model.hasActiveLoad
         && model.awaitingCommittedAppendState == nil
         && (model.state?.revision ?? 0) > revision

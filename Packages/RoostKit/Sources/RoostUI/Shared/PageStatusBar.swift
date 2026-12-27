@@ -113,7 +113,7 @@ extension View {
   package func pageSegments<Segments: View>(@ViewBuilder _ segments: () -> Segments)
     -> some View
   {
-    pageBar(edge: .top) {
+    pageStatusBars(edge: .top) {
       VStack(spacing: ReadingStyle.componentSpacing) { segments() }
         .padding(.vertical, ReadingStyle.componentSpacing)
     }
@@ -122,12 +122,6 @@ extension View {
   /// Fixes `bars` over this page's top or bottom edge, where the content scrolls under them
   /// behind the scroll edge effect.
   package func pageStatusBars<Bars: View>(edge: VerticalEdge, @ViewBuilder _ bars: () -> Bars)
-    -> some View
-  {
-    pageBar(edge: edge, bars)
-  }
-
-  private func pageBar<Bars: View>(edge: VerticalEdge, @ViewBuilder _ bars: () -> Bars)
     -> some View
   {
     modifier(PageBarModifier(edge: edge, bars: bars()))

@@ -3,7 +3,7 @@ public import RoostCredentials
 public import RoostIdentity
 
 public enum AuthenticationError: Error, Sendable {
-  case unavailable, mismatchedCredential, wrongTarget, inconsistentProfile, invalidHeader
+  case mismatchedCredential, wrongTarget, inconsistentProfile, invalidHeader
 }
 
 public struct NetworkOrigin: Hashable, Sendable {

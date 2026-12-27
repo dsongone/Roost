@@ -20,10 +20,6 @@ public struct ServiceError: Sendable, Equatable {
   /// False when the wire `path` contained malformed components; invalid paths record a decode issue
   /// and can never satisfy a `ToleratedServiceError` rule.
   public let pathIsValid: Bool
-  /// Only use this projection when a contract intentionally matches fields across array items.
-  public var fieldPath: [String] {
-    path.compactMap { if case .field(let name) = $0 { name } else { nil } }
-  }
   public init(code: Int?, path: [ResponsePathComponent] = [], pathIsValid: Bool = true) {
     self.code = code
     self.path = path

@@ -10,28 +10,16 @@ import RoostNetworking
 public nonisolated struct WebAuthenticationNavigation: Sendable {
   private let challengeOrigin: NetworkOrigin?
   private let isChallenge: Bool
-  private let loginValidationOrigin: NetworkOrigin?
 
   public init() {
     challengeOrigin = nil
     isChallenge = false
-    loginValidationOrigin = nil
   }
 
   public init(challenge page: URL) {
     challengeOrigin = try? NetworkOrigin(page)
     isChallenge = true
-    loginValidationOrigin = nil
   }
-
-  #if DEBUG
-    init(loginValidationPort: UInt16) {
-      challengeOrigin = nil
-      isChallenge = false
-      loginValidationOrigin = try? NetworkOrigin(
-        WebLoginValidationEndpoint.url(port: loginValidationPort))
-    }
-  #endif
 
   public func allows(_ url: URL, mainFrame: Bool, trustedBlank: Bool = false) -> Bool {
     if url.absoluteString == "about:blank" { return !mainFrame || trustedBlank }
@@ -73,7 +61,6 @@ public nonisolated struct WebAuthenticationNavigation: Sendable {
   private func trusts(_ origin: NetworkOrigin) -> Bool {
     guard origin.scheme == "https" else { return false }
     if isChallenge { return origin == challengeOrigin }
-    if origin == loginValidationOrigin { return true }
     guard origin.port == 443 else { return false }
     return ["x.com", "twitter.com"].contains { host in
       origin.host == host || origin.host.hasSuffix("." + host)

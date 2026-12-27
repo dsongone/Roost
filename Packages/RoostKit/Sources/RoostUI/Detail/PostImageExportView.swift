@@ -23,15 +23,6 @@
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    #if DEBUG
-      @Environment(\.readingDiagnostics.debugProbeSink) private var debugProbeSink
-
-      private func attachExportObservation() {
-        model.debugProbeSink = debugProbeSink
-      }
-    #else
-      private func attachExportObservation() {}
-    #endif
 
     var body: some View {
       NavigationStack {
@@ -114,7 +105,6 @@
       }
       .interactiveDismissDisabled(model.saving)
       .task {
-        attachExportObservation()
         generate()
       }
       .onDisappear { model.cancel() }

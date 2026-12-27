@@ -27,7 +27,7 @@ enum FloatingGlass {
   nonisolated static let textBacking: CGFloat = 0.72
 }
 
-/// Names a floating glass shape that turns into another in the same `FloatingGlassGroup`, such
+/// Names a floating glass shape that turns into another in the same `GlassEffectContainer`, such
 /// as the composer's tools capsule and its send countdown card: when one replaces the other in
 /// an animation, the glass morphs instead of swapping.
 struct FloatingGlassMorph {
@@ -68,15 +68,6 @@ private struct FloatingGlassModifier<S: Shape>: ViewModifier {
     if let tint { glass = glass.tint(tint) }
     if interactive { glass = glass.interactive() }
     return glass
-  }
-}
-
-/// Lets neighbouring glass shapes blend as one group.
-struct FloatingGlassGroup<Content: View>: View {
-  var spacing: CGFloat? = nil
-  @ViewBuilder let content: Content
-  var body: some View {
-    GlassEffectContainer(spacing: spacing) { content }
   }
 }
 

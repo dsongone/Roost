@@ -106,7 +106,6 @@ public struct FilterRuleSet: Sendable {
   /// Unique non-zero token for each compiled rule set (0 for `.empty`), used to invalidate
   /// projection-side filter decision caches whenever rules change.
   public let revision: UInt64
-  public var rules: [FilterRule] { entries.map(\.rule) }
   public var isEmpty: Bool { entries.isEmpty }
   public static let empty = FilterRuleSet(entries: [], revision: 0)
 

@@ -140,21 +140,15 @@ struct WebAuthenticationNavigationTests {
     #expect(policy.allows(URL(string: "https://captcha.invalid")!, mainFrame: false))
   }
 
-  #if DEBUG
-    @Test func loopbackLoginExceptionIsExplicitAndPortBound() throws {
-      let ordinary = WebAuthenticationNavigation()
-      let validation = WebAuthenticationNavigation(loginValidationPort: 9443)
-      let allowed = try #require(URL(string: "https://127.0.0.1:9443/login"))
-      #expect(!ordinary.allows(allowed, mainFrame: true))
-      #expect(validation.allows(allowed, mainFrame: true))
-      for address in [
-        "http://127.0.0.1:9443/login", "https://127.0.0.1:9444/login",
-        "https://localhost:9443/login",
-      ] {
-        #expect(!validation.allows(try #require(URL(string: address)), mainFrame: true))
-      }
+  @Test func loginNavigationRejectsLoopbackAddresses() throws {
+    let policy = WebAuthenticationNavigation()
+    for address in [
+      "https://127.0.0.1:9443/login", "http://127.0.0.1:9443/login",
+      "https://localhost:9443/login",
+    ] {
+      #expect(!policy.allows(try #require(URL(string: address)), mainFrame: true))
     }
-  #endif
+  }
 
   @Test func navigationFailuresIgnoreOnlyTheKnownCancellationDomains() {
     #expect(WebNavigationFailure.classify(URLError(.cancelled)) == .ignore)

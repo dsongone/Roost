@@ -99,13 +99,6 @@ public nonisolated protocol PollCardCreating: Sendable {
   ) async throws -> CreatedPollCard
 }
 
-extension PollCardCreating {
-  public func createCard(_ input: PollCardInput, owner: AccountRef) async throws -> CreatedPollCard
-  {
-    try await createCard(input, owner: owner, onDispatched: {})
-  }
-}
-
 public nonisolated protocol ChoiceImagePollCardCreating: PollCardCreating {
   func validateChoiceImageCard(labels: [String], durationMinutes: Int, owner: AccountRef)
     async throws
@@ -150,17 +143,6 @@ public nonisolated enum MixedMediaIntent {
       && media.filter({ $0.kind == .video }).allSatisfy({ $0.altText == nil })
   }
 
-  public static func matches(
-    _ detail: ThreadPostDetail, post: PostIdentity, text: String,
-    media: [PostMediaEvidence], author: UserIdentity
-  ) -> Bool {
-    supported(media) && detail.post == post && detail.author == author
-      && detail.communityID == nil
-      && detail.parent == nil && detail.replyAuthor == nil && detail.conversation == post
-      && detail.quoteEvidence == .null
-      && detail.mediaEvidence == media && detail.matches(text: text, mediaIDs: media.map(\.id))
-  }
-
   public static func acceptsParent(
     _ detail: ThreadPostDetail, target: DraftTarget, author: UserIdentity
   ) -> Bool {
@@ -169,30 +151,6 @@ public nonisolated enum MixedMediaIntent {
     case .reply(let post): return detail.post == post && detail.author == author
     case .quote(let post): return detail.post == post
     case .newPost, .community: return false
-    }
-  }
-
-  public static func matches(
-    _ detail: ThreadPostDetail, post: PostIdentity, target: DraftTarget, text: String,
-    media: [PostMediaEvidence], author: UserIdentity, parent: ThreadPostDetail? = nil
-  ) -> Bool {
-    guard supported(media), detail.managementAvailable, detail.post == post,
-      detail.author == author,
-      detail.communityID == nil, detail.mediaEvidence == media,
-      detail.matches(text: text, mediaIDs: media.map(\.id))
-    else { return false }
-    switch target {
-    case .newPost:
-      return matches(detail, post: post, text: text, media: media, author: author)
-    case .reply(let expected):
-      guard let parent, acceptsParent(parent, target: target, author: author)
-      else { return false }
-      return detail.parent == expected && detail.replyAuthor == parent.author
-        && detail.conversation == parent.conversation && detail.quoteEvidence == .null
-    case .quote(let expected):
-      return detail.parent == nil && detail.replyAuthor == nil && detail.conversation == post
-        && detail.quoteEvidence == .value(expected)
-    case .community: return false
     }
   }
 }
@@ -262,11 +220,6 @@ public nonisolated enum CommunityPostingError: Error, Sendable, Equatable {
 public nonisolated protocol RemoteGifUploading: Sendable {
   func validateSourceGif(owner: AccountRef) async throws
   func uploadSourceGif(_ gif: DraftRemoteGif, owner: AccountRef) async throws -> String
-}
-
-public nonisolated enum IntentPostError: Error, Sendable, Equatable {
-  case unavailable
-  case rejected
 }
 
 public nonisolated protocol ThreadPostVerifying: Sendable {

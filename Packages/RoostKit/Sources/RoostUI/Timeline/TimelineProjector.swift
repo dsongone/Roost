@@ -395,30 +395,20 @@ public actor TimelineProjector {
           availablePostChildIDs.insert(child.id)
         }
       }
-      guard !availablePostChildIDs.isEmpty else { return [] }
-      switch entry.content {
-      case .item(let item):
-        guard availablePostChildIDs.contains(entry.id.entryID),
-          case .post(let reference, let repost) = item,
-          let postID = (repost?.original ?? reference).identity
-        else { return [] }
-        return [
-          OccurrenceIdentity(
-            entry: entry.id, post: postID, sortIndex: entry.sortIndex, childID: nil)
-        ]
-      case .module(let items):
-        var result: [OccurrenceIdentity] = []
-        result.reserveCapacity(availablePostChildIDs.count)
-        for item in items where availablePostChildIDs.contains(item.id) {
-          guard case .post(let reference, let repost) = item.content,
-            let postID = (repost?.original ?? reference).identity
-          else { continue }
-          result.append(
-            OccurrenceIdentity(
-              entry: entry.id, post: postID, sortIndex: entry.sortIndex, childID: item.id))
-        }
-        return result
+      guard !availablePostChildIDs.isEmpty, case .module(let items) = entry.content else {
+        return []
       }
+      var result: [OccurrenceIdentity] = []
+      result.reserveCapacity(availablePostChildIDs.count)
+      for item in items where availablePostChildIDs.contains(item.id) {
+        guard case .post(let reference, let repost) = item.content,
+          let postID = (repost?.original ?? reference).identity
+        else { continue }
+        result.append(
+          OccurrenceIdentity(
+            entry: entry.id, post: postID, sortIndex: entry.sortIndex, childID: item.id))
+      }
+      return result
     }
   }
   /// A hidden boundary child must not hide the omission between visible conversation parts.

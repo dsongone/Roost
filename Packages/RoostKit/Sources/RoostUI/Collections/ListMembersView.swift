@@ -235,11 +235,7 @@ import SwiftUI
           for: list, owner: owner, managerOwner: manager.owner, membership: manager.membership)
         : nil
       let added =
-        memberDirectory
-        ? ListPeopleProjection.addedMembers(
-          for: list, owner: owner, managerOwner: manager.owner, added: manager.addedMembers,
-          overrides: overrides)
-        : []
+        memberDirectory && manager.owner == owner ? manager.addedMembers[list] ?? [] : []
       let knownSnapshot = memberDirectory || !canManage ? nil : knownMembers.snapshot
       let projected = projection.projection.resolve(
         baseKey: baseKey, localSearch: localSearch, overrides: overrides, addedMembers: added,

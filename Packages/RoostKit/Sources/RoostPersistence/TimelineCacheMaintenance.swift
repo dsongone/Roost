@@ -39,77 +39,10 @@ extension TimelineFileCache {
     return reset
   }
 
-  struct CleanupState {
-    var inProgress = false
-    var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
-
-    mutating func markClosed() {
-      let pending = waiters
-      waiters.removeAll()
-      for waiter in pending {
-        waiter.continuation.resume(throwing: TimelineCacheError.superseded)
-      }
-    }
-  }
-
-  private func acquireCleanupGate() async throws {
-    if !cleanupState.inProgress {
-      cleanupState.inProgress = true
-      return
-    }
-    try Task.checkCancellation()
-    let waiterID = UUID()
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation {
-        (continuation: CheckedContinuation<Void, any Error>) in
-        if isClosed {
-          continuation.resume(throwing: TimelineCacheError.superseded)
-          return
-        }
-        if Task.isCancelled {
-          continuation.resume(throwing: CancellationError())
-          return
-        }
-        if !cleanupState.inProgress {
-          cleanupState.inProgress = true
-          continuation.resume(returning: ())
-          return
-        }
-        cleanupState.waiters.append((id: waiterID, continuation: continuation))
-      }
-    } onCancel: {
-      Task { await self.cancelCleanupWaiter(waiterID) }
-    }
-  }
-
-  private func cancelCleanupWaiter(_ id: UUID) {
-    guard let index = cleanupState.waiters.firstIndex(where: { $0.id == id }) else { return }
-    let waiter = cleanupState.waiters.remove(at: index)
-    waiter.continuation.resume(throwing: CancellationError())
-  }
-
-  private func releaseCleanupGate() {
-    while !cleanupState.waiters.isEmpty {
-      let next = cleanupState.waiters.removeFirst()
-      if isClosed {
-        next.continuation.resume(throwing: TimelineCacheError.superseded)
-      } else {
-        cleanupState.inProgress = true
-        next.continuation.resume(returning: ())
-        return
-      }
-    }
-    cleanupState.inProgress = false
-  }
-
   /// Evicts expired, incompatible, and oldest over-capacity page rows from SQLite, removes
-  /// unreferenced and orphaned `.page` files (respecting active `inFlightBodies` and a grace
-  /// period for non-forced passes), and cleans up any leftover staged `.removing-*` directories.
+  /// unreferenced and orphaned `.page` files (respecting a grace period for non-forced passes),
+  /// and cleans up any leftover staged `.removing-*` directories.
   public func cleanup(now: Date = Date(), force: Bool = false) async throws -> CacheCleanup {
-    guard !isClosed else { throw TimelineCacheError.superseded }
-    try Task.checkCancellation()
-    try await acquireCleanupGate()
-    defer { releaseCleanupGate() }
     guard !isClosed else { throw TimelineCacheError.superseded }
     try Task.checkCancellation()
 
@@ -246,9 +179,8 @@ extension TimelineFileCache {
         for file in files {
           try rejectSymlink(file)
           let bodyDigest = file.deletingPathExtension().lastPathComponent
-          let inFlightKey = "\(name)/\(bodyDigest)"
           if file.pathExtension == "page", Self.isDigest(bodyDigest),
-            liveDigests.contains(bodyDigest) || inFlightBodies.contains(inFlightKey)
+            liveDigests.contains(bodyDigest)
           {
             remainingInFolder += 1
             continue

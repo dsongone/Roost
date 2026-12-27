@@ -11,19 +11,6 @@ import SwiftUI
 /// generates QR codes offline without network calls, validates character/dimension/pixel budgets
 /// before bitmap allocation, and aborts if account ownership or post visibility changes mid-flight.
 @MainActor @Observable final class PostImageExportModel {
-  #if DEBUG
-    @ObservationIgnored var debugProbeSink = DebugProbeSink()
-
-    private func recordExportEvent(
-      _ snapshot: PostImageSnapshot, event: String, artifact: PostImageArtifact? = nil
-    ) {
-      debugProbeSink.recordPostImage(snapshot, event: event, artifact: artifact)
-    }
-  #else
-    private func recordExportEvent(
-      _ snapshot: PostImageSnapshot, event: String, artifact: PostImageArtifact? = nil
-    ) {}
-  #endif
   private(set) var artifact: PostImageArtifact?
   private(set) var preparing = false
   private(set) var saving = false
@@ -103,7 +90,6 @@ import SwiftUI
         guard let self, self.generation == token, !Task.isCancelled else { return }
         self.artifact = PostImageArtifact(image: image, png: bytes)
         self.assetsNeedReload = assets.needsReload
-        self.recordExportEvent(snapshot, event: "generated", artifact: self.artifact)
       } catch {
         guard let self, self.generation == token else { return }
         if !(error is CancellationError) {
@@ -132,7 +118,6 @@ import SwiftUI
         guard let self, self.operationID == token else { return }
         self.saving = false
         self.saved = true
-        self.recordExportEvent(snapshot, event: "photos-saved")
         self.operation = nil
       } catch {
         guard let self, self.operationID == token else { return }
@@ -164,7 +149,6 @@ import SwiftUI
           return
         }
         self.file = file
-        self.recordExportEvent(snapshot, event: "file-prepared")
         self.sharing = false
         self.operation = nil
       } catch {

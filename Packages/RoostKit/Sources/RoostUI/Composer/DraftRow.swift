@@ -50,14 +50,6 @@
     }
   }
 
-  extension DraftRow where Accessory == EmptyView {
-    init(text: String?, placeholder: Text, details: [Text], date: Date?, exactDate: Bool = false) {
-      self.init(
-        text: text, placeholder: placeholder, details: details, date: date, exactDate: exactDate
-      ) { EmptyView() }
-    }
-  }
-
   extension DraftRow {
     /// An on-device draft: whether it answers or quotes a post, what it carries, and when it was
     /// saved.

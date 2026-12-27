@@ -647,8 +647,6 @@ public struct RequestPipeline: Sendable {
           }
         }
     let single = CoalescedParticipant(id: UUID(), value: participant)
-    // Explicit fresh consumers own their HTTP attempt and cancellation. They cannot join
-    // either an old ordinary flight or another fresh caller still preparing its request.
     if !allowsReadCoalescing {
       return try await runAttempt { Task.isCancelled ? [] : [single] }
     }

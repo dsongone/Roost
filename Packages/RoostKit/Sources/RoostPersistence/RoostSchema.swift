@@ -105,7 +105,8 @@ final class PreferenceRecord {
   }
 }
 
-/// User data, not cache: nothing in cache cleanup or account removal deletes these rows.
+/// User data, not cache: cache cleanup never touches these rows; account removal deletes them
+/// atomically.
 @Model
 final class DraftRecord {
   #Unique<DraftRecord>([\.draftID])

@@ -1,7 +1,3 @@
-public nonisolated enum MediaDownloadPermissionError: Error, Sendable, Equatable {
-  case denied, missing, readFailed
-}
-
 public nonisolated enum PostVisibilityReadError: Error, Sendable, Equatable {
   case restricted, unknown, readFailed
 }
@@ -40,7 +36,8 @@ public nonisolated struct MediaAccess: Sendable, Equatable {
   public var isAllowed: Bool { available && (warning == nil || isRevealed) }
   public var isMasked: Bool { available && warning != nil && !isRevealed }
   public var canExport: Bool { available && warning == nil }
-  /// Returns a viewing-only revealed copy; `canExport` and `canDownload` remain gated on `warning == nil`.
+  /// Returns a viewing-only revealed copy; `canExport` and `canRequestDownload` remain gated on
+  /// `warning == nil`.
   public func revealedForViewing() -> MediaAccess {
     MediaAccess(
       warning: warning, isRevealed: true, available: available, downloads: downloads,
@@ -49,20 +46,9 @@ public nonisolated struct MediaAccess: Sendable, Equatable {
   public func canView(_ media: Media) -> Bool {
     isAllowed && (!requiresMembership || downloads[media.id] != nil)
   }
-  public func canDownload(_ media: Media) -> Bool {
-    canExport && canView(media)
-  }
-  public func downloadPermission(_ media: Media) -> DownloadPermission {
-    if let permission = downloads[media.id] { return permission }
-    switch media.allowDownload {
-    case true?: return .allowed
-    case false?: return .denied
-    case nil: return .unknown
-    }
-  }
   /// The remote download flag is informational. Viewing, account ownership and content
   /// restrictions still apply to every file export.
   public func canRequestDownload(_ media: Media) -> Bool {
-    canDownload(media)
+    canExport && canView(media)
   }
 }

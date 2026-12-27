@@ -18,7 +18,6 @@
     var configuredEnvironmentGeneration: UInt64 = 0
     var onPrepareForReuseItem: ((TimelineListItemID) -> Void)?
     var feedbackRestoreObserver: (() -> Void)?
-    weak var metricsController: TimelineCollectionViewController?
 
     override func updateProperties() {
       super.updateProperties()
@@ -45,7 +44,6 @@
     override func preferredLayoutAttributesFitting(
       _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
-      metricsController?.recordSelfSizingMeasurement()
       let targetWidth = layoutAttributes.size.width
       guard targetWidth > 0 else {
         return super.preferredLayoutAttributesFitting(layoutAttributes)
@@ -315,7 +313,6 @@
     let onLoadOlder: @MainActor () -> Void
     let onLoadEarlierWindow: @MainActor () -> Void
     let onLoadLaterWindow: @MainActor () -> Void
-    let onRecordStackDepth: @MainActor (String) -> Void
   }
 
   /// Concrete SwiftUI root view hosted inside `UIHostingConfiguration`.
@@ -329,7 +326,6 @@
     let visibleViewportHeight: CGFloat
 
     var body: some View {
-      let _ = dependencies.onRecordStackDepth("TimelinePageView.HostedCell")
       itemBody
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(itemID)
@@ -508,6 +504,7 @@
           child: effectiveChild,
           rowStateItem: payload.rowStateItem,
           zoomScope: dependencies.zoomScope,
+          mediaZoomIdentity: { media in blockOrigin?.mediaIdentity(for: media.id) },
           openMedia: { media, revealed in
             if let entry = payload.entry, let child = payload.child {
               dependencies.onOpenMedia(

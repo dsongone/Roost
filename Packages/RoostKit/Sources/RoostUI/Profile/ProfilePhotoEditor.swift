@@ -151,45 +151,24 @@ nonisolated enum ProfilePhotoEditorWork {
   }
 
   @discardableResult
-  func selectFile(_ original: URL, securityScoped: Bool) -> Task<Void, Never>? {
-    guard !saving else { return nil }
-    let directory = self.directory
-    return beginWork { [weak self] token in
-      do {
-        let staged = try await ProfilePhotoEditorWork.stageAndInspect(
-          original: original, directory: directory,
-          securityScoped: securityScoped, removeSourceAfterCopy: false)
-        guard let self, !self.isClosed, self.generation == token, !Task.isCancelled else {
-          await ProfilePhotoEditorWork.removeItem(staged.file)
-          return
-        }
-        self.install(staged)
-      } catch {
-        guard let self, !self.isClosed, self.generation == token, !Task.isCancelled,
-          !(error is CancellationError)
-        else { return }
-        self.failed = true
-      }
-    }
-  }
-
-  @discardableResult
-  func selectPickedPhoto(
+  func selectPhoto(
+    securityScoped: Bool,
+    removeSourceAfterCopy: Bool,
     load: @escaping @MainActor () async throws -> URL
   ) -> Task<Void, Never>? {
     guard !saving else { return nil }
     let directory = self.directory
     return beginWork { [weak self] token in
       do {
-        let pickedFile = try await load()
-        guard let self, !self.isClosed, self.generation == token, !Task.isCancelled else {
-          await ProfilePhotoEditorWork.removeItem(pickedFile)
+        let original = try await load()
+        guard self?.isClosed == false, self?.generation == token, !Task.isCancelled else {
+          if removeSourceAfterCopy { await ProfilePhotoEditorWork.removeItem(original) }
           return
         }
         let staged = try await ProfilePhotoEditorWork.stageAndInspect(
-          original: pickedFile, directory: directory,
-          securityScoped: false, removeSourceAfterCopy: true)
-        guard !self.isClosed, self.generation == token, !Task.isCancelled else {
+          original: original, directory: directory,
+          securityScoped: securityScoped, removeSourceAfterCopy: removeSourceAfterCopy)
+        guard let self, !self.isClosed, self.generation == token, !Task.isCancelled else {
           await ProfilePhotoEditorWork.removeItem(staged.file)
           return
         }
@@ -394,14 +373,14 @@ nonisolated enum ProfilePhotoEditorWork {
           result in
           switch result {
           case .success(let url):
-            session.selectFile(url, securityScoped: true)
+            session.selectPhoto(securityScoped: true, removeSourceAfterCopy: false) { url }
           case .failure(let error):
             if (error as NSError).code != NSUserCancelledError { session.failed = true }
           }
         }
         .onChange(of: picked) {
           guard let item = picked else { return }
-          session.selectPickedPhoto {
+          session.selectPhoto(securityScoped: false, removeSourceAfterCopy: true) {
             guard let value = try await item.loadTransferable(type: ProfilePickedPhoto.self)
             else {
               throw PhotoPreparationError.unreadableImage
@@ -416,7 +395,7 @@ nonisolated enum ProfilePhotoEditorWork {
     }
     @ViewBuilder private var status: some View {
       if session.preparing || model.busy || session.failed || model.phase == .uncertain
-        || model.phase == .unavailable || model.phase == .changed || model.phase == .notSaved
+        || model.phase == .unavailable || model.phase == .notSaved
       {
         VStack(alignment: .leading, spacing: ReadingStyle.columnSpacing) {
           if session.preparing { StatusRow(working: Text("Preparing edited media…")) }
@@ -426,7 +405,7 @@ nonisolated enum ProfilePhotoEditorWork {
               tone: .failure,
               Text("This photo could not be prepared. Choose a static photo and try again."))
           }
-          if model.phase == .uncertain || model.phase == .unavailable || model.phase == .changed {
+          if model.phase == .uncertain || model.phase == .unavailable {
             StatusRow(
               tone: model.phase == .unavailable ? .failure : .unknown,
               Text(

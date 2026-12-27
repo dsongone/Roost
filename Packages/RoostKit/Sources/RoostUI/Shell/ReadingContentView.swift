@@ -236,29 +236,9 @@ nonisolated struct RenderedArticleBlockText: Equatable, Sendable {
     let outline: ArticleOutline
   }
 
-  private let renderDocument: (TextDocument) -> AttributedString
-  private let detectCJK: (String) -> Bool
-  private let buildOutline: (ArticlePreview) -> ArticleOutline
   private var articleID: String?
   private var blocks: [String: CachedBlock] = [:]
   private var cachedOutline: CachedOutline?
-
-  convenience init() {
-    self.init(
-      renderDocument: { TextRenderer.render($0).attributedString() },
-      detectCJK: { ReadingLineHeight.isCJKDominant($0.prefix(400)) },
-      buildOutline: { ArticleOutline($0) })
-  }
-
-  init(
-    renderDocument: @escaping (TextDocument) -> AttributedString,
-    detectCJK: @escaping (String) -> Bool,
-    buildOutline: @escaping (ArticlePreview) -> ArticleOutline = { ArticleOutline($0) }
-  ) {
-    self.renderDocument = renderDocument
-    self.detectCJK = detectCJK
-    self.buildOutline = buildOutline
-  }
 
   func prepare(for article: ArticlePreview) {
     if articleID != article.id {
@@ -280,8 +260,8 @@ nonisolated struct RenderedArticleBlockText: Equatable, Sendable {
       return cached.rendered
     }
     let rendered = RenderedArticleBlockText(
-      attributed: renderDocument(block.text),
-      cjk: detectCJK(block.text.rawText))
+      attributed: TextRenderer.render(block.text).attributedString(),
+      cjk: ReadingLineHeight.isCJKDominant(block.text.rawText.prefix(400)))
     blocks[block.id] = CachedBlock(document: block.text, rendered: rendered)
     return rendered
   }
@@ -293,7 +273,7 @@ nonisolated struct RenderedArticleBlockText: Equatable, Sendable {
     {
       return cachedOutline.outline
     }
-    let outline = buildOutline(article)
+    let outline = ArticleOutline(article)
     cachedOutline = CachedOutline(articleID: article.id, blocks: currentBlocks, outline: outline)
     return outline
   }

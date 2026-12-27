@@ -78,10 +78,6 @@ public protocol FilterRuleStoring: Sendable {
   func saveHardLabor(_ list: HardLaborFilterList, owner: AccountRef) async throws
 }
 
-extension FilterRuleStoring {
-  public func saveHardLabor(_ list: HardLaborFilterList, owner: AccountRef) async throws {}
-}
-
 // MARK: - Reading History & Exposure
 
 public enum ReadingHistoryKind: String, Sendable, Codable, CaseIterable {
@@ -145,17 +141,6 @@ public struct ReadingHistoryQuery: Sendable, Equatable {
   }
 }
 
-public struct ReadingHistoryTicket: Sendable {
-  package let owner: AccountRef
-  package let revision: UUID
-  package let startedAt: Date
-  package init(owner: AccountRef, revision: UUID, startedAt: Date) {
-    self.owner = owner
-    self.revision = revision
-    self.startedAt = startedAt
-  }
-}
-
 public struct ReadingHistoryCursor: Sendable {
   package let revision: UUID
   package let query: ReadingHistoryQuery
@@ -196,18 +181,11 @@ public protocol ReadingHistoryStoring: Sendable {
   ) async throws -> ReadingHistoryPage
   func delete(_ post: PostIdentity?, owner: AccountRef, now: Date) async throws
   func setRetention(days: Int, owner: AccountRef, now: Date) async throws
-  func ticket(owner: AccountRef, startedAt: Date) async throws -> ReadingHistoryTicket?
   func updateStatuses(_ states: [PostIdentity: ReadingHistoryStatus], owner: AccountRef)
     async throws
 }
 
 extension ReadingHistoryStoring {
-  public func ticket(owner: AccountRef, startedAt: Date = Date()) async throws
-    -> ReadingHistoryTicket?
-  {
-    nil
-  }
-
   public func updateStatuses(_ states: [PostIdentity: ReadingHistoryStatus], owner: AccountRef)
     async throws
   {}
@@ -242,30 +220,6 @@ public struct SeenPolicy: Sendable {
   }
 }
 
-public struct SeenOccurrence: Sendable, Equatable {
-  public let identity: OccurrenceIdentity
-  public let lastObservedAt: Date
-  public let observationOrder: Int64
-  public let exposures: Int64
-  public init(
-    identity: OccurrenceIdentity, lastObservedAt: Date, observationOrder: Int64, exposures: Int64
-  ) {
-    self.identity = identity
-    self.lastObservedAt = lastObservedAt
-    self.observationOrder = observationOrder
-    self.exposures = exposures
-  }
-}
-
-public struct SeenSnapshot: Sendable {
-  public let occurrences: [SeenOccurrence]
-  public let corruptRecords: Int
-  public init(occurrences: [SeenOccurrence], corruptRecords: Int) {
-    self.occurrences = occurrences
-    self.corruptRecords = corruptRecords
-  }
-}
-
 public struct SeenReceipt: Sendable, Equatable {
   public let observationID: UUID
   public let observationOrder: Int64
@@ -289,25 +243,14 @@ public struct SeenCleanup: Sendable, Equatable {
 }
 
 /// History is recorded only for an exposure that began after the last clear or retention
-/// change: either a ticket captured when the exposure began, or just its start time, which the
-/// store checks against the policy inside the batch transaction.
+/// change, checked against the policy inside the batch transaction using `startedAt`.
 public struct SeenHistoryObservation: Sendable {
   public let event: SeenObservation
   public let content: ReadingHistoryContent?
-  public let ticket: ReadingHistoryTicket?
   public let startedAt: Date?
-  public init(
-    event: SeenObservation, content: ReadingHistoryContent?, ticket: ReadingHistoryTicket?
-  ) {
-    self.event = event
-    self.content = content
-    self.ticket = ticket
-    startedAt = ticket?.startedAt
-  }
   public init(event: SeenObservation, content: ReadingHistoryContent?, startedAt: Date?) {
     self.event = event
     self.content = content
-    ticket = nil
     self.startedAt = startedAt
   }
 }
@@ -341,8 +284,6 @@ public enum AttachmentError: Error, Sendable, Equatable {
 }
 
 public protocol AttachmentStoring: Sendable {
-  func importFile(from source: URL, owner: AccountID, contentType: String?) throws
-    -> DraftAttachment
   func importFile(from source: URL, owner: AccountRef, contentType: String?) throws
     -> DraftAttachment
   /// Takes a file the caller owns, such as a picker's temporary copy, by moving it into the
@@ -352,52 +293,17 @@ public protocol AttachmentStoring: Sendable {
   func url(for attachment: DraftAttachment, owner: AccountID) throws -> URL
   func remove(_ attachment: DraftAttachment, owner: AccountID) throws
   func removeIfPresent(_ attachment: DraftAttachment, owner: AccountID) throws
-  func removeAccount(_ owner: AccountID) throws
-  func synchronize(_ owners: Set<AccountRef>)
   func synchronize(_ owners: Set<AccountRef>, revision: UInt64)
   func beginRemoval(_ owner: AccountID)
   func drainAndRemoveAccount(_ owner: AccountID) async throws
-}
-
-extension AttachmentStoring {
-  public func importFile(from source: URL, owner: AccountRef, contentType: String?) throws
-    -> DraftAttachment
-  {
-    try importFile(from: source, owner: owner.id, contentType: contentType)
-  }
-
-  public func importFile(movingFrom source: URL, owner: AccountRef, contentType: String?) throws
-    -> DraftAttachment
-  {
-    defer { try? FileManager.default.removeItem(at: source) }
-    return try importFile(from: source, owner: owner, contentType: contentType)
-  }
-
-  public func synchronize(_ owners: Set<AccountRef>) {}
-  public func synchronize(_ owners: Set<AccountRef>, revision: UInt64) {
-    synchronize(owners)
-  }
-  public func beginRemoval(_ owner: AccountID) {}
-  public func drainAndRemoveAccount(_ owner: AccountID) async throws {
-    try removeAccount(owner)
-  }
 }
 
 /// Authoritatively gates, drains, and removes durable per-account receipt ledgers during account
 /// removal.
 public protocol AccountReceiptRemoving: Sendable {
-  func removeAccount(_ owner: AccountID) throws
   func synchronize(_ owners: Set<AccountRef>, revision: UInt64)
   func beginRemoval(_ owner: AccountID)
   func drainAndRemoveAccount(_ owner: AccountID) async throws
-}
-
-extension AccountReceiptRemoving {
-  public func synchronize(_ owners: Set<AccountRef>, revision: UInt64) {}
-  public func beginRemoval(_ owner: AccountID) {}
-  public func drainAndRemoveAccount(_ owner: AccountID) async throws {
-    try removeAccount(owner)
-  }
 }
 
 public enum ThreadDraftError: Error, Sendable, Equatable {
@@ -437,22 +343,6 @@ public protocol UnsentPublicationPersisting: Sendable {
   ) async throws -> Draft
   func prepareCleanup(_ receipt: UnsentPublication, owner: AccountRef) async throws -> Draft
   func complete(_ receipt: UnsentPublication, owner: AccountRef) async throws
-}
-
-extension UnsentPublicationPersisting {
-  public func stage(_ receipt: UnsentPublication, draft: Draft, owner: AccountRef) async throws
-    -> Draft
-  {
-    var ready = receipt
-    ready.phase = .ready
-    return try await begin(ready, draft: draft, owner: owner)
-  }
-
-  public func releaseUndispatched(
-    _ receipt: UnsentPublication, owner: AccountRef, publicationAttempt: UUID? = nil
-  ) async throws -> Draft {
-    try await release(receipt, owner: owner)
-  }
 }
 
 // MARK: - Media Layout Lock & List Banner Files

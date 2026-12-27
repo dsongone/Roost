@@ -116,19 +116,9 @@ struct SearchAuthorTests {
     _ store: TimelineStore, _ ticket: TimelineLoadTicket, _ ids: [String], bottom: String? = nil
   ) async throws {
     let query = ticket.binding.query
-    try await store.commit(
-      NormalizedBatch(
-        entities: EntityDelta(),
-        patch: TimelinePatch(
-          query: query, direction: ticket.direction,
-          instructions: [.add(ids.map { entry($0, query) })],
-          cursors: bottom.map { [.bottom: .value(TimelineCursor(token: $0))] } ?? [:]),
-        issues: []),
-      ticket: ticket,
-      lease: RequestLease(
-        credential: CredentialRef(
-          account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-        queryGeneration: ticket.generation))
+    try await RoostDomainTests.commit(
+      store, ticket, [.add(ids.map { entry($0, query) })],
+      cursors: bottom.map { [.bottom: .value(TimelineCursor(token: $0))] } ?? [:])
   }
 
   @Test func aLatePageForOldKeywordsNeverReachesTheNewSearch() async throws {

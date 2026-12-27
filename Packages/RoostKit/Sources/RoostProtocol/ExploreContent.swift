@@ -69,12 +69,6 @@ extension ExploreStory {
 }
 
 extension ExploreTrend {
-  public static func decode(_ value: JSONValue, info: JSONValue?, actions: JSONValue?) throws
-    -> Self
-  {
-    try decode(value, info: info, table: TrendFeedbackTable(actions))
-  }
-
   static func decode(_ value: JSONValue, info: JSONValue?, table: TrendFeedbackTable) throws
     -> Self
   {

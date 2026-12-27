@@ -408,11 +408,6 @@ public enum TranslationTargetLanguage {
     return preferredLocalization ?? "zh-Hans"
   }
 
-  /// Canonical target code for X's built-in translation endpoint.
-  public static func xTarget(for identifier: String) -> String {
-    XPostTranslation.target(for: identifier)
-  }
-
   /// Target language parameter accepted by DeepL's `/v2/translate` endpoint.
   public static func deepLTarget(for identifier: String) -> String {
     let normalized = identifier.replacingOccurrences(of: "_", with: "-").lowercased()
@@ -582,10 +577,6 @@ public enum TranslationPrompt {
       """
   }
 
-  public static func userPayload(for sourceText: String) -> String {
-    sourceText
-  }
-
   /// Fixed built-in synthetic sample used exclusively by the explicit configuration test action.
   /// Never includes any real user post or account data.
   public static func syntheticSampleText(forTarget targetLanguage: String) -> String {
@@ -619,30 +610,13 @@ public struct TranslationCacheKey: Sendable, Hashable, Codable {
   public let providerKey: String
   public let configurationFingerprint: String
 
-  public init(
-    owner: AccountRef,
-    post: PostIdentity,
-    sourceRevision: String,
-    target: String,
-    providerKey: String,
-    configurationFingerprint: String
-  ) {
-    self.owner = owner
-    self.post = post
-    self.sourceRevision = sourceRevision
-    self.target = target
-    self.providerKey = providerKey
-    self.configurationFingerprint = configurationFingerprint
-  }
-
   public init(_ request: PostTranslationRequest) {
-    self.init(
-      owner: request.owner,
-      post: request.post,
-      sourceRevision: request.textRevision,
-      target: request.target,
-      providerKey: request.providerKey,
-      configurationFingerprint: request.configurationFingerprint)
+    self.owner = request.owner
+    self.post = request.post
+    self.sourceRevision = request.textRevision
+    self.target = request.target
+    self.providerKey = request.providerKey
+    self.configurationFingerprint = request.configurationFingerprint
   }
 }
 

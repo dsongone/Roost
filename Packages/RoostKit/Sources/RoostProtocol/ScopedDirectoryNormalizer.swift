@@ -94,15 +94,8 @@ public enum ScopedDirectoryNormalizer {
     }
     var instructions = filter.keep(batch.patch.instructions)
     guard !filter.rejectedEverything else { throw NormalizationError.unexpectedIdentity }
-    let scope = cursorContext(context.query)
     let cursors: [CursorPosition: FieldInput<TimelineCursor>] =
-      rule.paged
-      ? batch.patch.cursors.mapValues { value in
-        if case .value(let cursor) = value {
-          return FieldInput.value(TimelineCursor(token: cursor.token, context: scope))
-        }
-        return value
-      } : [:]
+      rule.paged ? batch.patch.cursors.rebinding(context: cursorContext(context.query)) : [:]
     if !rule.paged {
       // A single reviewed page: its own cursors must not offer an unreviewed request.
       instructions =

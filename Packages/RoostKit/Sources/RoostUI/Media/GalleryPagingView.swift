@@ -304,21 +304,7 @@
       -> GalleryPagingViewController<GalleryHostedPage<PageContent>>
     {
       let controller = GalleryPagingViewController<GalleryHostedPage<PageContent>>()
-      controller.onSelectionChanged = { nextID in
-        if selectedID != nextID {
-          selectedID = nextID
-        }
-      }
-      controller.update(
-        collection: collection,
-        selectedID: selectedID,
-        allowedIDs: allowedIDs,
-        isScrollEnabled: isScrollEnabled,
-        reduceMotion: reduceMotion
-      ) { media in
-        GalleryHostedPage(
-          imageQuality: imageQuality, networkPath: networkPath, content: page(media))
-      }
+      updateUIViewController(controller, context: context)
       return controller
     }
 

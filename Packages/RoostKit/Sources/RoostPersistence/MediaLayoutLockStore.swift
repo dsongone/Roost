@@ -110,14 +110,6 @@ public actor MediaLayoutLockStore: MediaLayoutLockStoring {
     generations[account.id] = account.sessionGeneration
   }
 
-  public func aspectRatio(for resourceKey: String, account: AccountID?) -> Double? {
-    guard !resourceKey.isEmpty else { return nil }
-    if let account { invalidateRemovedStateIfNeeded(for: account) }
-    let scope = scopeKey(account)
-    ensureScopeLoaded(scope: scope)
-    return loadedScopes[scope]?.entries[Self.digest(for: resourceKey)]?.aspectRatio
-  }
-
   public func snapshot(account: AccountID?) -> [String: Double] {
     if let account { invalidateRemovedStateIfNeeded(for: account) }
     let scope = scopeKey(account)

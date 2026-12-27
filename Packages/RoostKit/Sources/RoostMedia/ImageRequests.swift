@@ -78,7 +78,7 @@ public struct ImageRequest: Sendable, Hashable {
     guard preference == .auto, resolved > .medium, maximumDimension <= Self.mediumDimension
     else { return resolved }
     switch resource.family {
-    case .pbsParameters, .pbsSuffix, .directMessage: return .medium
+    case .pbsParameters, .pbsSuffix: return .medium
     case .profileBanner, .opaque: return resolved
     }
   }

@@ -38,22 +38,14 @@
 
     var reuseGeneration: UInt64 = 0
     var feedbackRestoreTask: Task<Void, Never>?
-    var translationAutoTask: Task<Void, Never>?
-    var translationRunTask: Task<Void, Never>?
-    var lastTranslationInput: PostTranslationInput?
-    var lastTranslationAttemptID: UUID?
-    var activeTranslationModel: PostTranslationModel?
+    let bodyTranslation = PostTranslationTaskController()
     var lastObservedTextExpanded = false
     var lastObservedTranslationState: PostTranslationState = .idle
     var lastObservedBookmarkRemoved = false
     var lastObservedDeleting = false
     var lastObservedMediaWarningRevealed = false
     var lastObservedMediaRatios: [CGFloat?] = []
-    var quoteTranslationAutoTask: Task<Void, Never>?
-    var quoteTranslationRunTask: Task<Void, Never>?
-    var lastQuoteTranslationInput: PostTranslationInput?
-    var lastQuoteTranslationAttemptID: UUID?
-    var activeQuoteTranslationModel: PostTranslationModel?
+    let quoteTranslation = PostTranslationTaskController()
     var cachedQuoteTranslationSnapshot: QuoteTranslationSnapshot?
     var lastObservedQuoteExpanded = false
     var lastObservedQuoteTranslationState: PostTranslationState = .idle
@@ -109,10 +101,8 @@
 
     isolated deinit {
       feedbackRestoreTask?.cancel()
-      translationAutoTask?.cancel()
-      translationRunTask?.cancel()
-      quoteTranslationAutoTask?.cancel()
-      quoteTranslationRunTask?.cancel()
+      bodyTranslation.cancelTasks()
+      quoteTranslation.cancelTasks()
       NativeRelativeDateTicker.shared.unsubscribe(self)
       endExposureImmediately()
     }
@@ -241,7 +231,7 @@
       let itemChanged = boundItemID != itemID
       if itemChanged {
         endExposureImmediately()
-        suspendActiveTranslation()
+        bodyTranslation.suspend()
         reuseGeneration &+= 1
         previousBookmarked = post.viewer[.bookmarked]
       }
@@ -255,11 +245,7 @@
       self.controller = controller
       self.configuredEnvironmentGeneration = controller.environmentGeneration
 
-      let renderedID = payload.row.renderingChildren.first?.id
-      let stateItem: TimelineRowStateKey.Item =
-        renderedID == .focal
-        ? .focal(dependencies.query, dependencies.account)
-        : .entry(payload.row.id, child: child.id)
+      let stateItem = TimelineRowStateKey.Item.entry(payload.row.id, child: child.id)
       let key = TimelineRowStateKey(item: stateItem, placement: .post(post.id))
       self.rowStateKey = key
       self.quoteStateKey = post.quote.map {
@@ -271,12 +257,6 @@
       self.feedbackContext = nil
       feedbackRestoreTask?.cancel()
       feedbackRestoreTask = nil
-
-      // Auto-reveal media warning under Debug diagnostics if requested
-      if environment.readingDiagnostics.shouldAutoRevealMediaWarning {
-        environment.postContext.rowState?.setMediaWarningRevealed(
-          true, for: key, byReader: false)
-      }
 
       // Track bookmark true -> false confirmation on Bookmarks timeline
       syncBookmarkRemovedState(for: post)
@@ -336,7 +316,8 @@
       if let author = post.author {
         avatarButton.isHidden = false
         avatarButton.configure(
-          author: author,
+          url: author.avatar,
+          accessibilityLabel: author.name,
           owner: post.owner,
           images: dependencies.images,
           environment: dependencies.mediaEnvironment,
@@ -460,12 +441,7 @@
       let rowState = environment.postContext.rowState
       let showFullText = rowState?.isTextExpanded(for: rowStateKey) ?? false
       let translationModel = rowState?.translation(for: rowStateKey)
-      if activeTranslationModel !== translationModel {
-        activeTranslationModel?.suspend()
-        activeTranslationModel = translationModel
-        lastTranslationInput = nil
-        lastTranslationAttemptID = nil
-      }
+      bodyTranslation.bind(translationModel, cancelTasks: false)
 
       let translationSnapshot: PostTranslationSnapshot? = translationModel.map { model in
         let resolve = {
@@ -554,7 +530,8 @@
         } else {
           translationRowView.isHidden = true
         }
-        syncTranslationLifecycle(model: translationModel, snapshot: translationSnapshot)
+        syncTranslationLifecycle(
+          controller: bodyTranslation, model: translationModel, input: translationSnapshot.input)
       } else {
         translationRowView.isHidden = true
       }
@@ -630,7 +607,6 @@
     override func preferredLayoutAttributesFitting(
       _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
-      controller?.recordSelfSizingMeasurement()
       let targetWidth = layoutAttributes.size.width
       guard targetWidth > 0, let layout = resolveLayout(forWidth: targetWidth) else {
         return layoutAttributes
@@ -725,8 +701,8 @@
       feedbackRestoreTask?.cancel()
       feedbackRestoreTask = nil
       endExposureImmediately()
-      suspendActiveTranslation()
-      suspendActiveQuoteTranslation()
+      bodyTranslation.reset()
+      quoteTranslation.reset()
       NativeRelativeDateTicker.shared.unsubscribe(self)
 
       boundItemID = nil
@@ -740,9 +716,7 @@
       quoteStateKey = nil
       feedbackContext = nil
       previousBookmarked = nil
-      activeTranslationModel = nil
       cachedTranslationSnapshot = nil
-      activeQuoteTranslationModel = nil
       cachedQuoteTranslationSnapshot = nil
       lastObservedTextExpanded = false
       lastObservedTranslationState = .idle

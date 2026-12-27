@@ -64,6 +64,8 @@ nonisolated enum ListPeopleEmptyState: Equatable {
   static func resolve(
     memberDirectory: Bool, searched: Bool, state: TimelineState?, knownEmptyMembers: Bool
   ) -> Self {
+    guard memberDirectory else { return .noPeople }
+    if searched { return .noMatchingMembers }
     let empty =
       state?.entries.allSatisfy {
         // URT retains top/bottom cursor entries even after TimelineTerminateTimeline.
@@ -80,19 +82,10 @@ nonisolated enum ListPeopleEmptyState: Equatable {
         if case .failed = $0 { return true }
         return false
       } == true
-    return resolve(
-      memberDirectory: memberDirectory, searched: searched,
-      fresh: state?.lastRefresh?.issues.isEmpty == true && !unsettled,
-      complete: complete, responseEmpty: empty, knownEmptyMembers: knownEmptyMembers)
-  }
-
-  static func resolve(
-    memberDirectory: Bool, searched: Bool, fresh: Bool, complete: Bool,
-    responseEmpty: Bool, knownEmptyMembers: Bool
-  ) -> Self {
-    guard memberDirectory else { return .noPeople }
-    if searched { return .noMatchingMembers }
-    if fresh, complete, responseEmpty, knownEmptyMembers { return .noMembers }
+    if state?.lastRefresh?.issues.isEmpty == true && !unsettled, complete, empty, knownEmptyMembers
+    {
+      return .noMembers
+    }
     return .notLoaded
   }
 }

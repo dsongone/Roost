@@ -103,26 +103,6 @@
     }
 
     func configure(
-      author: UserRowModel,
-      owner: AccountRef,
-      images: any ImageLoading,
-      environment: MediaEnvironment,
-      scale: CGFloat,
-      diameter: CGFloat = ReadingStyle.avatar,
-      onTap: @escaping () -> Void
-    ) {
-      configure(
-        url: author.avatar,
-        accessibilityLabel: author.name,
-        owner: owner,
-        images: images,
-        environment: environment,
-        scale: scale,
-        diameter: diameter,
-        onTap: onTap)
-    }
-
-    func configure(
       url: URL?,
       accessibilityLabel label: String,
       owner: AccountRef,

@@ -22,7 +22,6 @@ public nonisolated struct ComposeContext: Sendable, Equatable {
   public init(post: QuoteRowModel? = nil) { self.post = post }
   /// The author's handle, without the @.
   public var author: String? { post?.username }
-  public var text: String? { post?.text.map { String($0.characters) } }
 }
 
 extension ComposeContext {
@@ -98,7 +97,6 @@ public final class ComposerModel {
   public internal(set) var checkingPublication = false
   public internal(set) var importing = false
   public internal(set) var importFailure: ImportFailure?
-  public var importFailed: Bool { importFailure != nil }
   public internal(set) var selectingAttachments = false
   public internal(set) var editingMedia = false
   public internal(set) var mediaEditFailed = false
@@ -154,9 +152,6 @@ public final class ComposerModel {
   @ObservationIgnored var cachedPublicationPlan:
     (inputs: PublicationPlanInputs, plan: PublicationPlan)?
   var publicationPlanRevision: UInt64 = 0
-  @ObservationIgnored var publicationPlanEvaluator:
-    @Sendable (PublicationPlanInputs) async throws -> PublicationPlan =
-      ComposerModel.defaultPublicationPlanEvaluator
 
   public init(
     owner: AccountRef, draft: Draft? = nil, context: ComposeContext? = nil,
@@ -246,9 +241,6 @@ public final class ComposerModel {
       && postState != .posting && !outcomeIsUnknown
       && saveState != .saving && !isCommunityDraft
   }
-  /// Kept as the reply-audience gate so a caller cannot treat a reply as replying-audience
-  /// editable. The disclosure controls use `canChangeDisclosures`.
-  public var canChangeOptions: Bool { canChangeReplyAudience }
   public var canChangeReplyAudience: Bool {
     canChangeDisclosures && replyAudienceSupported
   }
@@ -262,10 +254,6 @@ public final class ComposerModel {
   public var replyAudienceAvailability: ReplyAudienceAvailability {
     if replyAudienceSupported { return .available }
     return isReplyTarget ? .reply : .unsupported
-  }
-  /// The editor shows the menu only for `.available`; only `.reply` carries the 430 reason.
-  public var replyAudienceControlVisible: Bool {
-    replyAudienceAvailability == .available
   }
   /// A later thread item may not carry creation options. Its editor still offers a reset so a
   /// moved first item can be repaired before the group starts.

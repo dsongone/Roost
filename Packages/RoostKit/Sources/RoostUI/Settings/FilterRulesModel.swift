@@ -310,29 +310,6 @@ public final class FilterRulesModel {
   /// A refusal describes the rule as it was entered; editing it drops the reason.
   public func clearRejection() { rejection = nil }
 
-  /// Returns false when the rule is refused; its reason is in `rejection`.
-  @discardableResult
-  public func add(
-    _ expression: FilterExpression, action: FilterAction = .hide, fields: FilterFields = .text
-  ) -> Bool {
-    guard let owner, state == .ready, !saving,
-      !unreadableSources.contains(FilterRuleSource.local.id)
-    else { return false }
-    do {
-      _ = try FilterPattern(expression)
-    } catch {
-      rejection = error
-      return false
-    }
-    let rule = FilterRule(
-      id: UUID().uuidString, order: (local.map(\.order).max() ?? -1) + 1,
-      expression: expression, fields: fields, action: action)
-    return change(local + [rule], owner: owner)
-  }
-
-  public func remove(_ id: String) {
-    remove([id])
-  }
   public func remove(_ ids: Set<String>) {
     guard let owner, state == .ready else { return }
     change(local.filter { !ids.contains($0.id) }, owner: owner)

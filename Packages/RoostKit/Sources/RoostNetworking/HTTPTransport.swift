@@ -7,9 +7,7 @@ public enum TransportError: Error, Sendable {
 }
 
 public struct NetworkTiming: Sendable {
-  public let dnsSeconds: TimeInterval?
   public let connectSeconds: TimeInterval?
-  public let tlsSeconds: TimeInterval?
   public let protocolName: String?
 }
 
@@ -22,18 +20,10 @@ public struct NetworkResponse: Sendable {
   public let requestStartedAt: Date?
   public let responseReceivedAt: Date?
   /// The underlying HTTP attempt's order, shared by every coalesced consumer.
-  public let observation: RequestObservation?
+  public private(set) var observation: RequestObservation?
   #if DEBUG
     /// Opaque local probe ownership; never encoded, logged or sent in a request.
     public var debugLiveRunPermit: UUID?
-
-    private func applyingMetadata(to response: Self) -> Self {
-      var copy = response
-      copy.debugLiveRunPermit = debugLiveRunPermit
-      return copy
-    }
-  #else
-    private func applyingMetadata(to response: Self) -> Self { response }
   #endif
 
   public init(
@@ -52,11 +42,9 @@ public struct NetworkResponse: Sendable {
   }
 
   func observed(_ observation: RequestObservation?) -> Self {
-    applyingMetadata(
-      to: Self(
-        url: url, status: status, headers: headers, body: body, timings: timings,
-        requestStartedAt: requestStartedAt, responseReceivedAt: responseReceivedAt,
-        observation: observation))
+    var copy = self
+    copy.observation = observation
+    return copy
   }
 
   /// Status, body size, protocol and connection setup milliseconds, for signposts.
@@ -246,9 +234,7 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate, Sendabl
     }
     let timings = metrics.transactionMetrics.map {
       NetworkTiming(
-        dnsSeconds: elapsed($0.domainLookupStartDate, $0.domainLookupEndDate),
         connectSeconds: elapsed($0.connectStartDate, $0.connectEndDate),
-        tlsSeconds: elapsed($0.secureConnectionStartDate, $0.secureConnectionEndDate),
         protocolName: $0.networkProtocolName)
     }
     pending.withLock { $0[task.taskIdentifier]?.timings = timings }

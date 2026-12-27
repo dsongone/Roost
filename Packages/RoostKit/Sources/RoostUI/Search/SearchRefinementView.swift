@@ -207,7 +207,7 @@ struct SearchRefinementView: View {
     case .invalidAuthor:
       "Use an X username with letters, numbers or underscores, up to 15 characters."
     case .invalidDates: "The start date must be earlier than the end date."
-    case .conflictingOperators, .invalidLiteral:
+    case .invalidLiteral:
       "This value contains unsafe quotes, backslashes or control characters."
     case .invalidHashtag: "Use hashtags with letters, numbers or underscores."
     case .invalidLanguage: "Choose an available language."

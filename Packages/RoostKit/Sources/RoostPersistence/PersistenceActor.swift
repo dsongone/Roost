@@ -130,31 +130,19 @@ public actor PersistenceActor {
       await readingPersistence?.noteAccountInstalled(account, generation: gen)
     }
   }
-  private static func isOnMainThread() -> Bool { Thread.isMainThread }
-
   @concurrent
   public static func open(url: URL? = nil, inMemory: Bool = false) async throws -> PersistenceActor
   {
-    try await open(url: url, inMemory: inMemory, onOpening: nil)
-  }
-
-  @concurrent
-  static func open(
-    url: URL? = nil, inMemory: Bool = false, onOpening: (@Sendable (Bool) -> Void)?
-  ) async throws -> PersistenceActor {
-    let container = try await makeContainer(url: url, inMemory: inMemory) {
-      onOpening?(Self.isOnMainThread())
-    }
-    onOpening?(Self.isOnMainThread())
+    let container = try await makeContainer(url: url, inMemory: inMemory)
     let actor = PersistenceActor(modelContainer: container)
     await actor.configure()
     return actor
   }
 
   static func makeContainer(
-    url: URL? = nil, inMemory: Bool = false, onMake: (@Sendable () -> Void)? = nil
+    url: URL? = nil, inMemory: Bool = false
   ) async throws -> ModelContainer {
-    try await DatabaseContainerFactory.shared.make(url: url, inMemory: inMemory, onMake: onMake)
+    try await DatabaseContainerFactory.shared.make(url: url, inMemory: inMemory)
   }
 
   private func configure() { modelContext.autosaveEnabled = false }

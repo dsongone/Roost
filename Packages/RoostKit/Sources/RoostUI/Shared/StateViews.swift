@@ -38,8 +38,7 @@ package struct RetryAction {
 package struct PageState: View {
   private enum Phase {
     case loading
-    case empty(systemImage: String)
-    case failure(systemImage: String, retry: RetryAction?)
+    case message(systemImage: String, retry: RetryAction?)
   }
   private let phase: Phase
   private let title: Text
@@ -52,7 +51,7 @@ package struct PageState: View {
     description = nil
   }
   package init(empty title: Text, systemImage: String, description: Text? = nil) {
-    phase = .empty(systemImage: systemImage)
+    phase = .message(systemImage: systemImage, retry: nil)
     self.title = title
     self.description = description
   }
@@ -60,7 +59,7 @@ package struct PageState: View {
     failure title: Text, systemImage: String = NoticeTone.failure.symbol,
     description: Text? = nil, retry: RetryAction? = nil
   ) {
-    phase = .failure(systemImage: systemImage, retry: retry)
+    phase = .message(systemImage: systemImage, retry: retry)
     self.title = title
     self.description = description
   }
@@ -77,17 +76,7 @@ package struct PageState: View {
         .loadingReveal()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, ReadingStyle.groupGap)
-    case .empty(let systemImage):
-      ContentUnavailableView {
-        Label {
-          title
-        } icon: {
-          Image(systemName: systemImage)
-        }
-      } description: {
-        description
-      }
-    case .failure(let systemImage, let retry):
+    case .message(let systemImage, let retry):
       ContentUnavailableView {
         Label {
           title

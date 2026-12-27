@@ -125,7 +125,7 @@ struct TimelinePostCell: View {
     return post.readingMedia.map { media in
       ReadingZoomIdentity(
         page: zoomScope.id, owner: post.owner, entry: entry, child: child,
-        post: postID, content: .media(media.id))
+        post: postID, media: media.id)
     }
   }
   @ViewBuilder private func content(feedback: PostRecommendationFeedback? = nil) -> some View {

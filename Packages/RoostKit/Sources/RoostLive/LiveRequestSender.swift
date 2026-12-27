@@ -268,7 +268,6 @@ struct LiveRequestSender: Sendable {
     queryGeneration: UInt64,
     readNotBefore: ContinuousClock.Instant?,
     continuing requestLease: RequestLease? = nil,
-    onPreparationFailure: ((any Error) -> Void)? = nil,
     build: @escaping @Sendable () throws -> URLRequest,
     decode: @escaping @Sendable (DecodedEnvelope, String) async throws -> (Value, Int?)
   ) async throws -> (value: Value, lease: RequestLease, status: Int?) {
@@ -278,8 +277,7 @@ struct LiveRequestSender: Sendable {
       try await sendPageOnce(
         endpoint, bearer: bearer, transactions: transactions, owner: owner, browser: browser,
         queryGeneration: queryGeneration, readNotBefore: readNotBefore,
-        continuing: requestLease, onPreparationFailure: onPreparationFailure, build: build,
-        decode: decode)
+        continuing: requestLease, build: build, decode: decode)
     }
   }
 
@@ -326,17 +324,11 @@ struct LiveRequestSender: Sendable {
     queryGeneration: UInt64,
     readNotBefore: ContinuousClock.Instant?,
     continuing requestLease: RequestLease? = nil,
-    onPreparationFailure: ((any Error) -> Void)? = nil,
     build: @escaping @Sendable () throws -> URLRequest,
     decode: @escaping @Sendable (DecodedEnvelope, String) async throws -> (Value, Int?)
   ) async throws -> (value: Value, lease: RequestLease, status: Int?) {
     if let credentialRecovery {
-      do {
-        try await credentialRecovery.ensureCSRF(for: owner, profile: browser)
-      } catch {
-        onPreparationFailure?(error)
-        throw error
-      }
+      try await credentialRecovery.ensureCSRF(for: owner, profile: browser)
     }
     let token: String?
     switch bearer {
@@ -344,20 +336,10 @@ struct LiveRequestSender: Sendable {
     case .fixed(let value): token = value
     case .webClient:
       guard let webClient else { throw TimelineReadError.unconfigured }
-      do {
-        token = try await webClient.material(for: owner, profile: browser).bearer
-      } catch {
-        onPreparationFailure?(error)
-        throw error
-      }
+      token = try await webClient.material(for: owner, profile: browser).bearer
     }
     if let transactions {
-      do {
-        _ = try await transactions.stamping.refresh(owner: owner, profile: browser)
-      } catch {
-        onPreparationFailure?(error)
-        throw error
-      }
+      _ = try await transactions.stamping.refresh(owner: owner, profile: browser)
     }
     let request: SessionRequest
     if let requestLease {

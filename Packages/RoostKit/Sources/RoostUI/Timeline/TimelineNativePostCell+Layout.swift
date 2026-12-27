@@ -325,8 +325,7 @@
       environment: TimelineHostedEnvironment
     ) -> Bool {
       guard let quote = post.quote, let quoteKey = quoteStateKey else {
-        suspendActiveQuoteTranslation()
-        activeQuoteTranslationModel = nil
+        quoteTranslation.reset()
         cachedQuoteTranslationSnapshot = nil
         quoteCardView?.prepareForReuse()
         quoteCardView?.isHidden = true
@@ -343,10 +342,7 @@
       let rowState = environment.postContext.rowState
       let expanded = rowState?.isTextExpanded(for: quoteKey) ?? false
       let model = rowState?.translation(for: quoteKey)
-      if activeQuoteTranslationModel !== model {
-        suspendActiveQuoteTranslation()
-        activeQuoteTranslationModel = model
-      }
+      quoteTranslation.bind(model, cancelTasks: true)
 
       let snapshot: QuoteTranslationSnapshot? = model.map { model in
         let resolve = {
@@ -377,7 +373,8 @@
       cachedQuoteTranslationSnapshot = snapshot
 
       if let model, let snapshot {
-        syncQuoteTranslationLifecycle(model: model, snapshot: snapshot)
+        syncTranslationLifecycle(
+          controller: quoteTranslation, model: model, input: snapshot.input)
       }
 
       let access = quote.mediaAccess(
@@ -399,63 +396,6 @@
       return changed
     }
 
-    func syncQuoteTranslationLifecycle(
-      model: PostTranslationModel, snapshot: QuoteTranslationSnapshot
-    ) {
-      guard let environment else { return }
-      let exposureEnabled =
-        environment.timelinePageVisible && !environment.timelineOverlayPresented
-      let active =
-        snapshot.input.active && isTenthVisible && exposureEnabled
-        && environment.scenePhase == .active
-      let current = PostTranslationInput(
-        request: snapshot.input.request,
-        embedded: snapshot.input.embedded,
-        automatic: snapshot.input.automatic,
-        eligible: snapshot.input.eligible,
-        active: active,
-        pendingLanguageCheck: snapshot.input.pendingLanguageCheck)
-
-      if current != lastQuoteTranslationInput {
-        lastQuoteTranslationInput = current
-        model.update(current)
-        quoteTranslationAutoTask?.cancel()
-        if current.automatic || current.pendingLanguageCheck != nil {
-          let token = reuseGeneration
-          quoteTranslationAutoTask = Task { @MainActor [weak self] in
-            await model.runAutomaticLifecycle(for: current)
-            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
-            self.setNeedsUpdateProperties()
-          }
-        }
-      }
-
-      let attemptID = model.attempt?.id
-      if attemptID != lastQuoteTranslationAttemptID {
-        lastQuoteTranslationAttemptID = attemptID
-        quoteTranslationRunTask?.cancel()
-        if attemptID != nil {
-          let translator = environment.readingServices.postTranslator
-          let token = reuseGeneration
-          quoteTranslationRunTask = Task { @MainActor [weak self] in
-            await model.run(using: translator)
-            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
-            self.setNeedsUpdateProperties()
-          }
-        }
-      }
-    }
-
-    func suspendActiveQuoteTranslation() {
-      quoteTranslationAutoTask?.cancel()
-      quoteTranslationAutoTask = nil
-      quoteTranslationRunTask?.cancel()
-      quoteTranslationRunTask = nil
-      lastQuoteTranslationInput = nil
-      lastQuoteTranslationAttemptID = nil
-      activeQuoteTranslationModel?.suspend()
-    }
-
     func toggleQuoteFullText() {
       guard let quoteStateKey, let rowState = environment?.postContext.rowState else { return }
       let next = !rowState.isTextExpanded(for: quoteStateKey)
@@ -463,9 +403,11 @@
       setNeedsUpdateProperties()
     }
 
-    func toggleQuoteTranslation() {
+    private func performQuoteTranslation(
+      _ action: (PostTranslationModel, PostTranslationInput) -> Void
+    ) {
       guard let post, let quote = post.quote, let environment,
-        let model = activeQuoteTranslationModel
+        let model = quoteTranslation.model
       else { return }
       let asked = QuoteTranslationSnapshot.askedInput(
         quote: quote, owner: post.owner, previewOnly: false, history: post.readOnlyHistory,
@@ -476,42 +418,12 @@
         preferences: environment.readingServices.preferences,
         translationSettings: environment.readingServices.translationSettings,
         translation: model)
-      model.toggle(asked)
+      action(model, asked)
       setNeedsUpdateProperties()
     }
 
-    func retryQuoteTranslation() {
-      guard let post, let quote = post.quote, let environment,
-        let model = activeQuoteTranslationModel
-      else { return }
-      let asked = QuoteTranslationSnapshot.askedInput(
-        quote: quote, owner: post.owner, previewOnly: false, history: post.readOnlyHistory,
-        allowsAutomatic: post.allowsQuote(
-          in: environment.postContext.focalPostTranslation,
-          preferences: environment.readingServices.preferences),
-        reply: post.isTranslationReply(in: environment.postContext.focalPostTranslation),
-        preferences: environment.readingServices.preferences,
-        translationSettings: environment.readingServices.translationSettings,
-        translation: model)
-      model.retry(asked)
-      setNeedsUpdateProperties()
-    }
-
-    func retranslateQuote() {
-      guard let post, let quote = post.quote, let environment,
-        let model = activeQuoteTranslationModel
-      else { return }
-      let asked = QuoteTranslationSnapshot.askedInput(
-        quote: quote, owner: post.owner, previewOnly: false, history: post.readOnlyHistory,
-        allowsAutomatic: post.allowsQuote(
-          in: environment.postContext.focalPostTranslation,
-          preferences: environment.readingServices.preferences),
-        reply: post.isTranslationReply(in: environment.postContext.focalPostTranslation),
-        preferences: environment.readingServices.preferences,
-        translationSettings: environment.readingServices.translationSettings,
-        translation: model)
-      model.retranslate(asked)
-      setNeedsUpdateProperties()
-    }
+    func toggleQuoteTranslation() { performQuoteTranslation { $0.toggle($1) } }
+    func retryQuoteTranslation() { performQuoteTranslation { $0.retry($1) } }
+    func retranslateQuote() { performQuoteTranslation { $0.retranslate($1) } }
   }
 #endif

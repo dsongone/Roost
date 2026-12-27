@@ -13,65 +13,6 @@ import UIKit
 
 @testable import RoostUI
 
-private actor PageBarScriptedSource: TimelineDataSource {
-  private let fixtures: [QueryIdentity: ([TimelineEntry], EntityDelta)]
-
-  init(_ fixtures: [QueryIdentity: ([TimelineEntry], EntityDelta)]) {
-    self.fixtures = fixtures
-  }
-
-  func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
-    let query = ticket.binding.query
-    let pair = fixtures[query] ?? ([], EntityDelta())
-    let batch = NormalizedBatch(
-      entities: pair.1,
-      patch: TimelinePatch(
-        query: query, direction: ticket.direction, instructions: [.clear, .add(pair.0)]),
-      issues: [])
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    return TimelineReadDelivery(batch: batch, lease: lease, receivedAt: Date())
-  }
-
-  func validate(_ lease: RequestLease) {}
-}
-
-/// Answers each read with the next of its pages, then keeps answering the last.
-private actor PageBarSequencedSource: TimelineDataSource {
-  private var pages: [([TimelineEntry], EntityDelta)]
-
-  init(_ pages: [([TimelineEntry], EntityDelta)]) {
-    self.pages = pages
-  }
-
-  func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
-    let pair = pages.count > 1 ? pages.removeFirst() : pages.first ?? ([], EntityDelta())
-    let batch = NormalizedBatch(
-      entities: pair.1,
-      patch: TimelinePatch(
-        query: ticket.binding.query, direction: ticket.direction,
-        instructions: [.clear, .add(pair.0)]),
-      issues: [])
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    return TimelineReadDelivery(batch: batch, lease: lease, receivedAt: Date())
-  }
-
-  func validate(_ lease: RequestLease) {}
-}
-
-private actor PageBarStubImages: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
-}
-
 @MainActor @Observable private final class PageBarHostState {
   var selected: QueryIdentity
   var visited: [QueryIdentity]
@@ -99,7 +40,7 @@ private actor PageBarStubImages: ImageLoading {
       ZStack {
         ForEach(state.visited, id: \.self) { query in
           TimelinePageView(
-            query: query, account: account, reader: reader, images: PageBarStubImages(),
+            query: query, account: account, reader: reader, images: NoImageLoader(),
             environment: MediaEnvironment(
               isExpensive: false, isConstrained: false, isLowPower: false)
           )
@@ -123,12 +64,7 @@ private actor PageBarStubImages: ImageLoading {
       $0.preferences = preferences
       $0.inlinePlaybackPool = pool
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: account.id)
     .environment(\.timelineOverlayPresented, false)
   }
 }
@@ -145,7 +81,7 @@ private actor PageBarStubImages: ImageLoading {
   var body: some View {
     NavigationStack {
       TimelinePageView(
-        query: query, account: account, reader: reader, images: PageBarStubImages(),
+        query: query, account: account, reader: reader, images: NoImageLoader(),
         environment: MediaEnvironment(isExpensive: false, isConstrained: false, isLowPower: false)
       )
       // Plain text, as Explore's menu label: nothing of its own behind it.
@@ -161,12 +97,7 @@ private actor PageBarStubImages: ImageLoading {
       $0.preferences = preferences
       $0.inlinePlaybackPool = pool
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: account.id)
     .environment(\.timelineOverlayPresented, false)
   }
 }
@@ -175,13 +106,6 @@ private actor PageBarStubImages: ImageLoading {
 @MainActor
 struct PageBarInsetTests {
   private let owner = AccountRef(id: AccountID(userID: "page-bar-inset"), sessionGeneration: 1)
-
-  private func controllers(in root: UIViewController) -> [TimelineCollectionViewController] {
-    var found: [TimelineCollectionViewController] = []
-    if let controller = root as? TimelineCollectionViewController { found.append(controller) }
-    for child in root.children { found.append(contentsOf: controllers(in: child)) }
-    return found
-  }
 
   private func makePosts(query: QueryIdentity, prefix: String, count: Int)
     -> ([TimelineEntry], EntityDelta)
@@ -237,30 +161,21 @@ struct PageBarInsetTests {
       account: owner.id, timeline: .search, child: "latest", filter: "bars")
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
-      source: PageBarScriptedSource([
+      source: ScriptedTimelineSource([
         long: makePosts(query: long, prefix: "long", count: 14),
         short: makePosts(query: short, prefix: "short", count: 1),
       ]))
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let state = PageBarHostState(selected: long)
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: PageBarHostView(
         state: state, account: owner, reader: reader, preferences: prefs,
         pool: InlinePlaybackPool()))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     func controller(_ query: QueryIdentity) -> TimelineCollectionViewController? {
       controllers(in: host).first { $0.currentInput?.query == query }
@@ -319,26 +234,17 @@ struct PageBarInsetTests {
     again.1.users += first.1.users
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
-      source: PageBarSequencedSource([first, again]))
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+      source: SequencedTimelineSource([first, again]))
+    let prefs = try await makeTestPreferences()
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: SectionControlsHostView(
         query: query, account: owner, reader: reader, preferences: prefs,
         pool: InlinePlaybackPool()))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     func controller() -> TimelineCollectionViewController? {
       controllers(in: host).first { $0.currentInput?.query == query }

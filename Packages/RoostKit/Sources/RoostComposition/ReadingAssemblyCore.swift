@@ -35,8 +35,6 @@ struct ReadingAssemblyOptions {
   var sharedTranslationKeyStore: (any TranslationAPIKeyStoring)? = nil
 }
 
-enum ReadingAssemblyEvent { case publishing, mediaSaving }
-
 @MainActor final class ReadingAccountScope {
   var accounts: [AccountID: AccountRef] = [:]
   var revision: UInt64 = 0
@@ -107,7 +105,6 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
   let plainRequests: LiveRequestContext
   let pollRequests: LiveRequestContext
   let uploadWait: ProcessingWaitPolicy
-  let constructed: (ReadingAssemblyEvent) -> Void
   let sensitiveMediaSource: (any SensitiveMediaSettingsChanging)?
   var sensitiveMediaLookup: (@MainActor (AccountRef) -> SensitiveMediaSettings?)?
   var relationshipChanged: (@MainActor (FollowTarget) -> Void)?
@@ -128,15 +125,13 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
   init(
     persistence: PersistenceActor, service: AccountService, root: URL,
     preferences: PreferencesModel, options: ReadingAssemblyOptions,
-    requestAssembly: ReadingAssemblyRequests? = nil,
-    constructed: @escaping (ReadingAssemblyEvent) -> Void
+    requestAssembly: ReadingAssemblyRequests? = nil
   ) throws {
     self.persistence = persistence
     self.service = service
     self.root = root
     self.preferences = preferences
     self.options = options
-    self.constructed = constructed
     let backend = options.configuration.backend
     self.backend = backend
     let requestAssembly =

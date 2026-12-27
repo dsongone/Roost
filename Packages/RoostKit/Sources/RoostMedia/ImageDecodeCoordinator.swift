@@ -2,12 +2,6 @@ import Foundation
 import RoostIdentity
 import RoostNetworking
 
-struct ImageDecodeStatistics: Sendable, Equatable {
-  let running: Int
-  let queued: Int
-  let consumers: Int
-}
-
 /// Shares one cache variant's decode between concurrent consumers without hashing the payload:
 /// the resource variant, its byte count, the size, the owner and the bytes' origin identify it.
 /// Network bytes join only decodes from the same transfer identity, and cached bytes join only
@@ -87,8 +81,6 @@ actor ImageDecodeCoordinator {
   private var queuedHeap: [Job] = []
   private var nextConsumerID: UInt64 = 0
   private var running = 0
-  private var consumerCount = 0
-  private var observers: [UUID: AsyncStream<ImageDecodeStatistics>.Continuation] = [:]
 
   init(decoder: any ImageDecoding, limits: ImageLimits) {
     self.decoder = decoder
@@ -113,7 +105,6 @@ actor ImageDecodeCoordinator {
           return
         }
         let waiting = Consumer(continuation: continuation, priority: priority)
-        consumerCount += 1
         if let job = shared[key] {
           let previous = job.priority
           job.addConsumer(consumer, waiting)
@@ -125,7 +116,6 @@ actor ImageDecodeCoordinator {
           enqueue(job)
         }
         startQueued()
-        publish()
       }
     } onCancel: {
       Task { await self.cancel(consumer, for: key) }
@@ -155,7 +145,6 @@ actor ImageDecodeCoordinator {
       queuedHeap.removeAll(keepingCapacity: true)
     }
     trimIdleStorage()
-    publish()
   }
 
   private static func scope(_ access: ImageAccess) -> MediaCacheScope {
@@ -166,7 +155,6 @@ actor ImageDecodeCoordinator {
     guard let job = shared[key] else { return }
     let previous = job.priority
     guard let waiting = job.removeConsumer(consumer) else { return }
-    consumerCount -= 1
     waiting.continuation.resume(throwing: CancellationError())
     if job.consumers.isEmpty {
       shared.removeValue(forKey: key)
@@ -176,7 +164,6 @@ actor ImageDecodeCoordinator {
       reprioritizeQueued(job, from: previous)
     }
     trimIdleStorage()
-    publish()
   }
 
   private func startQueued() {
@@ -211,11 +198,9 @@ actor ImageDecodeCoordinator {
     }
     startQueued()
     trimIdleStorage()
-    publish()
   }
 
   private func finishConsumers(of job: Job, with result: Result<DecodedImage, any Error>) {
-    consumerCount -= job.consumers.count
     for consumer in job.consumers.values { consumer.continuation.resume(with: result) }
   }
 
@@ -305,26 +290,4 @@ actor ImageDecodeCoordinator {
       shared.removeAll(keepingCapacity: false)
     }
   }
-
-  func observations() -> AsyncStream<ImageDecodeStatistics> {
-    let id = UUID()
-    let pair = AsyncStream<ImageDecodeStatistics>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    observers[id] = pair.continuation
-    pair.continuation.yield(statistics)
-    pair.continuation.onTermination = { [weak self] _ in Task { await self?.removeObserver(id) } }
-    return pair.stream
-  }
-
-  private var statistics: ImageDecodeStatistics {
-    ImageDecodeStatistics(
-      running: running, queued: queuedHeap.count, consumers: consumerCount)
-  }
-
-  private func publish() {
-    guard !observers.isEmpty else { return }
-    let current = statistics
-    for observer in observers.values { observer.yield(current) }
-  }
-
-  private func removeObserver(_ id: UUID) { observers.removeValue(forKey: id) }
 }

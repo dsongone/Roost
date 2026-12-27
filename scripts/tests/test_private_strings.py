@@ -1,4 +1,3 @@
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -7,10 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('private_strings', SCRIPTS / 'check-private-strings.py')
-checker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(checker)
+from script_loader import SCRIPTS, load_script
+
+checker = load_script('check-private-strings')
 
 # Built at runtime so this file never contains a value the rules would flag.
 SECRET = 'maintainer-' + 'only-' + 'marker'

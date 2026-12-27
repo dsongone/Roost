@@ -238,7 +238,6 @@
       itemID: TimelineListItemID,
       entry: EntryIdentity,
       childID: String,
-      rowStateItem: TimelineRowStateKey.Item,
       rowStateKey: TimelineRowStateKey,
       columnWidth: CGFloat,
       scale: CGFloat,
@@ -301,7 +300,7 @@
           entry: entry,
           child: childID,
           post: postID,
-          rowStateKey: TimelineRowStateKey(item: rowStateItem, placement: .post(postID)),
+          rowStateKey: rowStateKey,
           carouselMediaIDs: post.media.map(\.id),
           scope: dependencies.zoomScope)
       }
@@ -324,7 +323,7 @@
             entry: entry,
             child: childID,
             post: postID,
-            content: .media(media.id))
+            media: media.id)
         }
         tile.configure(
           NativeMediaTileView.Configuration(
@@ -435,9 +434,7 @@
       guard activeTileCount > 0 else { return }
 
       if activeTileCount == 1 {
-        let tile = tilePool[0]
-        if tile.superview !== self { addSubview(tile) }
-        tile.frame = bounds
+        tilePool[0].frame = bounds
         return
       }
 
@@ -459,7 +456,6 @@
 
       for idx in 0..<activeTileCount {
         let tile = tilePool[idx]
-        if tile.superview !== scrollView { scrollView.addSubview(tile) }
         let size =
           idx < itemSizes.count
           ? itemSizes[idx] : CGSize(width: w - PostMediaGeometry.carouselPeek, height: h)

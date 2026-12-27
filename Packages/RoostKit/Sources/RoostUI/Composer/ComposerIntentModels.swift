@@ -36,7 +36,6 @@ public final class GifSearchModel {
   }
   deinit { work?.cancel() }
 
-  public var canSearch: Bool { source != nil }
   public var canLoadMore: Bool { nextCursor != nil && !loading && !loadingMore && !reachedEnd }
 
   public func loadCategory() async {
@@ -175,8 +174,6 @@ public final class PhotoTagModel {
   }
   deinit { work?.cancel() }
 
-  public var canSearch: Bool { source != nil }
-
   public func update(_ value: String) {
     text = value
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -224,8 +221,6 @@ public final class PhotoTagModel {
 public final class SearchSuggestionModel {
   public private(set) var people: [TypeaheadUser] = []
   public private(set) var topics: [String] = []
-  /// A failed suggestion read is silent in the interface; tests and the caller can see it.
-  public private(set) var failed = false
   @ObservationIgnored private let clock: any RequestClock
   @ObservationIgnored private var token = UUID()
   @ObservationIgnored private var work: Task<Void, Never>?
@@ -239,7 +234,6 @@ public final class SearchSuggestionModel {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     work?.cancel()
     token = UUID()
-    failed = false
     // The earlier rows stay while the new prefix waits out its debounce; a failed read clears
     // them, so query A's rows never stand under query B.
     guard !trimmed.isEmpty, let source else {
@@ -263,7 +257,6 @@ public final class SearchSuggestionModel {
         // A failed suggestion read is silent; the local history stays as it was.
         self.people = []
         self.topics = []
-        self.failed = true
       }
     }
   }
@@ -274,6 +267,5 @@ public final class SearchSuggestionModel {
     work = nil
     people = []
     topics = []
-    failed = false
   }
 }

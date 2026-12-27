@@ -126,9 +126,6 @@ extension TimelinePageView {
           if model.renderingID == renderingID, model.owns(query: query, account: account) {
             model.loadWindow(later: true)
           }
-        },
-        onRecordStackDepth: { label in
-          recordTimelineStackDepth(label)
         }
       )
 

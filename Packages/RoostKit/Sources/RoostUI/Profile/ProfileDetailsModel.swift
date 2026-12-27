@@ -87,7 +87,6 @@ public struct FollowingContextSummary: Sendable, Equatable {
 /// page, and a header leaving the screen does not cancel the shared read. A failure may retry.
 @MainActor @Observable public final class ProfileFollowingContexts {
   public private(set) var pages: [FollowTarget: FollowingContextPage] = [:]
-  public private(set) var failed: Set<FollowTarget> = []
   public let owner: AccountRef?
   public private(set) var isInvalidated = false
   @ObservationIgnored private var reads: [FollowTarget: Task<Void, Never>] = [:]
@@ -102,7 +101,6 @@ public struct FollowingContextSummary: Sendable, Equatable {
     for read in reads.values { read.cancel() }
     reads.removeAll()
     pages.removeAll()
-    failed.removeAll()
   }
   public func loadIfNeeded(_ target: FollowTarget) {
     guard !isInvalidated, let source, target.owner == owner, pages[target] == nil,
@@ -110,7 +108,6 @@ public struct FollowingContextSummary: Sendable, Equatable {
     else {
       return
     }
-    failed.remove(target)
     reads[target] = Task { [weak self] in
       let page = try? await source.followingContext(
         target.user, cursor: nil, owner: target.owner)
@@ -118,7 +115,7 @@ public struct FollowingContextSummary: Sendable, Equatable {
         return
       }
       self.reads[target] = nil
-      if let page { self.pages[target] = page } else { self.failed.insert(target) }
+      if let page { self.pages[target] = page }
     }
   }
 }

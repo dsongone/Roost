@@ -327,20 +327,4 @@ struct FollowingPopularTests {
             content: .post(.present(PostIdentity(postID: postID)), repost: nil))
         }))
   }
-
-  private func commit(
-    _ store: TimelineStore, _ ticket: TimelineLoadTicket, _ instructions: [TimelineInstruction],
-    cursors: [CursorPosition: FieldInput<TimelineCursor>] = [:]
-  ) async throws {
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    try await store.commit(
-      NormalizedBatch(
-        entities: EntityDelta(),
-        patch: TimelinePatch(
-          query: ticket.binding.query, direction: ticket.direction, instructions: instructions,
-          cursors: cursors), issues: []), ticket: ticket, lease: lease)
-  }
 }

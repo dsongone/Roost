@@ -5,58 +5,14 @@ import RoostIdentity
 public import RoostNetworking
 import RoostPlatform
 
-/// External rule bundles for one scope (SETTINGS-06). An update downloads every declared
-/// resource, verifies each size and digest, compiles the rules, and only then replaces that
-/// source's bundle. Any failure keeps the previous bundle active and is recorded.
-public actor FilterRuleBundles {
+/// External rule bundle verification (SETTINGS-06). Downloads every declared resource, verifies
+/// each size and digest, and compiles the rules so the caller commits only a complete success.
+public enum FilterRuleBundles {
   public static let maximumResourceBytes = 2 * 1024 * 1024
-  private let transport: any HTTPTransport
-  private var bundles: [String: VerifiedFilterBundle]
-  private var generations: [String: UInt64] = [:]
-  public private(set) var failures: [String: FilterBundleFailure] = [:]
-
-  public init(transport: any HTTPTransport, restoring saved: [VerifiedFilterBundle] = []) {
-    self.transport = transport
-    bundles = Dictionary(saved.map { ($0.manifest.source.id, $0) }, uniquingKeysWith: { $1 })
-  }
-
-  public func bundle(for source: String) -> VerifiedFilterBundle? { bundles[source] }
-  public var all: [VerifiedFilterBundle] {
-    bundles.values.sorted {
-      $0.manifest.source.id.utf8.lexicographicallyPrecedes($1.manifest.source.id.utf8)
-    }
-  }
-  /// Every active external rule; the rule set orders them canonically.
-  public var rules: [FilterRule] { all.flatMap(\.rules) }
-
-  public func remove(_ source: String) {
-    generations[source, default: 0] += 1
-    bundles.removeValue(forKey: source)
-    failures.removeValue(forKey: source)
-  }
-
-  @discardableResult
-  public func update(_ manifest: FilterRuleBundleManifest, now: Date = Date()) async -> Result<
-    VerifiedFilterBundle, FilterBundleFailure
-  > {
-    let source = manifest.source.id
-    generations[source, default: 0] += 1
-    let generation = generations[source, default: 0]
-    let outcome = await Self.verify(manifest, transport: transport, now: now)
-    guard generations[source] == generation else { return .failure(.superseded) }
-    switch outcome {
-    case .success(let bundle):
-      bundles[source] = bundle
-      failures.removeValue(forKey: source)
-    case .failure(let failure):
-      failures[source] = failure
-    }
-    return outcome
-  }
 
   /// Download, then verify, then compile; the caller commits only a complete success.
   @concurrent
-  public nonisolated static func verify(
+  public static func verify(
     _ manifest: FilterRuleBundleManifest, transport: any HTTPTransport, now: Date
   ) async -> Result<VerifiedFilterBundle, FilterBundleFailure> {
     guard valid(manifest) else { return .failure(.invalidManifest) }
@@ -101,7 +57,7 @@ public actor FilterRuleBundles {
     return .success(VerifiedFilterBundle(manifest: manifest, rules: rules, verifiedAt: now))
   }
 
-  private nonisolated static func valid(_ manifest: FilterRuleBundleManifest) -> Bool {
+  private static func valid(_ manifest: FilterRuleBundleManifest) -> Bool {
     let names = manifest.resources.map(\.name)
     return !manifest.version.isEmpty && !manifest.source.id.isEmpty
       && !manifest.resources.isEmpty && Set(names).count == names.count
@@ -119,9 +75,7 @@ public actor FilterRuleBundles {
       }
   }
 
-  private nonisolated static func matches(_ body: Data, _ digest: FilterRuleBundleManifest.Digest)
-    -> Bool
-  {
+  private static func matches(_ body: Data, _ digest: FilterRuleBundleManifest.Digest) -> Bool {
     switch digest {
     case .sha256(let expected):
       return hex(SHA256.hash(data: body)) == expected
@@ -132,11 +86,11 @@ public actor FilterRuleBundles {
     }
   }
 
-  private nonisolated static func hex(_ digest: some Digest) -> String {
+  private static func hex(_ digest: some Digest) -> String {
     digest.lowercaseHex
   }
 
-  private nonisolated struct Document: Decodable {
+  private struct Document: Decodable {
     struct Entry: Decodable {
       let id: String
       let kind: FilterExpression.Kind
@@ -151,7 +105,7 @@ public actor FilterRuleBundles {
   }
 
   /// Rules keep their order in the manifest's resource order, then within each resource.
-  private nonisolated static func parse(
+  private static func parse(
     _ body: Data, resource: FilterRuleBundleManifest.Resource, source: FilterRuleSource,
     from start: Int
   ) -> [FilterRule]? {

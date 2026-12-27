@@ -8,10 +8,7 @@ import UIKit
 
 @Suite(.serialized) @MainActor struct SearchRefinementFormTests {
   @Test func textAndNumericInputsHavePromptsWithoutInflatingFormRows() async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     var draft = SearchRefinement(term: "SYNTHETIC words")
     draft.minimumReplies = "123"
     let host = UIHostingController(
@@ -23,11 +20,7 @@ import UIKit
         .environment(\.dynamicTypeSize, .large))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
       (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants(type, in: $0) }
     }

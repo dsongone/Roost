@@ -55,16 +55,8 @@ public enum PostInteractionNormalizer {
     let cursors: [CursorPosition: FieldInput<TimelineCursor>] =
       directory != "reposts"
       ? [:]
-      : batch.patch.cursors.mapValues { value in
-        if case .value(let cursor) = value {
-          return FieldInput.value(
-            TimelineCursor(
-              token: cursor.token,
-              context: cursorContext(
-                account: context.query.account, post: post, directory: directory)))
-        }
-        return value
-      }
+      : batch.patch.cursors.rebinding(
+        context: cursorContext(account: context.query.account, post: post, directory: directory))
     return NormalizedBatch(
       entities: batch.entities,
       patch: TimelinePatch(

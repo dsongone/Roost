@@ -15,7 +15,6 @@ public import RoostUI
 
 /// Composition and account lifecycle; pages receive per-account immutable `AccountScope` bundles.
 @MainActor @Observable public final class ReadingEnvironment: ReadingFeaturesProviding {
-  public let tabCustomizationKey: String
   public let availability: ServiceCapabilities
   public let drafts: DraftResources
   @ObservationIgnored let core: ReadingAssemblyCore
@@ -34,6 +33,7 @@ public import RoostUI
     sensitiveMediaSyncTask?.cancel()
   }
 
+  public var cacheRoot: URL { core.root }
   public var reading: ReadingServices { (activeScope ?? fallbackScope).reading }
   public var settings: SettingsServices { (activeScope ?? fallbackScope).settings }
   public var actions: PostActionServices { (activeScope ?? fallbackScope).actions }
@@ -84,12 +84,7 @@ public import RoostUI
 
   /// First layout can use local settings that finish as the account is bound. Watch the
   /// active account only. Never wait for a save, a network refresh or another account.
-  func waitForInitialActiveAccountRead(
-    budget: Duration = initialActiveAccountReadBudget,
-    sleep: @escaping @Sendable (Duration) async throws -> Void = {
-      try await ContinuousClock().sleep(for: $0)
-    }
-  ) async throws {
+  func waitForInitialActiveAccountRead() async throws {
     try Task.checkCancellation()
     guard let scope = activeScope, let active = scope.owner else { return }
 
@@ -108,7 +103,7 @@ public import RoostUI
     // when both preferences share a single read and finish on the same pass.
     let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let deadline = Task {
-      try? await sleep(budget)
+      try? await ContinuousClock().sleep(for: Self.initialActiveAccountReadBudget)
       signal.finish()
     }
     defer {
@@ -210,21 +205,18 @@ public import RoostUI
     persistence: PersistenceActor, service: AccountService, root: URL,
     preferences: PreferencesModel, options: ReadingAssemblyOptions,
     requestAssembly: ReadingAssemblyRequests? = nil,
-    constructed: @escaping (ReadingAssemblyEvent) -> Void = { _ in },
     publishingFactory: ((ReadingAssemblyCore) -> PublishingServices)? = nil,
     memoryWarningCenter: NotificationCenter = .default
   ) throws {
     let core = try ReadingAssemblyCore(
       persistence: persistence, service: service, root: root,
       preferences: preferences, options: options,
-      requestAssembly: requestAssembly, constructed: constructed)
+      requestAssembly: requestAssembly)
     self.core = core
     let resolvedPublishing: () -> PublishingServices = {
       publishingFactory?(core) ?? core.makePublishing()
     }
     makePublishing = resolvedPublishing
-    let tabKey = "roost-tab-layout:" + root.path
-    tabCustomizationKey = tabKey
     availability = core.availability
     drafts = core.drafts
     let sharedReading = try core.makeSharedReading()
@@ -244,7 +236,6 @@ public import RoostUI
       let scopedPreferences = owner.map { sharedSettings.preferences.scoped(for: $0) }
       return AccountScope(
         owner: owner,
-        tabCustomizationKey: tabKey,
         availability: core.availability,
         reading: sharedReading.makeServices(owner: owner, preferences: scopedPreferences),
         settings: sharedSettings.makeServices(owner: owner, preferences: scopedPreferences),

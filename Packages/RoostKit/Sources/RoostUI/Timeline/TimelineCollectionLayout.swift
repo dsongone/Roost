@@ -135,10 +135,8 @@
       let ceiled = max(1, ceil(height))
       let result = heightCache.recordMeasured(ceiled, for: itemID)
       guard indexPath.item < engine.count else { return false }
-      let oldFrame = engine.frame(at: indexPath.item)
       let delta = engine.updateHeight(at: indexPath.item, height: ceiled)
       return result.changed || abs(delta) > 0.5
-        || (oldFrame.map { abs($0.height - ceiled) > 0.5 } ?? false)
     }
 
     func pruneCache(

@@ -36,8 +36,8 @@ nonisolated enum ComposerTextCounting {
   }
 
   @concurrent
-  static func measure(_ text: String, using count: @Sendable (String) async -> Int) async -> Int {
-    await count(text)
+  static func measure(_ text: String) async -> Int {
+    PostLength.remaining(text)
   }
 }
 
@@ -120,9 +120,8 @@ extension ComposerModel {
       return
     }
     cachedPublicationPlan = nil
-    let evaluator = publicationPlanEvaluator
     do {
-      let plan = try await Self.evaluatePublicationPlanInBackground(inputs, using: evaluator)
+      let plan = try await Self.evaluatePublicationPlanInBackground(inputs)
       guard !Task.isCancelled, publicationPlanInputs == inputs else { return }
       cachedPublicationPlan = (inputs, plan)
       publicationPlanRevision &+= 1
@@ -137,19 +136,12 @@ extension ComposerModel {
     }
   }
 
-  nonisolated static func defaultPublicationPlanEvaluator(
-    _ inputs: PublicationPlanInputs
-  ) async throws -> PublicationPlan {
-    inputs.evaluate()
-  }
-
   @concurrent
   private static func evaluatePublicationPlanInBackground(
-    _ inputs: PublicationPlanInputs,
-    using evaluator: @Sendable (PublicationPlanInputs) async throws -> PublicationPlan
+    _ inputs: PublicationPlanInputs
   ) async throws -> PublicationPlan {
     try Task.checkCancellation()
-    return try await evaluator(inputs)
+    return inputs.evaluate()
   }
 }
 

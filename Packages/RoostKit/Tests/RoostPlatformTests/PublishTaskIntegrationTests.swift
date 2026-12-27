@@ -300,12 +300,11 @@ private actor PublicationFlow: MediaUploadCommands, PostCreating, PhotoMetadataW
     await pause.entered()
     let progress = try #require(await coordinator.task(fixture.draft.id, owner: fixture.owner))
     #expect(progress.totalAttachments == 2 && progress.completedAttachments == 1)
-    #expect(try #require(progress.attachmentFraction) >= 0.5)
     let kept = try #require(try await fixture.drafts.drafts(owner: fixture.owner).drafts.first)
     #expect(kept.attachments[0].upload != nil)
     await pause.release()
     let completed = try await final(coordinator, fixture)
-    #expect(completed.completedAttachments == 2 && completed.attachmentFraction == 1)
+    #expect(completed.completedAttachments == 2)
     // The editor may still hold a checkpoint this upload produced. Its older revision is not
     // a user edit and must not turn a confirmed completion into "an earlier version posted".
     #expect(try await coordinator.restore(kept, owner: fixture.owner)?.phase == completed.phase)

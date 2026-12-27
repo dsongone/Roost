@@ -127,7 +127,7 @@ struct LoadedPostFilterTests {
     let rolledBack = [kept, Self.post("removed", media: [Self.media(.image, 1)])].map(Self.row)
     #expect(try Self.ids(rolledBack, media: .photos) == ["kept", "removed"])
     // Without a filter the list is left as it is.
-    #expect(LoadedPostSearch.filter(rows, text: "").count == 2)
+    #expect(try Self.ids(rows, media: .all, timeline: .bookmarks) == ["kept", "removed"])
   }
 
   @Test func anAppendedPageIsTheOnlyPartFilteredAgain() throws {

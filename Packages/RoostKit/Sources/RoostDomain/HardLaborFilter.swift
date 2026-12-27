@@ -113,7 +113,7 @@ public struct HardLaborFilterList: Sendable, Equatable, Codable {
   }
 
   /// Build once when loaded or updated; timeline projections reuse this O(1) lookup matcher.
-  public func makeMatcher() -> HardLaborHandleMatcher {
+  package func makeMatcher() -> HardLaborHandleMatcher {
     guard enabled, !handles.isEmpty else { return .empty }
     return HardLaborHandleMatcher(normalizedHandles: Set(handles))
   }
@@ -144,24 +144,19 @@ public struct HardLaborHandleMatcher: Sendable, Equatable {
   private let handles: Set<String>
   public static let empty = HardLaborHandleMatcher(normalizedHandles: [])
 
-  public init(handles: [String]) {
-    self.handles = Set(HardLaborFilterList.canonicalize(handles))
-  }
-
   init(normalizedHandles: Set<String>) {
     self.handles = normalizedHandles
   }
 
-  public var isEmpty: Bool { handles.isEmpty }
-  public var count: Int { handles.count }
+  package var isEmpty: Bool { handles.isEmpty }
 
-  public func matchedHandle(_ raw: String?) -> String? {
+  package func matchedHandle(_ raw: String?) -> String? {
     guard !handles.isEmpty, let raw, let normalized = HardLaborFilterList.normalizeHandle(raw)
     else { return nil }
     return handles.contains(normalized) ? normalized : nil
   }
 
-  public func matches(_ raw: String?) -> Bool {
+  package func matches(_ raw: String?) -> Bool {
     matchedHandle(raw) != nil
   }
 }

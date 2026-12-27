@@ -57,9 +57,7 @@ final class ListBannerAttempt: Sendable {
       let fence = try observations.begin(owner)
       mark {
         $0.writeDispatched = true
-        $0.writeFence = .init(
-          clock: fence.clock, sessionGeneration: fence.owner.sessionGeneration,
-          sequence: fence.sequence)
+        $0.writeFence = DispatchFence(fence)
       }
     } catch {
       mark { $0.writeDispatched = true }
@@ -71,11 +69,7 @@ final class ListBannerAttempt: Sendable {
   }
   func requireReconciliation(observations: RequestObservationClock) throws {
     let fence = try observations.begin(owner)
-    try update {
-      $0.recoveryFence = .init(
-        clock: fence.clock, sessionGeneration: fence.owner.sessionGeneration,
-        sequence: fence.sequence)
-    }
+    try update { $0.recoveryFence = DispatchFence(fence) }
   }
   private func update(_ change: (inout ListBannerReceipt) -> Void) throws {
     try state.withLock { state in

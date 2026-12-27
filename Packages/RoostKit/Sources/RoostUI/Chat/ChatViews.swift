@@ -566,7 +566,7 @@ struct ChatConversationView: View {
 
   /// A glass field and a round send button over the bottom of the thread, as Messages has them.
   private var composer: some View {
-    FloatingGlassGroup(spacing: ReadingStyle.columnSpacing) {
+    GlassEffectContainer(spacing: ReadingStyle.columnSpacing) {
       HStack(alignment: .bottom, spacing: ReadingStyle.columnSpacing) {
         TextField("Message", text: $draftText, axis: .vertical)
           .lineLimit(1...4)

@@ -752,35 +752,18 @@ public final class PreferencesModel {
   public func replySort(for owner: AccountRef) -> ReplySort {
     account == owner ? replySort : .relevance
   }
-  public func homeQuery(for owner: AccountRef) -> QueryIdentity? {
-    homeQuery(for: owner, sort: homeSort(for: owner))
-  }
   /// The query for one of Home's timelines; Following takes `order` (its own query per order).
   public func homeQuery(
     for owner: AccountRef, sort: HomeTimelineSort, order: FollowingTimelineOrder = .latest
   ) -> QueryIdentity? {
     guard account == owner, accountState == .ready, !topicWriteUncertain,
-      accountValues?.issues.contains(where: { $0.key == .hideForYou }) != true
+      accountValues?.issues.contains(where: { $0.key == .hideForYou }) != true,
+      sort != .ranked || topicExclusions != nil
     else { return nil }
-    if sort == .ranked, hideForYou { return nil }
-    if sort == .latest, order == .popular {
-      return TimelineQuery.followingPopular(account: owner.id).cacheKey
-    }
-    let excluded: [String]
-    if sort == .ranked {
-      guard let topicExclusions else { return nil }
-      excluded = topicExclusions.ids
-    } else {
-      excluded = []
-    }
-    return QueryIdentity(
-      account: owner.id, timeline: .home, sort: sort.rawValue, excludedTopicIDs: excluded)
+    return homeFallbackQuery(for: owner, sort: sort, order: order)
   }
   /// Home when the saved topic choices could not be read: the chosen order with whatever
   /// exclusions are known, so the timeline still opens while a notice offers to read them again.
-  public func homeFallbackQuery(for owner: AccountRef) -> QueryIdentity? {
-    homeFallbackQuery(for: owner, sort: homeSort(for: owner))
-  }
   public func homeFallbackQuery(
     for owner: AccountRef, sort: HomeTimelineSort, order: FollowingTimelineOrder = .latest
   ) -> QueryIdentity? {

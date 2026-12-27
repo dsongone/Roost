@@ -51,7 +51,7 @@ public struct MediaEnvironment: Sendable, Hashable {
   }
 }
 public enum ImageResourceFamily: String, Sendable, Codable {
-  case pbsParameters, pbsSuffix, profileBanner, directMessage, opaque
+  case pbsParameters, pbsSuffix, profileBanner, opaque
 }
 public struct ImageCandidate: Sendable, Equatable, Hashable {
   public let url: URL
@@ -76,11 +76,6 @@ public struct ImageResource: Sendable, Hashable {
     }.sorted { $0.0 < $1.0 }
     return known.first { $0.0 >= quality }?.1 ?? known.last?.1 ?? candidates.first
   }
-}
-public enum DirectMessageImageSize: Int, Sendable, CaseIterable {
-  case size680 = 680
-  case size1200 = 1200
-  case size2048 = 2048
 }
 public enum MediaSelectionError: Error, Sendable {
   case insecureURL, emptyVariants, invalidResource
@@ -219,25 +214,6 @@ public enum ImageVariantResolver {
     return ImageResource(identity: identity, family: .profileBanner, candidates: candidates)
   }
 
-  /// DM syntax is not inferred from a public-image URL. Use only sizes supplied by its adapter.
-  public static func directMessage(resourceID: String, variants: [DirectMessageImageSize: URL])
-    throws -> ImageResource
-  {
-    guard !resourceID.isEmpty else { throw MediaSelectionError.invalidResource }
-    guard !variants.isEmpty else { throw MediaSelectionError.emptyVariants }
-    let candidates = try variants.sorted { $0.key.rawValue < $1.key.rawValue }.map { size, url in
-      try MediaURL.validate(url)
-      let quality: ImageQuality
-      switch size {
-      case .size680: quality = .small
-      case .size1200: quality = .medium
-      case .size2048: quality = .large
-      }
-      return ImageCandidate(url: url, quality: quality, maximumDimensionHint: size.rawValue)
-    }
-    return ImageResource(
-      identity: "dm:" + resourceID, family: .directMessage, candidates: candidates)
-  }
   private static func opaque(_ url: URL) -> ImageResource {
     ImageResource(
       identity: url.absoluteString, family: .opaque,

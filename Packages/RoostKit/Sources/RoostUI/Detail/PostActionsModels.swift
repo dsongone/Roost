@@ -303,7 +303,6 @@ public import RoostIdentity
       owner == post.owner, !Task.isCancelled
     else { return }
     var value = mutes[conversation] ?? MuteState(value: nil)
-    acceptRead(post, into: &value)
     if let result, value.result?.attempt != result.attempt {
       acceptResult(result, post: post, into: &value)
     }

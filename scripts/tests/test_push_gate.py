@@ -1,18 +1,13 @@
-import importlib.util
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
-spec = importlib.util.spec_from_file_location('install_hooks', SCRIPTS / 'install-hooks.py')
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
+from script_loader import SCRIPTS, load_script
+
+installer = load_script('install-hooks')
 
 ORIGIN = 'https://example.invalid/owner/Roost.git'
 OID = 'a' * 40

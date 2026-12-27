@@ -157,7 +157,7 @@ struct TimelineRowView: View, Equatable {
         }
         // Discover people is the page "Show more" opens; it does not link to itself.
         if showsBottomFooter, row.connectsPeople == true, query.timeline != .connectPeople {
-          routeLink(.connectPeople) {
+          RouteLink(.connectPeople) {
             Text("Show more").minimumTapTarget(alignment: .leading)
           }
           .accessibilityIdentifier("explore-who-to-follow-more")
@@ -318,7 +318,7 @@ struct TimelineRowView: View, Equatable {
         environment: environment)
     case .list(let list):
       HStack(alignment: .center, spacing: ReadingStyle.columnSpacing) {
-        routeLink(.list(list.id)) {
+        RouteLink(.list(list.id)) {
           entityRowLayout(centered: list.description == nil).callAsFunction {
             entityIcon("list.bullet")
             VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
@@ -361,7 +361,7 @@ struct TimelineRowView: View, Equatable {
         community: community, owner: account, readStartedAt: readStartedAt, images: images,
         environment: environment)
     case .community(let community):
-      routeLink(.community(community.id)) {
+      RouteLink(.community(community.id)) {
         entityRowLayout(
           centered: query.timeline == .communities || community.description == nil
         ).callAsFunction {
@@ -384,7 +384,7 @@ struct TimelineRowView: View, Equatable {
       }.buttonStyle(.plain).pointerHighlight()
         .accessibilityIdentifier("timeline-community")
     case .topic(let topic):
-      routeLink(.topic(topic.id)) {
+      RouteLink(.topic(topic.id)) {
         Label(topic.name, systemImage: "number").fullWidthTapTarget()
       }.buttonStyle(.plain).pointerHighlight()
     case .gap(let direction):
@@ -531,7 +531,7 @@ struct TimelineRowView: View, Equatable {
   /// one-line notification is still easy to open.
   @ViewBuilder private func notificationContent(_ notification: NotificationRowModel) -> some View {
     if let target = notification.target {
-      routeLink(.post(target)) {
+      RouteLink(.post(target)) {
         notificationMessage(notification)
           .frame(minHeight: ReadingStyle.minimumTap, alignment: .topLeading).contentShape(
             Rectangle())
@@ -596,7 +596,7 @@ struct TimelineRowView: View, Equatable {
 
   /// The visible avatar keeps its size in the grid; its link answers taps across 44 pt.
   private func notificationAvatar(_ actor: UserRowModel, diameter: CGFloat) -> some View {
-    routeLink(.user(.id(actor.id))) {
+    RouteLink(.user(.id(actor.id))) {
       ReadingAvatar(
         url: actor.avatar, owner: account, images: images, environment: environment,
         diameter: diameter
@@ -604,18 +604,6 @@ struct TimelineRowView: View, Equatable {
       .contentShape(Rectangle().inset(by: -max(0, 44 - diameter) / 2))
     }.buttonStyle(.plain).accessibilityLabel(Text(actor.name))
       .accessibilityIdentifier("notification-author")
-  }
-
-  /// Prefers the injected `openRoute` action so navigation works inside hosted `UICollectionView`
-  /// cells outside SwiftUI's `NavigationStack` graph, falling back to `NavigationLink`.
-  @ViewBuilder private func routeLink<Label: View>(
-    _ route: AppRoute, @ViewBuilder label: () -> Label
-  ) -> some View {
-    if let openRoute {
-      Button(action: { openRoute.open(route) }, label: label)
-    } else {
-      NavigationLink(value: route, label: label)
-    }
   }
 
   /// Separates a badge or a stacked avatar from what it overlaps, on any page colour.

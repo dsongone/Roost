@@ -5,12 +5,12 @@ import RoostApplication
 import RoostDomain
 import RoostIdentity
 import RoostMedia
+import RoostPersistence
 import RoostText
 import SwiftUI
 import Testing
 import UIKit
 
-@testable import RoostPersistence
 @testable import RoostUI
 
 private actor NewPostsScriptedSource: TimelineDataSource {
@@ -56,14 +56,6 @@ private actor NewPostsScriptedSource: TimelineDataSource {
   func validate(_ lease: RequestLease) {}
 }
 
-private actor NewPostsStubImages: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
-}
-
 @MainActor
 @Observable
 private final class NewPostsFrameBox {
@@ -86,7 +78,7 @@ private struct NewPostsHostView: View {
         query: query,
         account: account,
         reader: reader,
-        images: NewPostsStubImages(),
+        images: NoImageLoader(),
         environment: MediaEnvironment(isExpensive: false, isConstrained: false, isLowPower: false),
         model: model
       )
@@ -98,12 +90,7 @@ private struct NewPostsHostView: View {
       $0.preferences = preferences
       $0.inlinePlaybackPool = pool
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: account.id)
     .environment(\.timelinePageVisible, true)
     .environment(\.timelineOverlayPresented, false)
   }
@@ -207,10 +194,7 @@ struct NewPostsBarInsetTests {
   @Test(.timeLimit(.minutes(1)))
   func recommendationBufferAndAutomaticThrottle() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .home, sort: "ranked")
     let source = NewPostsScriptedSource([
       makePosts(query: query, items: [("old", "1")]),
@@ -242,10 +226,7 @@ struct NewPostsBarInsetTests {
   @Test(.timeLimit(.minutes(1)), arguments: [0, 2])
   func gapPrefetchResumesFromEitherSideAfterInterruption(side: Int) async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .home, sort: "latest")
     var first = makePosts(query: query, items: [("a", "3"), ("c", "1")])
     first.0.insert(
@@ -291,10 +272,7 @@ struct NewPostsBarInsetTests {
   @Test(.timeLimit(.minutes(1)))
   func retriesKeepTheOriginalRefreshIntentUntilSuccess() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .home, sort: "latest")
     let source = NewPostsScriptedSource([makePosts(query: query, items: [("first", "1")])])
     let reader = TimelineReader(
@@ -331,10 +309,7 @@ struct NewPostsBarInsetTests {
   func newPostsBarReservesBottomSafeAreaInsetWithoutShiftingScrollPosition(count: Int) async throws
   {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .home, sort: "latest")
     let initial = makePosts(
       query: query,
@@ -347,16 +322,11 @@ struct NewPostsBarInsetTests {
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
       source: NewPostsScriptedSource([initial, updated]))
     let model = TimelinePageModel()
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     let box = NewPostsFrameBox()
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: NewPostsHostView(
         query: query, account: owner, reader: reader, model: model, preferences: prefs, pool: pool,
@@ -365,9 +335,7 @@ struct NewPostsBarInsetTests {
     window.makeKeyAndVisible()
     defer {
       model.stop()
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
+      restoreTestWindow(window, previous: previous)
     }
 
     try await waitForNativeFrame {
@@ -429,10 +397,7 @@ struct NewPostsBarInsetTests {
       @MainActor (TimelineCollectionViewController, NewPostsScriptedSource) async throws -> Void
   ) async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let query = QueryIdentity(account: owner.id, timeline: .home, sort: sort)
     let posts = makePosts(query: query, items: (1...40).map { ("p-\($0)", "\(1000 - $0)") })
     let additions = makePosts(
@@ -441,13 +406,8 @@ struct NewPostsBarInsetTests {
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root), source: source)
     let model = TimelinePageModel()
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let prefs = try await makeTestPreferences()
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: NewPostsHostView(
         query: query, account: owner, reader: reader, model: model, preferences: prefs,
@@ -456,9 +416,7 @@ struct NewPostsBarInsetTests {
     window.makeKeyAndVisible()
     defer {
       model.stop()
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
+      restoreTestWindow(window, previous: previous)
     }
     try await waitForNativeFrame {
       guard let c = findCollectionController(in: host) else { return false }

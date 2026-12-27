@@ -71,10 +71,7 @@ public struct ReviewedEndpoint: Sendable, Equatable, Identifiable {
   public let resultPath: [String]?
   /// SHA-256 of the canonical review record; bound into every request fingerprint.
   public let digest: String
-  let variablesJSON: String?
-  let featuresJSON: String?
-  let fieldTogglesJSON: String?
-  /// The static JSON above, parsed once when the registry is built rather than per request.
+  /// Static review JSON, parsed once when the registry is built rather than per request.
   private let staticVariables: [String: JSONValue]?
   public let features: [String: JSONValue]?
   public let fieldToggles: [String: JSONValue]?
@@ -110,9 +107,6 @@ public struct ReviewedEndpoint: Sendable, Equatable, Identifiable {
     self.requiredRoots = requiredRoots
     self.resultPath = resultPath
     self.digest = digest
-    self.variablesJSON = variablesJSON
-    self.featuresJSON = featuresJSON
-    self.fieldTogglesJSON = fieldTogglesJSON
     staticVariables = Self.object(variablesJSON ?? "{}")
     features = Self.object(featuresJSON)
     fieldToggles = Self.object(fieldTogglesJSON)

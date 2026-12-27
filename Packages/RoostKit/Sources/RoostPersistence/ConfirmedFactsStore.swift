@@ -205,33 +205,16 @@ struct ConfirmedFactsStore {
             throw TimelineCacheError.superseded
           }
           try conn.execute(
-            sql: """
-              INSERT INTO timeline_fact (account_key, category, object_id, revision, updated_at, payload)
-              VALUES (?, ?, ?, ?, ?, ?)
-              ON CONFLICT(account_key, category, object_id) DO UPDATE SET
-                revision = excluded.revision,
-                updated_at = excluded.updated_at,
-                payload = excluded.payload
-              """,
+            sql: Self.upsertFactSQL,
             arguments: [accountKey, Category.meta, "state", revInt64, nowTs, Data()])
           for item in writes {
             if let payload = item.payload {
               try conn.execute(
-                sql: """
-                  INSERT INTO timeline_fact (account_key, category, object_id, revision, updated_at, payload)
-                  VALUES (?, ?, ?, ?, ?, ?)
-                  ON CONFLICT(account_key, category, object_id) DO UPDATE SET
-                    revision = excluded.revision,
-                    updated_at = excluded.updated_at,
-                    payload = excluded.payload
-                  """,
+                sql: Self.upsertFactSQL,
                 arguments: [accountKey, item.category, item.objectID, revInt64, nowTs, payload])
             } else {
               try conn.execute(
-                sql: """
-                  DELETE FROM timeline_fact
-                  WHERE account_key = ? AND category = ? AND object_id = ?
-                  """,
+                sql: Self.deleteFactSQL,
                 arguments: [accountKey, item.category, item.objectID])
             }
           }
@@ -241,6 +224,20 @@ struct ConfirmedFactsStore {
       overlays[owner.id] = next
     }
   }
+
+  private static let upsertFactSQL = """
+    INSERT INTO timeline_fact (account_key, category, object_id, revision, updated_at, payload)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(account_key, category, object_id) DO UPDATE SET
+      revision = excluded.revision,
+      updated_at = excluded.updated_at,
+      payload = excluded.payload
+    """
+
+  private static let deleteFactSQL = """
+    DELETE FROM timeline_fact
+    WHERE account_key = ? AND category = ? AND object_id = ?
+    """
 
   /// Persists the diff produced by `TimelineCacheOverlay.observe(_:)` inside the caller's page
   /// publication transaction.
@@ -254,22 +251,12 @@ struct ConfirmedFactsStore {
 
     func upsert(_ category: String, _ objectID: String, _ payload: Data) throws {
       try conn.execute(
-        sql: """
-          INSERT INTO timeline_fact (account_key, category, object_id, revision, updated_at, payload)
-          VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT(account_key, category, object_id) DO UPDATE SET
-            revision = excluded.revision,
-            updated_at = excluded.updated_at,
-            payload = excluded.payload
-          """,
+        sql: Self.upsertFactSQL,
         arguments: [accountKey, category, objectID, rev, nowTs, payload])
     }
     func delete(_ category: String, _ objectID: String) throws {
       try conn.execute(
-        sql: """
-          DELETE FROM timeline_fact
-          WHERE account_key = ? AND category = ? AND object_id = ?
-          """,
+        sql: Self.deleteFactSQL,
         arguments: [accountKey, category, objectID])
     }
 

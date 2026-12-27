@@ -6,11 +6,10 @@ public import RoostDomain
 public import RoostIdentity
 
 extension TimelinePageModel {
-  public func applyFilters(_ next: TimelineFilters) { _ = reproject(next) }
-  @discardableResult func reproject(_ next: TimelineFilters) -> Task<Void, Never>? {
+  public func applyFilters(_ next: TimelineFilters) {
     guard next.settled, next.account == nil || next.account == owner?.id,
       next.revision != filterRevision
-    else { return nil }
+    else { return }
     filters = next.rules
     feedKeywords = next.feedKeywords
     replyKeywords = next.replyKeywords
@@ -18,10 +17,10 @@ extension TimelinePageModel {
     filterRevision = next.revision
     guard let snapshot = lastSnapshot,
       let (sequence, rules, revision) = beginProjection(snapshot)
-    else { return nil }
+    else { return }
     let token = renderingID
     let projector = self.projector
-    return Task { @MainActor [weak self, projector] in
+    Task { @MainActor [weak self, projector] in
       guard let rows = try? await projector.project(snapshot, filters: rules) else { return }
       try? await self?.prepareAndAccept(
         snapshot, rows: rows, token: token, sequence: sequence, filterRevision: revision)
@@ -94,7 +93,7 @@ extension TimelinePageModel {
         includeExposure: exposure != nil,
         includeExposureStatuses: !local,
         stateKnownUnchanged: local && displayedState != nil)
-      let presentation = try await preparePresentation(input)
+      let presentation = try await TimelinePresentation.prepare(input)
       try Task.checkCancellation()
       guard token == renderingID, snapshot.binding == binding else { return }
       if local {
@@ -124,7 +123,6 @@ extension TimelinePageModel {
   ) -> TimelinePostInteractionDelta? {
     guard snapshot.binding == binding,
       snapshot.binding.query.timeline == .home,
-      projector is TimelineProjector,
       filterRevision == self.filterRevision,
       filterRevision == acceptedFilterRevision,
       installedRulesRevision == filters.revision,
@@ -190,7 +188,6 @@ extension TimelinePageModel {
   ) -> Bool {
     guard token == renderingID,
       snapshot.binding == binding,
-      projector is TimelineProjector,
       sequence > acceptedSequence,
       filterRevision == self.filterRevision,
       filterRevision == acceptedFilterRevision,

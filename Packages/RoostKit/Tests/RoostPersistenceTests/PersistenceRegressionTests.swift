@@ -107,7 +107,9 @@ struct PersistenceRegressionTests {
     let ownerB = AccountRef(id: AccountID(userID: "banner-b"), sessionGeneration: 1)
 
     let receipts = DurableAccountReceipts(root: primaryRoot)
-    try receipts.registerAdditionalRoot(extraRoot)
+    try AdditionalRootManifest.registerTransactional(
+      receiptRoot: extraRoot, cacheRoot: dir, durableReceipts: receipts,
+      serviceManifestURL: nil, serviceAllowTemporaryForTesting: true)
     receipts.synchronize([ownerA, ownerB], revision: 1)
 
     let primaryJournal = ListBannerJournal(root: primaryRoot, fence: receipts)
@@ -312,8 +314,7 @@ struct PersistenceRegressionTests {
         barrier.enterAndBlockUntilReleased()
         try AtomicCacheFile.writeStage(data, url, synchronize: nil)
         events.withLock { $0.append("stage-wrote") }
-      },
-      beforeIndexCommit: {})
+      })
 
     let bigPayload = Data(repeating: 0xAB, count: 256 * 1024)
     let bigKey = MediaByteKey(
@@ -430,8 +431,7 @@ struct PersistenceRegressionTests {
           INSERT INTO account_fence (account_key, retired_generation)
           VALUES ('\(accountKey)', \(owner.sessionGeneration));
           """)
-      },
-      beforeIndexCommit: {})
+      })
 
     let key = MediaByteKey(
       scope: .account(owner.id), resource: "https://example.invalid/fenced", variant: "orig")
@@ -465,8 +465,7 @@ struct PersistenceRegressionTests {
       writer: AtomicCacheFile { data, url in
         barrier.enterAndBlockUntilReleased()
         try AtomicCacheFile.writeStage(data, url, synchronize: nil)
-      },
-      beforeIndexCommit: {})
+      })
 
     let key = MediaByteKey(
       scope: .account(owner.id), resource: "https://example.invalid/drain", variant: "orig")
@@ -892,9 +891,8 @@ struct PersistenceRegressionTests {
       SeenHistoryObservation(event: reObs, content: reContent, startedAt: reObsTime)
     ])
 
-    // Capture an old ticket BEFORE deletions to verify old-exposure isolation.
-    let staleTicket = try #require(
-      try await history.ticket(owner: owner, startedAt: reObsTime.addingTimeInterval(1)))
+    // Capture a start time BEFORE deletions to verify old-exposure isolation.
+    let staleStartedAt = reObsTime.addingTimeInterval(1)
 
     // Load page 1 (50 items: 101 down to 52).
     let readNow = reObsTime.addingTimeInterval(10)
@@ -918,9 +916,9 @@ struct PersistenceRegressionTests {
         entry: EntryIdentity(query: query, entryID: "late-old-101"), post: rePost,
         sortIndex: "late-101"),
       observedAt: deleteAt)
-    let lateOldReceipt = try await seen.observe(lateOldObs)
-    try await history.record(
-      lateOldObs, receipt: lateOldReceipt, content: reContent, ticket: staleTicket)
+    _ = try await seen.observe([
+      SeenHistoryObservation(event: lateOldObs, content: reContent, startedAt: staleStartedAt)
+    ])
     let checkResurrect = try await history.entries([rePost], owner: owner, now: readNow)
     #expect(checkResurrect.isEmpty)
 

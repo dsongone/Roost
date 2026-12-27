@@ -226,7 +226,7 @@ struct SearchPage: View {
                   // Closing native suggestions can submit the field while navigation starts.
                   openingPerson = true
                   searchFocused = false
-                  open(person)
+                  openRoute?.open(.user(.id(person.id)))
                 } label: {
                   Label {
                     VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
@@ -516,10 +516,6 @@ struct SearchPage: View {
     searchFocused = false
     suggestions.cancel()
     openRoute?.open(.user(.username(username)))
-  }
-  /// A suggested person opens that profile instead of typing a query.
-  private func open(_ person: TypeaheadUser) {
-    openRoute?.open(.user(.id(person.id)))
   }
   static func filter(_ raw: String?) -> SearchResultFilter? {
     switch raw {

@@ -2,12 +2,7 @@ public import RoostContracts
 public import RoostDomain
 
 extension PostUploadAvailability {
-  public static let reviewed: PostUploadAvailability = {
-    let registry = EndpointRegistry.bundled
-    return PostUploadAvailability(
-      gif: registry.reviewed(.xMedia01Web2) != nil && registry.reviewed(.xMedia01Web3) != nil,
-      video: registry.reviewed(.xMedia01Web6) != nil && registry.reviewed(.xMedia01Web3) != nil)
-  }()
+  public static let reviewed: PostUploadAvailability = ServiceCapabilities.live.uploads
 }
 
 extension ServiceCapabilities {
@@ -15,14 +10,11 @@ extension ServiceCapabilities {
     let records = Set(reviewed.map(\.id))
     func enabled(_ ids: [EndpointID]) -> Bool { ids.allSatisfy { records.contains($0.rawValue) } }
     let live = mode.isLive
-    let synthetic = mode.isSynthetic
-    func feature(_ ids: [EndpointID], syntheticSupport: Bool = true) -> Bool {
-      (synthetic && syntheticSupport) || (live && enabled(ids))
-    }
+    func feature(_ ids: [EndpointID]) -> Bool { live && enabled(ids) }
     func planned(_ ids: [PlannedEndpointID]) -> Bool {
-      synthetic || (live && ids.allSatisfy { records.contains($0.rawValue) })
+      live && ids.allSatisfy { records.contains($0.rawValue) }
     }
-    let threadMixed = synthetic || (live && enabled([.xgql317Web9, .xgql317Web10]))
+    let threadMixed = live && enabled([.xgql317Web9, .xgql317Web10])
     self.init(
       mode: mode,
       canPublish: feature([.xgql317Web12]),
@@ -48,28 +40,23 @@ extension ServiceCapabilities {
       profileAvatar: feature([.xMedia01Web8, .xRest03Web1]),
       profileBanner: feature([.xMedia01Web9, .xRest04Web1]),
       profileBannerRemoval: feature([.rweb042Web1]),
-      replyPermissions: feature(
-        [.rweb033Web1, .rweb034Web2, .rweb035Web1, .xgql440Web1], syntheticSupport: false),
-      contentDisclosures: feature(
-        [.xgql118Web1, .xgql119Web1, .xgql440Web1], syntheticSupport: false),
-      profilePostPins: feature(
-        [.xgql379Web1, .xgql153Web1, .xgql438Web1, .xgql440Web1], syntheticSupport: false),
-      hiddenReplies: feature(
-        [.rweb038Web1, .rweb039Web1, .xgql373Web1, .xgql440Web1], syntheticSupport: false),
-      canReportPosts: live && enabled([.xgql440Web1]),
+      replyPermissions: feature([.rweb033Web1, .rweb034Web2, .rweb035Web1, .xgql440Web1]),
+      contentDisclosures: feature([.xgql118Web1, .xgql119Web1, .xgql440Web1]),
+      profilePostPins: feature([.xgql379Web1, .xgql153Web1, .xgql438Web1, .xgql440Web1]),
+      hiddenReplies: feature([.rweb038Web1, .rweb039Web1, .xgql373Web1, .xgql440Web1]),
+      canReportPosts: feature([.xgql440Web1]),
       canUseChat: planned([.xgql175Web1, .xgql215Web1, .xgql372Web1]),
-      canListenSpaces: synthetic,
+      canListenSpaces: false,
       mediaPolicy: PostMediaPolicy(
-        newPostMaximum: synthetic || (live && enabled([.xgql317Web6]))
-          ? 4 : (live && enabled([.xgql317Web4]) ? 2 : 0),
-        replyMaximum: synthetic || (live && enabled([.xgql317Web8])) ? 4 : 0,
-        quoteMaximum: synthetic || (live && enabled([.xgql317Web7])) ? 4 : 0,
+        newPostMaximum: feature([.xgql317Web6]) ? 4 : (feature([.xgql317Web4]) ? 2 : 0),
+        replyMaximum: feature([.xgql317Web8]) ? 4 : 0,
+        quoteMaximum: feature([.xgql317Web7]) ? 4 : 0,
         communityMaximum: planned([.xgql317Web11]) ? 4 : 0),
       threadMediaPolicy: PostMediaPolicy(
         newPostMaximum: threadMixed ? 4 : 0, replyMaximum: threadMixed ? 4 : 0, quoteMaximum: 0),
       uploads: PostUploadAvailability(
-        gif: synthetic || enabled([.xMedia01Web2, .xMedia01Web3]),
-        video: synthetic || enabled([.xMedia01Web6, .xMedia01Web3])))
+        gif: enabled([.xMedia01Web2, .xMedia01Web3]),
+        video: enabled([.xMedia01Web6, .xMedia01Web3])))
   }
 
   public static var live: Self { Self(mode: .live) }

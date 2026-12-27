@@ -310,7 +310,7 @@ public struct CloudPostTranslator: CloudTranslationTesting {
           ],
           [
             "role": "user",
-            "content": TranslationPrompt.userPayload(for: sourceText),
+            "content": sourceText,
           ],
         ],
       ]
@@ -326,7 +326,7 @@ public struct CloudPostTranslator: CloudTranslationTesting {
         "messages": [
           [
             "role": "user",
-            "content": TranslationPrompt.userPayload(for: sourceText),
+            "content": sourceText,
           ]
         ],
       ]
@@ -347,7 +347,7 @@ public struct CloudPostTranslator: CloudTranslationTesting {
           [
             "role": "user",
             "parts": [
-              ["text": TranslationPrompt.userPayload(for: sourceText)]
+              ["text": sourceText]
             ],
           ]
         ],

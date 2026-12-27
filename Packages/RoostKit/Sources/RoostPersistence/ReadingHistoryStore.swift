@@ -26,20 +26,6 @@ public struct ReadingHistoryStore: ReadingHistoryStoring {
     let persistence = try await access.worker()
     return try await persistence.retainReadingHistory(accounts)
   }
-  public func ticket(owner: AccountRef, startedAt: Date = Date()) async throws
-    -> ReadingHistoryTicket?
-  {
-    let persistence = try await access.worker()
-    return try await persistence.readingHistoryTicket(owner: owner, startedAt: startedAt)
-  }
-  public func record(
-    _ event: SeenObservation, receipt: SeenReceipt, content: ReadingHistoryContent?,
-    ticket: ReadingHistoryTicket
-  ) async throws {
-    let persistence = try await access.worker()
-    return try await persistence.recordReadingHistory(
-      event, receipt: receipt, content: content, ticket: ticket)
-  }
   public func read(
     owner: AccountRef, query: ReadingHistoryQuery = .init(),
     cursor: ReadingHistoryCursor? = nil, limit: Int = 50, now: Date = Date()
@@ -188,64 +174,19 @@ extension ReadingPersistenceActor {
     return (entry, unreadable)
   }
 
-  func readingHistoryTicket(owner: AccountRef, startedAt: Date) throws -> ReadingHistoryTicket? {
-    try validateHistory(owner)
-    var local: [AccountID: HistoryPolicy] = [:]
-    var inserted = false
-    let policy: HistoryPolicy = try db.write { conn in
-      try validateHistory(owner, in: conn)
-      let loaded = try loadPolicy(owner.id, in: conn, local: &local, createIfMissing: true)
-      inserted = loaded.inserted
-      return loaded.policy
-    }
-    historyPolicies[owner.id] = policy
-    if inserted { commitCount += 1 }
-    guard startedAt > policy.changedAt else { return nil }
-    return ReadingHistoryTicket(owner: owner, revision: policy.revision, startedAt: startedAt)
-  }
-
-  func recordReadingHistory(
-    _ event: SeenObservation, receipt: SeenReceipt, content: ReadingHistoryContent?,
-    ticket: ReadingHistoryTicket
-  ) throws {
-    try validateHistory(event.owner)
-    var policies: [AccountID: HistoryPolicy] = [:]
-    let encoder = JSONEncoder()
-    var mutated = false
-    var finalCount: Int?
-    do {
-      try db.write { conn in
-        try validateHistory(event.owner, in: conn)
-        mutated = try applyReadingHistory(
-          event, receipt: receipt, content: content, owner: ticket.owner,
-          startedAt: ticket.startedAt, revision: ticket.revision, in: conn,
-          policies: &policies, encoder: encoder)
-        if mutated {
-          finalCount = try enforceHistoryCapacity(for: event.owner.id, in: conn)
-        }
-      }
-    } catch {
-      resetHistoryCaches()
-      throw error
-    }
-    for (acct, pol) in policies { historyPolicies[acct] = pol }
-    if let finalCount { historyCounts[event.owner.id] = finalCount }
-    if mutated { commitCount += 1 }
-  }
-
   func applyReadingHistory(
     _ event: SeenObservation, receipt: SeenReceipt, content: ReadingHistoryContent?,
-    owner: AccountRef, startedAt: Date, revision: UUID?, in conn: Database,
+    startedAt: Date, in conn: Database,
     policies: inout [AccountID: HistoryPolicy], encoder: JSONEncoder
   ) throws -> Bool {
-    guard owner == event.owner, event.occurrence.entry.query.account == event.owner.id,
+    guard event.occurrence.entry.query.account == event.owner.id,
       receipt.observationID == event.id, receipt.observationOrder > 0,
       event.observedAt.timeIntervalSinceReferenceDate.isFinite
     else { throw ReadingHistoryError.invalid }
     let account = event.owner.id
     let loaded = try loadPolicy(account, in: conn, local: &policies, createIfMissing: true)
     let policy = loaded.policy
-    guard revision.map({ $0 == policy.revision }) ?? true, startedAt > policy.changedAt,
+    guard startedAt > policy.changedAt,
       startedAt.timeIntervalSinceReferenceDate.isFinite
     else { return loaded.inserted }
 
@@ -341,14 +282,14 @@ extension ReadingPersistenceActor {
     return true
   }
 
-  func enforceHistoryCapacity(for account: AccountID, in conn: Database) throws -> Int {
+  func enforceHistoryCapacity(for account: AccountID, in conn: Database) throws {
     let key = account.storageKey
     let total =
       try Int.fetchOne(
         conn, sql: "SELECT COUNT(*) FROM reading_history WHERE account_key = ?", arguments: [key])
       ?? 0
     let excess = total - Self.maximumHistoryRows
-    guard excess > 0 else { return total }
+    guard excess > 0 else { return }
     try conn.execute(
       sql: """
         DELETE FROM reading_history
@@ -360,7 +301,6 @@ extension ReadingPersistenceActor {
         )
         """,
       arguments: [key, key, excess])
-    return Self.maximumHistoryRows
   }
 
   func readHistoryEntries(_ posts: [PostIdentity], owner: AccountRef, now: Date) throws
@@ -501,15 +441,11 @@ extension ReadingPersistenceActor {
   func eraseReadingHistory(_ post: PostIdentity?, owner: AccountRef, now: Date) throws {
     try validateHistory(owner)
     let accountKey = owner.id.storageKey
-    let generation = owner.sessionGeneration
     let postKeyValue = post.map(historyKey)
     var updatedPolicy: HistoryPolicy?
     var deletedCount = 0
     try db.write { conn in
       try validateHistory(owner, in: conn)
-      if try RoostReadingDatabase.isFenced(conn, accountKey: accountKey, generation: generation) {
-        throw ReadingHistoryError.superseded
-      }
       if let postKeyValue {
         try conn.execute(
           sql: "DELETE FROM reading_history WHERE account_key = ? AND post_key = ?",
@@ -525,32 +461,20 @@ extension ReadingPersistenceActor {
         owner.id, bumpRevision: postKeyValue == nil, now: now, in: conn)
     }
     if let updatedPolicy { historyPolicies[owner.id] = updatedPolicy }
-    if postKeyValue == nil {
-      historyCounts[owner.id] = 0
-    } else if let prev = historyCounts[owner.id] {
-      historyCounts[owner.id] = max(0, prev - deletedCount)
-    }
-    commitCount += 1
     if deletedCount > 0 {
       db.incrementalVacuum()
       try db.checkpointTruncate()
     }
   }
 
-  func cleanupReadingHistory(
-    owner: AccountRef, now: Date, afterDelete: @Sendable () throws -> Void = {}
-  ) throws {
+  func cleanupReadingHistory(owner: AccountRef, now: Date) throws {
     try validateHistory(owner)
     let accountKey = owner.id.storageKey
-    let generation = owner.sessionGeneration
     var deletedCount = 0
     var local: [AccountID: HistoryPolicy] = [:]
     do {
       try db.write { conn in
         try validateHistory(owner, in: conn)
-        if try RoostReadingDatabase.isFenced(conn, accountKey: accountKey, generation: generation) {
-          throw ReadingHistoryError.superseded
-        }
         let policy = try loadPolicy(owner.id, in: conn, local: &local, createIfMissing: false)
           .policy
         let cutoffTs = now.addingTimeInterval(-Double(policy.retentionDays) * 86_400)
@@ -560,15 +484,12 @@ extension ReadingPersistenceActor {
           sql: "DELETE FROM reading_history WHERE account_key = ? AND observed_at < ?",
           arguments: [accountKey, cutoffTs])
         deletedCount = conn.changesCount
-        if deletedCount > 0 { try afterDelete() }
       }
     } catch {
       resetHistoryCaches()
       throw error
     }
     if deletedCount > 0 {
-      historyCounts.removeValue(forKey: owner.id)
-      commitCount += 1
       db.incrementalVacuum()
       try db.checkpointTruncate()
     }
@@ -578,15 +499,11 @@ extension ReadingPersistenceActor {
     try validateHistory(owner)
     guard [7, 30, 90].contains(days) else { throw ReadingHistoryError.invalid }
     let accountKey = owner.id.storageKey
-    let generation = owner.sessionGeneration
     let cutoffTs = now.addingTimeInterval(-Double(days) * 86_400).timeIntervalSince1970
     var updatedPolicy: HistoryPolicy?
     var deletedCount = 0
     try db.write { conn in
       try validateHistory(owner, in: conn)
-      if try RoostReadingDatabase.isFenced(conn, accountKey: accountKey, generation: generation) {
-        throw ReadingHistoryError.superseded
-      }
       updatedPolicy = try savePolicy(owner.id, retentionDays: days, now: now, in: conn)
       try conn.execute(
         sql: "DELETE FROM reading_history WHERE account_key = ? AND observed_at < ?",
@@ -594,10 +511,6 @@ extension ReadingPersistenceActor {
       deletedCount = conn.changesCount
     }
     if let updatedPolicy { historyPolicies[owner.id] = updatedPolicy }
-    if deletedCount > 0, let prev = historyCounts[owner.id] {
-      historyCounts[owner.id] = max(0, prev - deletedCount)
-    }
-    commitCount += 1
     if deletedCount > 0 {
       db.incrementalVacuum()
       try db.checkpointTruncate()
@@ -620,15 +533,11 @@ extension ReadingPersistenceActor {
     }
     guard !deletedKeys.isEmpty || !unavailableKeys.isEmpty else { return }
     let accountKey = owner.id.storageKey
-    let generation = owner.sessionGeneration
     let deletedStatus = ReadingHistoryStatus.deleted.rawValue
     let unavailableStatus = ReadingHistoryStatus.unavailable.rawValue
     var changed = 0
     try db.write { conn in
       try validateHistory(owner, in: conn)
-      if try RoostReadingDatabase.isFenced(conn, accountKey: accountKey, generation: generation) {
-        throw ReadingHistoryError.superseded
-      }
       for key in unavailableKeys {
         try conn.execute(
           sql: """
@@ -653,7 +562,6 @@ extension ReadingPersistenceActor {
       }
     }
     if changed > 0 {
-      commitCount += 1
       db.incrementalVacuum()
       try db.checkpointTruncate()
     }
@@ -692,11 +600,9 @@ extension ReadingPersistenceActor {
     historyAccounts = effective
     removedHistoryAccounts.subtract(effective)
     historyPolicies = historyPolicies.filter { effective.contains($0.key) }
-    historyCounts = historyCounts.filter { effective.contains($0.key) }
     if deletedAny {
       db.incrementalVacuum()
       try db.checkpointTruncate()
-      commitCount += 1
     }
   }
 }

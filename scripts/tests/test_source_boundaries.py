@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,29 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location(
-    'check_source_boundaries', ROOT / 'scripts/check-source-boundaries.py'
-)
-MOD = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MOD)
+from script_loader import load_script
 
-
-def write_minimal_repo(base: Path, *, package_swift: str, sources: dict[str, str], budget: dict[str, int]):
-    (base / 'Contracts').mkdir(parents=True, exist_ok=True)
-    (base / 'Contracts/reviewed.json').write_text(json.dumps({'endpoints': []}))
-    (base / 'scripts').mkdir(parents=True, exist_ok=True)
-    (base / 'scripts/architecture-budget.json').write_text(
-        json.dumps({'schemaVersion': 2, 'ceilings': budget})
-    )
-    pkg = base / 'Packages/RoostKit'
-    pkg.mkdir(parents=True, exist_ok=True)
-    (pkg / 'Package.swift').write_text(package_swift)
-    for rel, content in sources.items():
-        target = base / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-
+MOD = load_script('check-source-boundaries')
 
 DEFAULT_BUDGET = {
     'ui_imports_live': 0,
@@ -65,6 +44,39 @@ let package = Package(
 )
 '''
 
+BASE_SOURCES = {
+    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
+    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
+    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
+}
+
+
+def package_with_target(target_decl: str) -> str:
+    anchor = '.target(name: "RoostUI", dependencies: ["RoostDomain"]),'
+    return BASE_PACKAGE.replace(anchor, f'{anchor}\n    {target_decl},', 1)
+
+
+def write_minimal_repo(
+    base: Path,
+    *,
+    package_swift: str = BASE_PACKAGE,
+    sources: dict[str, str] | None = None,
+    budget: dict[str, int] | None = None,
+):
+    (base / 'Contracts').mkdir(parents=True, exist_ok=True)
+    (base / 'Contracts/reviewed.json').write_text(json.dumps({'endpoints': []}))
+    (base / 'scripts').mkdir(parents=True, exist_ok=True)
+    (base / 'scripts/architecture-budget.json').write_text(
+        json.dumps({'schemaVersion': 2, 'ceilings': DEFAULT_BUDGET if budget is None else budget})
+    )
+    pkg = base / 'Packages/RoostKit'
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / 'Package.swift').write_text(package_swift)
+    for rel, content in (BASE_SOURCES if sources is None else sources).items():
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+
 
 class SourceBoundariesTests(unittest.TestCase):
     def test_valid_minimal_repository_passes(self):
@@ -72,14 +84,11 @@ class SourceBoundariesTests(unittest.TestCase):
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\nimport SwiftUI\n',
                     'RoostActionExtension/Ext.swift': 'import RoostLinks\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             MOD.check_repository(base)
 
@@ -88,13 +97,10 @@ class SourceBoundariesTests(unittest.TestCase):
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\nimport RoostIdentity\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'undeclared direct Roost imports'):
                 MOD.check_repository(base)
@@ -104,16 +110,13 @@ class SourceBoundariesTests(unittest.TestCase):
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': (
                         '@_exported import RoostIdentity\n'
                         '@preconcurrency import struct UIKit.UIImage\n'
                     ),
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'forbidden Apple framework import UIKit'):
                 MOD.check_repository(base)
@@ -123,13 +126,10 @@ class SourceBoundariesTests(unittest.TestCase):
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'unused Package.swift dependencies'):
                 MOD.check_repository(base)
@@ -153,7 +153,6 @@ let package = Package(
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import RoostDomain\n',
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import Foundation\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'forbidden layered dependency edge'):
                 MOD.check_repository(base)
@@ -163,13 +162,10 @@ let package = Package(
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\nimport SwiftData\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'forbidden Apple framework import SwiftData'):
                 MOD.check_repository(base)
@@ -180,14 +176,7 @@ let package = Package(
                 base = Path(td)
                 write_minimal_repo(
                     base,
-                    package_swift=BASE_PACKAGE,
-                    sources={
-                        'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                        'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                        'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                        'RoostActionExtension/Ext.swift': f'import {bad_import}\n',
-                    },
-                    budget=DEFAULT_BUDGET,
+                    sources={**BASE_SOURCES, 'RoostActionExtension/Ext.swift': f'import {bad_import}\n'},
                 )
                 with self.assertRaisesRegex(AssertionError, 'forbidden Roost imports in extension'):
                     MOD.check_repository(base)
@@ -197,13 +186,11 @@ let package = Package(
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
                     'Packages/RoostKit/Sources/RoostUI/Loose.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'loose top-level Swift files'):
                 MOD.check_repository(base)
@@ -213,13 +200,10 @@ let package = Package(
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'let x = isolatedForTesting\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'isolatedForTesting is forbidden'):
                 MOD.check_repository(base)
@@ -229,13 +213,10 @@ let package = Package(
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'struct Box: @unchecked Sendable {}\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'architecture budget exceeded for unchecked_sendable'):
                 MOD.check_repository(base)
@@ -244,37 +225,20 @@ let package = Package(
             base = Path(td)
             incomplete = dict(DEFAULT_BUDGET)
             incomplete.pop('bare_endpoint_ids')
-            write_minimal_repo(
-                base,
-                package_swift=BASE_PACKAGE,
-                sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                },
-                budget=incomplete,
-            )
+            write_minimal_repo(base, budget=incomplete)
             with self.assertRaisesRegex(AssertionError, 'architecture budget keys out of sync'):
                 MOD.check_repository(base)
 
     def test_unregistered_production_target_fails(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            pkg = BASE_PACKAGE.replace(
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),',
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),\n'
-                '    .target(name: "RoostRogue", dependencies: ["RoostIdentity"]),',
-            )
             write_minimal_repo(
                 base,
-                package_swift=pkg,
+                package_swift=package_with_target('.target(name: "RoostRogue", dependencies: ["RoostIdentity"])'),
                 sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostRogue/Rogue.swift': 'import RoostIdentity\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(AssertionError, 'unregistered production target'):
                 MOD.check_repository(base)
@@ -286,11 +250,9 @@ let package = Package(
             loosened['debug_blocks'] = DEFAULT_BUDGET['debug_blocks'] + 1
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
+                    **BASE_SOURCES,
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': '#if DEBUG\nlet a = 1\n#endif\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
                 },
                 budget=loosened,
             )
@@ -311,31 +273,20 @@ let package = Package(
         ]:
             with self.subTest(kind=label), tempfile.TemporaryDirectory() as td:
                 base = Path(td)
-                pkg = BASE_PACKAGE.replace(
-                    '.target(name: "RoostUI", dependencies: ["RoostDomain"]),',
-                    f'.target(name: "RoostUI", dependencies: ["RoostDomain"]),\n    {decl},',
-                )
                 target_name = 'RoostCLI' if label == 'executableTarget' else 'RoostMacro'
                 write_minimal_repo(
                     base,
-                    package_swift=pkg,
+                    package_swift=package_with_target(decl),
                     sources={
-                        'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                        'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                        'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
+                        **BASE_SOURCES,
                         f'Packages/RoostKit/Sources/{target_name}/Main.swift': 'import RoostIdentity\n',
                     },
-                    budget=DEFAULT_BUDGET,
                 )
                 with self.assertRaisesRegex(AssertionError, 'unregistered production target'):
                     MOD.check_repository(base)
 
     def test_check_portable_resolves_and_forwards_baseline(self):
-        portable_spec = importlib.util.spec_from_file_location(
-            'check_portable', ROOT / 'scripts/check-portable.py'
-        )
-        portable = importlib.util.module_from_spec(portable_spec)
-        portable_spec.loader.exec_module(portable)
+        portable = load_script('check-portable')
         self.assertEqual(
             portable.resolve_budget_baseline(None, {'ROOST_BUDGET_BASELINE': 'budget-base'}),
             'budget-base',
@@ -357,30 +308,15 @@ let package = Package(
     def test_non_literal_target_name_in_package_swift_fails(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            pkg = BASE_PACKAGE.replace(
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),',
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),\n'
-                '    .target(name: dynamicTargetName, dependencies: []),',
-            )
             write_minimal_repo(
                 base,
-                package_swift=pkg,
-                sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                },
-                budget=DEFAULT_BUDGET,
+                package_swift=package_with_target('.target(name: dynamicTargetName, dependencies: [])'),
             )
             with self.assertRaisesRegex(AssertionError, 'must use a top-level string literal name'):
                 MOD.check_repository(base)
 
     def test_check_portable_resolves_push_event_before_and_fails_ci_without_baseline(self):
-        portable_spec = importlib.util.spec_from_file_location(
-            'check_portable', ROOT / 'scripts/check-portable.py'
-        )
-        portable = importlib.util.module_from_spec(portable_spec)
-        portable_spec.loader.exec_module(portable)
+        portable = load_script('check-portable')
         # Git hooks can export a worktree or index belonging to the invoking repository.
         fixture_env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
         fixture_env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
@@ -432,40 +368,20 @@ let package = Package(
     def test_nested_product_name_and_duplicate_target_name_fail(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            pkg = BASE_PACKAGE.replace(
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),',
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),\n'
-                '    .target(name: computedName, dependencies: [.product(name: "RoostDomain", package: "Pkg")]),',
-            )
             write_minimal_repo(
                 base,
-                package_swift=pkg,
-                sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                },
-                budget=DEFAULT_BUDGET,
+                package_swift=package_with_target(
+                    '.target(name: computedName, dependencies: [.product(name: "RoostDomain", package: "Pkg")])'
+                ),
             )
             with self.assertRaisesRegex(AssertionError, 'must use a top-level string literal name'):
                 MOD.check_repository(base)
 
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            dup_pkg = BASE_PACKAGE.replace(
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),',
-                '.target(name: "RoostUI", dependencies: ["RoostDomain"]),\n'
-                '    .target(name: "RoostIdentity", dependencies: []),',
-            )
             write_minimal_repo(
                 base,
-                package_swift=dup_pkg,
-                sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                },
-                budget=DEFAULT_BUDGET,
+                package_swift=package_with_target('.target(name: "RoostIdentity", dependencies: [])'),
             )
             with self.assertRaisesRegex(AssertionError, 'duplicate target declaration'):
                 MOD.check_repository(base)
@@ -483,16 +399,7 @@ let package = Package(
   ]
 )
 '''
-            write_minimal_repo(
-                base,
-                package_swift=explicit_dep_pkg,
-                sources={
-                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                    'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                    'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                },
-                budget=DEFAULT_BUDGET,
-            )
+            write_minimal_repo(base, package_swift=explicit_dep_pkg)
             MOD.check_repository(base)
 
         # P2-8: Concatenated `targets: [...] + [...]` MUST be explicitly rejected (never silently dropped).
@@ -515,7 +422,6 @@ let package = Package(
                     'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
                     'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
                 },
-                budget=DEFAULT_BUDGET,
             )
             with self.assertRaisesRegex(
                 AssertionError, 'unsupported trailing expression after targets array literal'
@@ -523,11 +429,6 @@ let package = Package(
                 MOD.check_repository(base)
 
     def test_preference_persistence_boundaries_reject_dynamic_suites_and_standard_pollution(self):
-        base_sources = {
-            'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-            'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-            'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-        }
         cases = [
             (
                 'Packages/RoostKit/Tests/RoostPlatformTests/LeakTests.swift',
@@ -564,12 +465,7 @@ let package = Package(
         for rel, content, pattern in cases:
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as td:
                 base = Path(td)
-                write_minimal_repo(
-                    base,
-                    package_swift=BASE_PACKAGE,
-                    sources={**base_sources, rel: content},
-                    budget=DEFAULT_BUDGET,
-                )
+                write_minimal_repo(base, sources={**BASE_SOURCES, rel: content})
                 with self.assertRaisesRegex(AssertionError, pattern):
                     MOD.check_repository(base)
 
@@ -578,16 +474,14 @@ let package = Package(
             base = Path(td)
             write_minimal_repo(
                 base,
-                package_swift=BASE_PACKAGE,
                 sources={
-                    **base_sources,
+                    **BASE_SOURCES,
                     'RoostTests/TabCustomizationTests.swift': (
                         'private static let suiteName = "yes.computer.roost.tests.tab-customization"\n'
                         'let defaults = UserDefaults(suiteName: Self.suiteName)!\n'
                         'let stored = AppStorage(wrappedValue: false, "k", store: defaults)\n'
                     ),
                 },
-                budget=DEFAULT_BUDGET,
             )
             MOD.check_repository(base)
 
@@ -616,9 +510,8 @@ let package = Package(
             with self.subTest(content=content), tempfile.TemporaryDirectory() as td:
                 base = Path(td)
                 write_minimal_repo(
-                    base, package_swift=BASE_PACKAGE,
+                    base,
                     sources={**base_sources, view: 'import RoostDomain\n' + content},
-                    budget=DEFAULT_BUDGET,
                 )
                 with self.assertRaisesRegex(AssertionError, pattern):
                     MOD.check_repository(base)
@@ -627,7 +520,7 @@ let package = Package(
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             write_minimal_repo(
-                base, package_swift=BASE_PACKAGE,
+                base,
                 sources={
                     **base_sources,
                     MOD.MOTION_TOKEN_FILE: 'import RoostDomain\nstatic let motion = Animation.snappy(duration: 0.25)\n',
@@ -645,7 +538,6 @@ let package = Package(
                         'v.readingHaptic(.press, trigger: x)\n'
                     ),
                 },
-                budget=DEFAULT_BUDGET,
             )
             MOD.check_repository(base)
 
@@ -684,7 +576,7 @@ let package = Package(
             'Packages/RoostKit/Sources/RoostShare/Share.swift': 'import RoostLinks\n',
             'Packages/RoostKit/Sources/RoostPersistence/Store.swift': 'internal import GRDB\n',
         }
-        write_minimal_repo(base, package_swift=pkg, sources=srcs, budget=DEFAULT_BUDGET)
+        write_minimal_repo(base, package_swift=pkg, sources=srcs)
         for idx, rel in enumerate(MOD.PACKAGE_RESOLVED_PATHS):
             p = base / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -720,7 +612,6 @@ let package = Package(
                 write_minimal_repo(
                     base, package_swift=pkg,
                     sources={'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n'},
-                    budget=DEFAULT_BUDGET,
                 )
                 with self.assertRaisesRegex(AssertionError, pattern):
                     MOD.check_repository(base)
@@ -779,12 +670,7 @@ let package = Package(
         # 4. Extension direct non-Apple import rejected
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            write_minimal_repo(base, package_swift=BASE_PACKAGE, sources={
-                'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-                'RoostShareExtension/Ext.swift': 'import GRDB\n',
-            }, budget=DEFAULT_BUDGET)
+            write_minimal_repo(base, sources={**BASE_SOURCES, 'RoostShareExtension/Ext.swift': 'import GRDB\n'})
             with self.assertRaisesRegex(AssertionError, 'forbidden non-Apple imports in extension'):
                 MOD.check_repository(base)
 
@@ -825,7 +711,7 @@ let package = Package(
   targets: [.target(name: "RoostIdentity", dependencies: [someHelper()])]
 )
 '''
-            write_minimal_repo(base, package_swift=pkg, sources={'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n'}, budget=DEFAULT_BUDGET)
+            write_minimal_repo(base, package_swift=pkg, sources={'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n'})
             with self.assertRaisesRegex(AssertionError, 'unrecognized dependency syntax'):
                 MOD.check_repository(base)
 
@@ -838,18 +724,20 @@ let package = Package(
   targets: [.target(name: "RoostIdentity", dependencies: [], plugins: [.plugin(name: "Bad")])]
 )
 '''
-            write_minimal_repo(base, package_swift=pkg, sources={'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n'}, budget=DEFAULT_BUDGET)
+            write_minimal_repo(base, package_swift=pkg, sources={'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n'})
             with self.assertRaisesRegex(AssertionError, 'build plugins are forbidden'):
                 MOD.check_repository(base)
 
         # 8. @preconcurrency budget exceeded rejected
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            write_minimal_repo(base, package_swift=BASE_PACKAGE, sources={
-                'Packages/RoostKit/Sources/RoostIdentity/ID.swift': '@preconcurrency import Foundation\n',
-                'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-            }, budget=DEFAULT_BUDGET)
+            write_minimal_repo(
+                base,
+                sources={
+                    **BASE_SOURCES,
+                    'Packages/RoostKit/Sources/RoostIdentity/ID.swift': '@preconcurrency import Foundation\n',
+                },
+            )
             with self.assertRaisesRegex(AssertionError, 'preconcurrency_imports'):
                 MOD.check_repository(base)
 
@@ -857,11 +745,7 @@ let package = Package(
         # Stranded lockfile with no external deps fails
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            write_minimal_repo(base, package_swift=BASE_PACKAGE, sources={
-                'Packages/RoostKit/Sources/RoostIdentity/ID.swift': 'import Foundation\n',
-                'Packages/RoostKit/Sources/RoostDomain/Model.swift': 'import RoostIdentity\n',
-                'Packages/RoostKit/Sources/RoostUI/Shell/View.swift': 'import RoostDomain\n',
-            }, budget=DEFAULT_BUDGET)
+            write_minimal_repo(base)
             (base / 'Packages/RoostKit/Package.resolved').write_text('{}')
             with self.assertRaisesRegex(AssertionError, 'must not exist'):
                 MOD.check_repository(base)

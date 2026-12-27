@@ -1,8 +1,9 @@
 public import RoostIdentity
 
 /// What X says the posting account holds: the products of its claims and the client feature
-/// switches the claims grant. Only these grant longer posts or videos; a verification mark on the
-/// profile, or a switch that only appears in the global configuration, grants nothing.
+/// switches the claims grant. Only these grant longer posts; longer videos also honor
+/// `blue_longer_video_enabled` from the account's feature configuration, while a profile
+/// verification mark or a global-only switch grants nothing.
 public nonisolated struct ComposeAccountClaims: Sendable, Equatable {
   /// The last `:`-separated segment of each claim (`…:premium-basic` → `premium-basic`).
   public let products: Set<String>

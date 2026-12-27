@@ -387,7 +387,6 @@ actor MediaIndexActor {
               conn, capacity: Int64(policy.byteCapacity), maxEntries: policy.maximumEntries,
               protectedKey: keyDigest))
           try persistSequence(conn)
-          try configuration.beforeIndexCommit()
           return dropped
         }
       } catch MediaCacheError.superseded {

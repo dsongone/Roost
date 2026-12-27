@@ -18,8 +18,6 @@ import Foundation
   private let capacity: Int
   private var entries: [PostTextLayoutKey: Entry] = [:]
   private var clock: UInt64 = 0
-  private(set) var layoutComputeCount = 0
-  private(set) var cacheHitCount = 0
   #if canImport(UIKit)
     private var memoryWarningObserver: (any NSObjectProtocol)?
   #endif
@@ -74,21 +72,14 @@ import Foundation
     if var existing = entries[key] {
       existing.lastAccess = clock
       entries[key] = existing
-      cacheHitCount += 1
       return existing.layout
     }
     let created = PostTextLayout(key: key)
-    layoutComputeCount += 1
     entries[key] = Entry(layout: created, lastAccess: clock)
     if entries.count > capacity {
       evictOldest(targetCount: capacity * 3 / 4)
     }
     return created
-  }
-
-  func resetStats() {
-    layoutComputeCount = 0
-    cacheHitCount = 0
   }
 
   private func trimToHalfCapacity() {

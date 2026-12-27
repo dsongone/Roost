@@ -1,5 +1,38 @@
+import Foundation
 import RoostDomain
 import Synchronization
+
+/// Coalesces display-driven reads for one account-scoped settings model so view reconstruction
+/// does not restart an in-flight read while invalidation cancels it.
+@MainActor final class AutomaticReadCoalescer {
+  private var active: (id: UUID, task: Task<Void, Never>)?
+
+  func cancel() {
+    active?.task.cancel()
+    active = nil
+  }
+
+  func run(
+    shouldStart: () -> Bool,
+    canExecute: @escaping @MainActor () -> Bool,
+    load: @escaping @MainActor () async -> Void
+  ) async {
+    guard !Task.isCancelled else { return }
+    if let read = active {
+      await read.task.value
+      return
+    }
+    guard shouldStart() else { return }
+    let id = UUID()
+    let task = Task { @MainActor in
+      guard !Task.isCancelled, self.active?.id == id, canExecute() else { return }
+      await load()
+    }
+    active = (id, task)
+    await task.value
+    if active?.id == id { active = nil }
+  }
+}
 
 nonisolated enum SingleToggle: Hashable, Sendable {
   case value

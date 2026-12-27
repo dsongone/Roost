@@ -1380,7 +1380,8 @@ struct ComposerAndPublishFixTests {
     #expect(model.group.items.count == 3)
     #expect(model.group.items.last?.id == addedID)
     #expect(model.text(for: p1) == "First + typed during add")
-    #expect(model.hasUnsavedText)
+    #expect(model.textEdits[p1] == "First + typed during add")
+    #expect(model.needsCloseConfirmation)
 
     // Saving commits the buffered text durably.
     await wrappedThreads.setHooks()
@@ -1402,6 +1403,7 @@ struct ComposerAndPublishFixTests {
     #expect(await failedAddTask.value == nil)
     #expect(model.group.items.count == 3)
     #expect(model.text(for: p1) == "First + kept after failed add")
-    #expect(model.hasUnsavedText)
+    #expect(model.textEdits[p1] == "First + kept after failed add")
+    #expect(model.needsCloseConfirmation)
   }
 }

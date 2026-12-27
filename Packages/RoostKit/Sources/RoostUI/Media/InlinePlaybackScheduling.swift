@@ -311,7 +311,7 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
 }
 
 /// Controller-owned non-`@Observable` coordinator connecting mounted `InlineMediaTile` instances
-/// to `TimelineCollectionViewController` and `InlinePlaybackPool`.
+/// to `TimelineCollectionViewController`.
 ///
 /// Mutates only the outgoing and incoming selected tiles' per-tile state when selection changes so
 /// sibling video tiles on screen do not re-evaluate.
@@ -334,7 +334,6 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
     var clearManualState: @MainActor () -> Void
   }
 
-  let ownerID = UUID()
   private var records: [UUID: TileRecord] = [:]
   private var insertionOrder: [UUID] = []
   private var gate = InlinePlaybackScrollGate()
@@ -350,7 +349,6 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
   private var dwellTask: Task<Void, Never>?
   private var deferredEvaluationTask: Task<Void, Never>?
 
-  weak var pool: InlinePlaybackPool?
   var viewportProvider: (@MainActor () -> CGRect?)?
   private let clock: @MainActor () -> TimeInterval
 
@@ -417,7 +415,6 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
     if pendingDeferredIDs.contains(id) { cancelDwell() }
     if selectedID == id {
       selectedID = nil
-      pool?.setSelected(nil, owner: ownerID)
     }
     return playingIDs.remove(id) != nil
   }
@@ -552,7 +549,6 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
       records[id] = record
       record.applyOffscreen()
     }
-    pool?.clearOwner(ownerID)
   }
 
   func requestDeferredEvaluation(forceImmediate: Bool = false) {
@@ -676,7 +672,6 @@ nonisolated struct InlinePlaybackScrollGate: Equatable, Sendable {
     let stopping = playingIDs.subtracting(next)
     selectedID = selected
     playingIDs = next
-    pool?.setSelected(selected, owner: ownerID)
     for id in stopping { records[id]?.applySelected(false) }
     // Re-asserted for tiles that already play, in case one reset its local flag independently
     // (the setter guards on equality).

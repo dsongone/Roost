@@ -58,13 +58,7 @@ public enum TimelineResponseShape: String, Sendable, Codable {
     case .urtSnapshot:
       let batch = try await TimelineNormalizer.normalize(
         response, profile: profile, context: context)
-      return NormalizedBatch(
-        entities: batch.entities,
-        patch: TimelinePatch(
-          query: batch.patch.query, direction: batch.patch.direction,
-          instructions: (batch.patch.direction == .refresh ? [.clear] : [])
-            + batch.patch.instructions, cursors: batch.patch.cursors),
-        issues: batch.issues)
+      return batch.asSnapshot()
     case .pinnedTimelines:
       return try PinnedTimelineNormalizer.normalize(response, profile: profile, context: context)
     case .pinnableTimelines:
@@ -113,6 +107,29 @@ public enum TimelineResponseShape: String, Sendable, Codable {
       return try await SniffedTimelineNormalizer.normalize(
         response, profile: profile, context: context)
     }
+  }
+}
+
+extension Dictionary where Key == CursorPosition, Value == FieldInput<TimelineCursor> {
+  func rebinding(context: String) -> Self {
+    mapValues { value in
+      if case .value(let cursor) = value {
+        return .value(TimelineCursor(token: cursor.token, context: context))
+      }
+      return value
+    }
+  }
+}
+
+extension NormalizedBatch {
+  func asSnapshot(cursors: [CursorPosition: FieldInput<TimelineCursor>]? = nil) -> Self {
+    NormalizedBatch(
+      entities: entities,
+      patch: TimelinePatch(
+        query: patch.query, direction: patch.direction,
+        instructions: (patch.direction == .refresh ? [.clear] : []) + patch.instructions,
+        cursors: cursors ?? patch.cursors),
+      issues: issues)
   }
 }
 

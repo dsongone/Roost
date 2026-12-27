@@ -19,7 +19,7 @@ public import RoostIdentity
   public private(set) var result: PostActionResult<[MutedKeyword]>?
   @ObservationIgnored private let source: (any MutedKeywordManaging)?
   @ObservationIgnored private var generation = UUID()
-  @ObservationIgnored private var automaticRead: (id: UUID, task: Task<Void, Never>)?
+  @ObservationIgnored private let automaticRead = AutomaticReadCoalescer()
   @ObservationIgnored private var observation: RequestObservation?
   public init(source: (any MutedKeywordManaging)?, owner: AccountRef? = nil) {
     self.source = source
@@ -52,8 +52,7 @@ public import RoostIdentity
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    automaticRead?.task.cancel()
-    automaticRead = nil
+    automaticRead.cancel()
     generation = UUID()
     words = []
     discouraged = []
@@ -68,27 +67,15 @@ public import RoostIdentity
     result = nil
     observation = nil
   }
-  public func stop() { invalidate() }
   /// Display reads survive view reconstruction; explicit reloads remain fresh.
   public func loadIfNeeded() async {
-    guard !Task.isCancelled, !isInvalidated, owner != nil else { return }
-    if let read = automaticRead {
-      await read.task.value
-      return
-    }
-    guard !loading, !busy, !(loaded && !failed && (receipt == nil || recoveryReadReady)) else {
-      return
-    }
-    let id = UUID()
-    let task = Task {
-      guard !Task.isCancelled, !isInvalidated, automaticRead?.id == id, !loading, !busy else {
-        return
-      }
-      await load()
-    }
-    automaticRead = (id, task)
-    await task.value
-    if automaticRead?.id == id { automaticRead = nil }
+    guard !isInvalidated, owner != nil else { return }
+    await automaticRead.run(
+      shouldStart: {
+        !loading && !busy && !(loaded && !failed && (receipt == nil || recoveryReadReady))
+      },
+      canExecute: { !self.isInvalidated && !self.loading && !self.busy },
+      load: { await self.load() })
   }
   public func load() async {
     guard !isInvalidated, let owner, let source, !busy else { return }

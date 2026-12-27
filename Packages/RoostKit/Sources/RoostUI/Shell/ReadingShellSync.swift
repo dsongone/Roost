@@ -232,7 +232,6 @@
     /// The room a pushed page keeps over its own bottom edge, such as a post's reply bar.
     @State private var clearance = BottomBarClearance()
     @State private var retrying = false
-    @State private var retryAttempt: UInt64 = 0
     @State private var retriedPost: PostInteractionTarget?
     @State private var retriedFollow: FollowTarget?
     @State private var retryReadFailed = false
@@ -524,7 +523,6 @@
       guard current, !retrying, target.owner == account,
         actions.interactions.failure == target
       else { return }
-      retryAttempt &+= 1
       let captured = scope
       retrying = true
       retryReadFailed = false
@@ -553,7 +551,6 @@
         actions.interactions.failure == target,
         actions.interactions.failureRevision == revision
       else { return }
-      retryAttempt &+= 1
       let captured = scope
       retrying = true
       retryReadFailed = false
@@ -573,7 +570,6 @@
         actions.follows.failure == target,
         actions.follows.failureRevision == revision
       else { return }
-      retryAttempt &+= 1
       let captured = scope
       retrying = true
       retryReadFailed = false

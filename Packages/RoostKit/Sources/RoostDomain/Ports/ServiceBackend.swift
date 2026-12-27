@@ -1,13 +1,7 @@
-/// Pure backend modes. Hybrid synthetic+live mode is intentionally absent (Q5=B).
+/// Pure backend modes.
 public nonisolated enum BackendMode: Sendable, Equatable {
   case live
   case local
-  #if DEBUG
-    case synthetic
-    public var isSynthetic: Bool { self == .synthetic }
-  #else
-    public var isSynthetic: Bool { false }
-  #endif
 
   public var isLive: Bool { self == .live }
 }
@@ -110,39 +104,4 @@ public nonisolated struct ServiceCapabilities: Sendable, Equatable {
   }
 
   public static var local: Self { Self(mode: .local) }
-  #if DEBUG
-    public static var synthetic: Self {
-      Self(
-        mode: .synthetic,
-        canPublish: true,
-        canReadEditHistory: true,
-        canReadPostQuotes: true,
-        canReadPostReposts: true,
-        canReadOwnPostLikes: true,
-        canReadOwnLikes: true,
-        canReadProfileArticles: true,
-        canReadProfileReposts: true,
-        canVote: true,
-        canPinTimelines: true,
-        canFollowLists: true,
-        canJoinCommunities: true,
-        managesLists: true,
-        canChangeUser: true,
-        canEditProfile: true,
-        profileAvatar: true,
-        profileBanner: true,
-        profileBannerRemoval: true,
-        replyPermissions: false,
-        contentDisclosures: false,
-        profilePostPins: false,
-        hiddenReplies: false,
-        canReportPosts: false,
-        canUseChat: true,
-        canListenSpaces: true,
-        mediaPolicy: PostMediaPolicy(
-          newPostMaximum: 4, replyMaximum: 4, quoteMaximum: 4, communityMaximum: 4),
-        threadMediaPolicy: PostMediaPolicy(newPostMaximum: 4, replyMaximum: 4, quoteMaximum: 0),
-        uploads: PostUploadAvailability(gif: true, video: true))
-    }
-  #endif
 }

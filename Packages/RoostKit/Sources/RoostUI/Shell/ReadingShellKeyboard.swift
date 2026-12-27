@@ -154,15 +154,7 @@ package nonisolated enum ShareImportGate: Sendable {
     func openNewPost(text: String = "", from composeButton: AppTab? = nil) {
       guard readingUncovered, scenePhase == .active, navigation.account == account else { return }
       router.composing = ComposerPresentation(
-        model: ComposerModel(
-          owner: account, draft: Draft(owner: account.id, target: .newPost, text: text),
-          drafts: features.drafts.store, attachments: features.drafts.attachments,
-          publishing: publishing, mentionSource: features.reading.reader,
-          typeaheadSource: features.reading.typeahead,
-          gifSource: features.reading.gifs,
-          communitySource: features.publishing.community, communityReader: features.reading.reader,
-          threadMediaPolicy: features.availability.threadMediaPolicy,
-          uploads: features.availability.uploads),
+        model: makeComposer(Draft(owner: account.id, target: .newPost, text: text), owner: account),
         composeButton: composeButton)
     }
     var composeCommands: some View {

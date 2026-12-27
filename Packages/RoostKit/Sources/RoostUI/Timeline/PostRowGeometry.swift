@@ -455,25 +455,22 @@ nonisolated enum PostActionBarGeometry {
 /// Cross-platform single-line font metric lookup used by `PostRowLayout` so macOS host tests and
 /// iOS UIKit layout produce consistent heights without depending on UIKit views.
 nonisolated enum PostRowFontMetrics {
+  private static func systemFont(size: CGFloat, weight: Font.Weight) -> PostTextPlatformFont {
+    let platformWeight: PostTextPlatformFont.Weight =
+      switch weight {
+      case .semibold: .semibold
+      case .bold: .bold
+      case .medium: .medium
+      default: .regular
+      }
+    return PostTextPlatformFont.systemFont(ofSize: size, weight: platformWeight)
+  }
+
   static func systemLineHeight(size: CGFloat, weight: Font.Weight = .regular) -> CGFloat {
+    let font = systemFont(size: size, weight: weight)
     #if canImport(UIKit)
-      let uiWeight: UIFont.Weight =
-        switch weight {
-        case .semibold: .semibold
-        case .bold: .bold
-        case .medium: .medium
-        default: .regular
-        }
-      return UIFont.systemFont(ofSize: size, weight: uiWeight).lineHeight
+      return font.lineHeight
     #elseif canImport(AppKit)
-      let nsWeight: NSFont.Weight =
-        switch weight {
-        case .semibold: .semibold
-        case .bold: .bold
-        case .medium: .medium
-        default: .regular
-        }
-      let font = NSFont.systemFont(ofSize: size, weight: nsWeight)
       return ceil(font.ascender - font.descender + font.leading)
     #endif
   }
@@ -481,26 +478,7 @@ nonisolated enum PostRowFontMetrics {
   static func singleLineWidth(_ text: String, size: CGFloat, weight: Font.Weight = .regular)
     -> CGFloat
   {
-    #if canImport(UIKit)
-      let uiWeight: UIFont.Weight =
-        switch weight {
-        case .semibold: .semibold
-        case .bold: .bold
-        case .medium: .medium
-        default: .regular
-        }
-      let font = UIFont.systemFont(ofSize: size, weight: uiWeight)
-      return ceil((text as NSString).size(withAttributes: [.font: font]).width)
-    #elseif canImport(AppKit)
-      let nsWeight: NSFont.Weight =
-        switch weight {
-        case .semibold: .semibold
-        case .bold: .bold
-        case .medium: .medium
-        default: .regular
-        }
-      let font = NSFont.systemFont(ofSize: size, weight: nsWeight)
-      return ceil((text as NSString).size(withAttributes: [.font: font]).width)
-    #endif
+    let font = systemFont(size: size, weight: weight)
+    return ceil((text as NSString).size(withAttributes: [.font: font]).width)
   }
 }

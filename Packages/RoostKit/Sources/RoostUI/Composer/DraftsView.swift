@@ -25,7 +25,7 @@
     var editorPresented = false
     var modal = true
     let open: (Draft) -> Void
-    var openThread: ((ThreadDraft?) -> Void)? = nil
+    let openThread: (ThreadDraft?) -> Void
     var newPost: (() -> Void)? = nil
     /// Opens a posted post from a sheet, which has to slide away first; a page pushes it.
     var openPost: ((PostIdentity) -> Void)? = nil
@@ -71,7 +71,7 @@
           activities: list.activities.filter {
             $0.publication == nil && $0.draft.unsent?.auxiliary != true
           }, empty: hasRows ? nil : "No on-device drafts yet")
-        if let openThread, !hasRows || !list.openThreads.isEmpty {
+        if !hasRows || !list.openThreads.isEmpty {
           Section("Threads") {
             if list.openThreads.isEmpty && settled {
               InlineState(empty: Text("No threads yet"))
@@ -85,14 +85,14 @@
             hidesEmpty: hasRows, presentation: unsentPresentation
           ).disabled(unsent.busy)
         }
-        let posted = openThread == nil ? [] : list.postedThreads
+        let posted = list.postedThreads
         let published = list.activities.filter {
           $0.publication != nil && $0.draft.unsent?.auxiliary != true
         }
         if !posted.isEmpty || !published.isEmpty {
           Section {
             activityRows(published)
-            if let openThread { ForEach(posted) { threadRow($0, open: openThread) } }
+            ForEach(posted) { threadRow($0, open: openThread) }
           } header: {
             Text("Post activity")
           } footer: {
@@ -212,10 +212,8 @@
     }
 
     @ViewBuilder private var otherNewItems: some View {
-      if let openThread {
-        Button("New thread", systemImage: "bubble.left.and.bubble.right") { openThread(nil) }
-          .accessibilityIdentifier("drafts-new-thread")
-      }
+      Button("New thread", systemImage: "bubble.left.and.bubble.right") { openThread(nil) }
+        .accessibilityIdentifier("drafts-new-thread")
       if let unsent = list.unsent {
         Button("New X draft", systemImage: "icloud.and.arrow.up") {
           unsentPresentation.editor = UnsentEditorSelection(owner: unsent.owner, kind: .draft)

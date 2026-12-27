@@ -63,14 +63,12 @@ public struct DraftStore: DraftStoring {
       try $0.deleteDraft(id, revision: revision, owner: owner)
     }
   }
-  /// Drops a pending attempt that provably never reached transport.
+  /// Drops a pending attempt that provably never reached transport (shares the unconfirmed receipt
+  /// release transaction with `acknowledgeUncertainPublication`).
   public func abandonPublication(
     _ id: UUID, attempt: UUID, owner: AccountRef
   ) async throws -> Draft {
-    try await persistence.abandonDraftPublication(id, attempt: attempt, owner: owner)
-  }
-  public func retainAccounts(_ accounts: Set<AccountID>) async throws {
-    try await persistence.retainDrafts(accounts)
+    try await persistence.acknowledgeDraftPublication(id, attempt: attempt, owner: owner)
   }
 }
 
@@ -243,16 +241,9 @@ extension PersistenceActor {
   func unreferencedAttachments(
     of row: DraftRecord,
     keeping: Set<UUID> = [],
-    previousAttachments: [DraftAttachment]? = nil
+    previousAttachments: [DraftAttachment]
   ) throws -> Set<UUID> {
-    let previous: [DraftAttachment]
-    if let previousAttachments {
-      previous = previousAttachments
-    } else {
-      guard let decoded = try? storedDraftAttachments(row) else { return [] }
-      previous = decoded
-    }
-    let removed = Set(previous.map(\.id)).subtracting(keeping)
+    let removed = Set(previousAttachments.map(\.id)).subtracting(keeping)
     guard !removed.isEmpty else { return [] }
     let key = row.accountKey
     let others = try modelContext.fetch(
@@ -503,21 +494,5 @@ extension PersistenceActor {
       FetchDescriptor<DraftRecord>(predicate: #Predicate { $0.accountKey == key }))
     for row in rows { modelContext.delete(row) }
     draftGenerations.removeValue(forKey: account)
-  }
-
-  func retainDrafts(_ accounts: Set<AccountID>) throws {
-    let keys = Set(accounts.map(\.storageKey))
-    var changed = false
-    for row in try modelContext.fetch(FetchDescriptor<DraftRecord>())
-    where !keys.contains(row.accountKey) {
-      modelContext.delete(row)
-      changed = true
-    }
-    if changed {
-      do { try modelContext.saveRecordingFailure() } catch {
-        modelContext.rollback()
-        throw error
-      }
-    }
   }
 }

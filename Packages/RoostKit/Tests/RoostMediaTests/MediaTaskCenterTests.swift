@@ -169,18 +169,20 @@ struct MediaTaskCenterTests {
     let expected = makeResult(id: id)
     let startedGate = TaskGate()
 
-    _ = await center.start(id, owner: owner) { update in
-      await startedGate.pause()
-      update(
-        UploadProgress(
-          stage: .appending, transferredBytes: 400, confirmedBytes: 0, totalBytes: 1_000))
-      update(
-        UploadProgress(
-          stage: .appending, transferredBytes: 200, confirmedBytes: 0, totalBytes: 1_000))
-      update(
-        UploadProgress(
-          stage: .appending, transferredBytes: 1_000, confirmedBytes: 1_000, totalBytes: 1_000))
-      return expected
+    let runner = Task {
+      try await center.perform(id, owner: owner) { update in
+        await startedGate.pause()
+        update(
+          UploadProgress(
+            stage: .appending, transferredBytes: 400, confirmedBytes: 0, totalBytes: 1_000))
+        update(
+          UploadProgress(
+            stage: .appending, transferredBytes: 200, confirmedBytes: 0, totalBytes: 1_000))
+        update(
+          UploadProgress(
+            stage: .appending, transferredBytes: 1_000, confirmedBytes: 1_000, totalBytes: 1_000))
+        return expected
+      }
     }
 
     await startedGate.waitUntilEntered()
@@ -191,6 +193,8 @@ struct MediaTaskCenterTests {
     for await state in stream {
       states.append(state)
     }
+    let result = try await runner.value
+    #expect(result == expected)
     #expect(states.first == .running(nil))
     #expect(states.last == .completed(expected))
     // Regressive 200-byte tick must never be emitted.

@@ -7,7 +7,6 @@ import SwiftUI
 struct PostActionBar: View {
   enum Mode { case interactive, preview }
   let post: PostRowModel
-  var showsReply = true
   var identifierPrefix = ""
   var mode = Mode.interactive
   /// A preview shows its controls dimmed as disabled unless it stands in for the real post.
@@ -55,43 +54,31 @@ struct PostActionBar: View {
   nonisolated static func resolveActions(
     for post: PostRowModel,
     arrangement: TimelineActionArrangement,
-    showsReply: Bool = true,
     canCompose: Bool,
     canInteract: Bool,
     countForAction: (PostAction) -> Int?
   ) -> [ResolvedAction] {
     var actions: [ResolvedAction] = []
     actions.reserveCapacity(max(0, arrangement.order.count - arrangement.hidden.count))
+    func appendInteraction(_ postAction: PostAction) {
+      let count = countForAction(postAction)
+      if canInteract {
+        actions.append(.interactive(postAction, count: count))
+      } else if let count {
+        actions.append(.countOnly(postAction, count: count))
+      }
+    }
     for action in arrangement.order where !arrangement.hidden.contains(action) {
       switch action {
       case .reply:
-        guard showsReply else { continue }
         if let id = post.id, canCompose {
           actions.append(.replyInteractive(id: id, count: post.counts[.replies]))
         } else if let replies = post.counts[.replies] {
           actions.append(.replyCount(replies))
         }
-      case .repost:
-        let count = countForAction(.repost)
-        if canInteract {
-          actions.append(.interactive(.repost, count: count))
-        } else if let count {
-          actions.append(.countOnly(.repost, count: count))
-        }
-      case .like:
-        let count = countForAction(.like)
-        if canInteract {
-          actions.append(.interactive(.like, count: count))
-        } else if let count {
-          actions.append(.countOnly(.like, count: count))
-        }
-      case .bookmark:
-        let count = countForAction(.bookmark)
-        if canInteract {
-          actions.append(.interactive(.bookmark, count: count))
-        } else if let count {
-          actions.append(.countOnly(.bookmark, count: count))
-        }
+      case .repost: appendInteraction(.repost)
+      case .like: appendInteraction(.like)
+      case .bookmark: appendInteraction(.bookmark)
       case .views:
         if let count = post.counts[.views] { actions.append(.views(count)) }
       case .share:
@@ -108,7 +95,6 @@ struct PostActionBar: View {
     return Self.resolveActions(
       for: post,
       arrangement: arrangement,
-      showsReply: showsReply,
       canCompose: mode == .preview || compose != nil,
       canInteract: canInteract,
       countForAction: { action in

@@ -43,14 +43,11 @@ import RoostPlatform
     context: ServiceBackendContext, reader: TimelineReader
   ) -> ActionBackendAdapters {
     let requests = context.requests
-    let managementVerifier = LiveThreadPostVerifier(
-      context: requests, kind: "post-management-detail", scope: .page, sharing: true)
     return ActionBackendAdapters(
       following: LiveFollowing(context: requests, catalog: nil),
       mutations: LivePostMutations(context: requests, catalog: nil),
       pollVotes: LivePollVotes(context: context.pollRequests),
       deletionFactory: { LivePostPublisher(context: requests, catalog: nil) },
-      managementVerifier: managementVerifier,
       userActions: LiveUserActions(context: requests, reader: reader))
   }
 
@@ -79,12 +76,5 @@ import RoostPlatform
       videoUploads: LiveMediaUploadCommands(context: context.plainRequests, catalog: nil),
       choiceImageUploads: LiveMediaUploadCommands(context: context.plainRequests, catalog: nil),
       photoMetadata: LivePhotoMetadata(context: context.requests, catalog: nil))
-  }
-
-  public func makeMediaSavingAdapters(context: ServiceBackendContext) -> MediaSavingBackendAdapters
-  {
-    MediaSavingBackendAdapters(
-      files: DeferredFileDownloader { try URLSessionFileDownloader() },
-      photos: SystemPhotoLibrary())
   }
 }

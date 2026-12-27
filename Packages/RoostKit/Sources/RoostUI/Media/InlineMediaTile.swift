@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import Foundation
 import RoostDomain
 import RoostIdentity
@@ -12,6 +13,45 @@ import SwiftUI
 
 extension EnvironmentValues {
   @Entry var inlinePlaybackEnabled = false
+}
+
+extension TimelineInlinePlaybackCoordinator {
+  /// Registers an `InlinePlaybackModel` with the standard weak-reference eviction and lifecycle
+  /// callbacks shared by SwiftUI `InlineMediaTile` and UIKit `NativeMediaTileView`.
+  func register(
+    model: InlinePlaybackModel,
+    itemID: TimelineListItemID?,
+    allowsAutoplay: Bool,
+    isCarouselCurrent: Bool,
+    isLooping: Bool,
+    frameProvider: @escaping @MainActor () -> (frame: CGRect, clipRect: CGRect?)?
+  ) {
+    model.onPoolEvicted = { [weak self, weak model] in
+      guard let model else { return }
+      model.clearManualRequest()
+      self?.tileWasEvictedByPool(id: model.id)
+    }
+    register(
+      TileRecord(
+        id: model.id,
+        itemID: itemID,
+        allowsAutoplay: allowsAutoplay,
+        isCarouselCurrent: isCarouselCurrent,
+        isLooping: isLooping,
+        isManual: model.isManualRequest,
+        manualSequence: 0,
+        isPaused: model.isPausedByUser,
+        frameProvider: frameProvider,
+        hasLiveSession: { [weak model] in model?.hasActiveSession == true },
+        applyVisibility: { [weak model] in model?.setVisibleInViewport($0) },
+        applySelected: { [weak model] in model?.setControllerSelected($0) },
+        applySuspended: { [weak model] suspended in
+          model?.setPlaybackSuspended(suspended)
+          if suspended { model?.suspend() }
+        },
+        applyOffscreen: { [weak model] in model?.resetTileForOffscreen() },
+        clearManualState: { [weak model] in model?.clearManualRequest() }))
+  }
 }
 
 struct InlineMediaTile<Preview: View>: View {
@@ -298,47 +338,19 @@ struct InlineMediaTile<Preview: View>: View {
         activeCoordinator = coordinator
         activeModel = model
         registeredID = model.id
-        model.onPoolEvicted = { [weak coordinator, weak model] in
-          guard let model else { return }
-          model.clearManualRequest()
-          coordinator?.tileWasEvictedByPool(id: model.id)
-        }
         view.onGeometryChange = { [weak coordinator] in
           coordinator?.requestDeferredEvaluation()
         }
-        let record = TimelineInlinePlaybackCoordinator.TileRecord(
-          id: model.id,
+        coordinator.register(
+          model: model,
           itemID: itemID,
           allowsAutoplay: allowsAutoplay,
           isCarouselCurrent: isCarouselCurrent,
-          isLooping: isLooping,
-          isManual: model.isManualRequest,
-          manualSequence: 0,
-          isPaused: model.isPausedByUser,
-          frameProvider: { [weak view] in
-            guard let view else { return nil }
-            return Self.geometry(for: view)
-          },
-          hasLiveSession: { [weak model] in
-            model?.hasActiveSession == true
-          },
-          applyVisibility: { [weak model] visible in
-            model?.setVisibleInViewport(visible)
-          },
-          applySelected: { [weak model] selected in
-            model?.setControllerSelected(selected)
-          },
-          applySuspended: { [weak model] suspended in
-            model?.setPlaybackSuspended(suspended)
-            if suspended { model?.suspend() }
-          },
-          applyOffscreen: { [weak model] in
-            model?.resetTileForOffscreen()
-          },
-          clearManualState: { [weak model] in
-            model?.clearManualRequest()
-          })
-        coordinator.register(record)
+          isLooping: isLooping
+        ) { [weak view] in
+          guard let view else { return nil }
+          return Self.geometry(for: view)
+        }
       }
 
       func update(

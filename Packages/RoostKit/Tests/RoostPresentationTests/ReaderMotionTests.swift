@@ -12,21 +12,6 @@ import Testing
 struct ReaderMotionTests {
   private let owner = AccountRef(id: AccountID(userID: "motion-history"), sessionGeneration: 1)
 
-  private actor HistoryStore: SearchHistoryStoring {
-    var stored: [RecentSearch]
-    init(_ stored: [RecentSearch]) { self.stored = stored }
-    func synchronize(_ owner: AccountRef) async {}
-    func read(owner: AccountRef) async throws -> [RecentSearch] { stored }
-    func record(_ term: String, filter: SearchResultFilter, owner: AccountRef) async throws
-      -> [RecentSearch]
-    { stored }
-    func clear(owner: AccountRef) async throws { stored = [] }
-    func remove(_ id: UUID, owner: AccountRef) async throws -> [RecentSearch] {
-      stored.removeAll { $0.id == id }
-      return stored
-    }
-  }
-
   private func entry(_ term: String) -> RecentSearch {
     RecentSearch(id: UUID(), term: term, filter: .top, lastUsedAt: Date())
   }
@@ -34,7 +19,7 @@ struct ReaderMotionTests {
   @Test func recentSearchesLeaveAtOnceAndTheStoreConfirms() async throws {
     let first = entry("swift")
     let second = entry("roost")
-    let store = HistoryStore([first, second])
+    let store = Searches([first, second])
     let preferences = PreferencesModel(store: PrivacyPreferencesStore())
     preferences.select(owner)
     try await waitUntil { preferences.accountState == .ready }
@@ -45,12 +30,12 @@ struct ReaderMotionTests {
     // Removing one leaves the list in the same turn, so `withAnimation` can carry it.
     history.remove(first)
     #expect(history.entries.map(\.id) == [second.id])
-    try await waitUntil { await store.stored.map(\.id) == [second.id] }
+    try await waitUntil { await store.entries.map(\.id) == [second.id] }
     #expect(history.entries.map(\.id) == [second.id])
 
     history.clear()
     #expect(history.entries.isEmpty)
-    try await waitUntil { await store.stored.isEmpty }
+    try await waitUntil { await store.entries.isEmpty }
     #expect(history.entries.isEmpty)
   }
 

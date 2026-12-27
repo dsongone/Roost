@@ -37,9 +37,10 @@ nonisolated struct HomeSegmentInstanceID: Hashable, Sendable {
 
 /// Pure UIKit-free bounded LRU retention and anchor-bookkeeping policy for Home's segment pages.
 ///
-/// Default limit is 4 (matching `CommunitiesPage`), keeping both built-in Home feeds (`For You`
-/// and `Following`) plus the two most recently visited pinned timelines warm for zero-frame
-/// switching while bounding concurrent `TimelinePageModel` / `UICollectionView` memory.
+/// Evicts the least recently visited segment across all Home feeds (built-in and pinned alike)
+/// once the configurable capacity (default 4, matching `CommunitiesPage`) is exceeded, keeping
+/// recent feeds warm for zero-frame switching while bounding `TimelinePageModel` / `UICollectionView`
+/// memory.
 nonisolated struct HomeSegmentRetentionPolicy: Equatable, Sendable {
   static let defaultLimit = 4
 

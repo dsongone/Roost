@@ -39,17 +39,7 @@ import RoostUI
     follows: FollowModel,
     userActions: UserActionModel,
     managementUpdates: PostManagementUpdates,
-    reportPosts: (any PostReportPreparing)?,
-    profileEditor: (any OwnProfileEditing)?,
-    profileDetails: (any ProfileDetailsReading)?,
-    replyPermissionsManager: (any ReplyPermissionManaging)?,
-    contentDisclosureManager: (any ContentDisclosureManaging)?,
-    profilePostPinManager: (any ProfilePostPinManaging)?,
-    hiddenReplyManager: (any HiddenReplyManaging)?,
-    conversationMuting: (any ConversationMuting)?,
-    analytics: (any PostAnalyticsReading)?,
-    timelineFeedbackSource: (any TimelineFeedbackServing)?,
-    profileRelationsSource: (any ProfileRelationshipChanging)?,
+    adapters: ActionBackendAdapters,
     reader: TimelineReader,
     store: TimelineStore
   ) {
@@ -60,17 +50,17 @@ import RoostUI
     self.follows = follows
     self.userActions = userActions
     self.managementUpdates = managementUpdates
-    self.reportPosts = reportPosts
-    self.profileEditor = profileEditor
-    self.profileDetails = profileDetails
-    self.replyPermissionsManager = replyPermissionsManager
-    self.contentDisclosureManager = contentDisclosureManager
-    self.profilePostPinManager = profilePostPinManager
-    self.hiddenReplyManager = hiddenReplyManager
-    self.conversationMuting = conversationMuting
-    self.analytics = analytics
-    self.timelineFeedbackSource = timelineFeedbackSource
-    self.profileRelationsSource = profileRelationsSource
+    reportPosts = adapters.reportPosts
+    profileEditor = adapters.profileEditor
+    profileDetails = adapters.profileDetails
+    replyPermissionsManager = adapters.replyPermissions
+    contentDisclosureManager = adapters.contentDisclosures
+    profilePostPinManager = adapters.profilePostPins
+    hiddenReplyManager = adapters.hiddenReplies
+    conversationMuting = adapters.conversationMuting
+    analytics = adapters.analytics
+    timelineFeedbackSource = adapters.timelineFeedback
+    profileRelationsSource = adapters.profileRelationships
     self.reader = reader
     self.store = store
   }
@@ -135,15 +125,7 @@ extension ReadingAssemblyCore {
       interactions: interactions, pollVoting: pollVoting,
       deletionCoordinator: deletionCoordinator, history: history,
       follows: follows, userActions: userActions,
-      managementUpdates: managementUpdates, reportPosts: adapters.reportPosts,
-      profileEditor: adapters.profileEditor, profileDetails: adapters.profileDetails,
-      replyPermissionsManager: adapters.replyPermissions,
-      contentDisclosureManager: adapters.contentDisclosures,
-      profilePostPinManager: adapters.profilePostPins,
-      hiddenReplyManager: adapters.hiddenReplies,
-      conversationMuting: adapters.conversationMuting, analytics: adapters.analytics,
-      timelineFeedbackSource: adapters.timelineFeedback,
-      profileRelationsSource: adapters.profileRelationships,
+      managementUpdates: managementUpdates, adapters: adapters,
       reader: reading.reader, store: store)
   }
 }

@@ -192,26 +192,15 @@ public enum CustomTimelineSourceValidator {
     guard method.uppercased() == "GET" else {
       throw CustomTimelineSourceError.unsupportedMethod
     }
-    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-      parts.scheme?.lowercased() == "https",
-      parts.host?.lowercased() == "x.com",
-      parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil
+    guard let parsed = CustomTimelineOperationPolicy.graphQLParts(url),
+      CustomTimelineOperationPolicy.isValidOperationID(parsed.operationID),
+      CustomTimelineOperationPolicy.isValidOperationName(parsed.operationName)
     else {
       throw CustomTimelineSourceError.invalidURL
     }
-    let segments = parts.path.split(separator: "/", omittingEmptySubsequences: true)
-    guard segments.count == 5,
-      segments[0] == "i", segments[1] == "api", segments[2] == "graphql"
-    else {
-      throw CustomTimelineSourceError.invalidURL
-    }
-    let operationID = String(segments[3])
-    let operationName = String(segments[4])
-    guard CustomTimelineOperationPolicy.isValidOperationID(operationID),
-      CustomTimelineOperationPolicy.isValidOperationName(operationName)
-    else {
-      throw CustomTimelineSourceError.invalidURL
-    }
+    let parts = parsed.parts
+    let operationID = parsed.operationID
+    let operationName = parsed.operationName
     guard
       CustomTimelineOperationPolicy.isPermittedReadOperation(id: operationID, name: operationName)
     else {

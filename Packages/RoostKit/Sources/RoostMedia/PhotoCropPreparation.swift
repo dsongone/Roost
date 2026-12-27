@@ -105,32 +105,19 @@ extension PhotoUploadPreparation {
     _ file: URL, mediaType: String, edit: DraftMediaEdit, directory: URL
   ) throws -> PreparedPhotoUpload {
     let selected = try croppedPixels(file, mediaType: mediaType, edit: edit)
-    guard directory.isFileURL else { throw PhotoPreparationError.storageFailed }
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    } catch { throw PhotoPreparationError.storageFailed }
     // PNG preserves alpha. JPEG/HEIF edits become fresh JPEGs. Only decoded pixels are added;
     // source GPS, EXIF, orientation and auxiliary metadata are not copied.
     let png = mediaType == "image/png"
-    let output = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(
-      png ? "png" : "jpg")
-    var completed = false
-    defer { if !completed { try? FileManager.default.removeItem(at: output) } }
-    guard
-      let destination = CGImageDestinationCreateWithURL(
-        output as CFURL, (png ? UTType.png : .jpeg).identifier as CFString, 1, nil)
-    else { throw PhotoPreparationError.storageFailed }
-    CGImageDestinationAddImage(
-      destination, selected,
-      png ? nil : [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { throw PhotoPreparationError.storageFailed }
-    guard
-      let size = try output.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]).fileSize,
-      size > 0, size <= maximumSourceBytes
-    else { throw PhotoPreparationError.storageFailed }
-    try Task.checkCancellation()
-    completed = true
-    return PreparedPhotoUpload(file: output, mediaType: png ? "image/png" : "image/jpeg")
+    return try writeOutput(
+      in: directory, png: png, sizeKeys: [.isRegularFileKey, .fileSizeKey]
+    ) { destination in
+      CGImageDestinationAddImage(
+        destination, selected,
+        png ? nil : [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+      guard CGImageDestinationFinalize(destination) else {
+        throw PhotoPreparationError.storageFailed
+      }
+    }
   }
 
   private static func editableSource(_ file: URL, mediaType: String) throws -> CGImageSource {

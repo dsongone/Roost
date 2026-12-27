@@ -17,20 +17,14 @@ public struct HardLaborListClient: HardLaborListFetching {
     self.endpoint = endpoint
   }
 
-  public func fetchListed(now: Date = Date()) async -> Result<
-    HardLaborListedSnapshot, HardLaborFetchFailure
-  > {
-    await Self.fetch(endpoint: endpoint, transport: transport, now: now)
-  }
-
   private struct ResponsePayload: Decodable {
     let handles: [String]
   }
 
   @concurrent
-  private static func fetch(
-    endpoint: URL, transport: any HTTPTransport, now: Date
-  ) async -> Result<HardLaborListedSnapshot, HardLaborFetchFailure> {
+  public func fetchListed(now: Date = Date()) async -> Result<
+    HardLaborListedSnapshot, HardLaborFetchFailure
+  > {
     guard endpoint.scheme?.lowercased() == "https", endpoint.host?.isEmpty == false else {
       return .failure(.unexpectedResponse)
     }
@@ -40,7 +34,7 @@ public struct HardLaborListClient: HardLaborListFetching {
     let response: NetworkResponse
     do {
       response = try await transport.send(
-        request, maximumBytes: maximumBytes, priority: .background)
+        request, maximumBytes: Self.maximumBytes, priority: .background)
     } catch is CancellationError {
       return .failure(.cancelled)
     } catch TransportError.responseTooLarge {

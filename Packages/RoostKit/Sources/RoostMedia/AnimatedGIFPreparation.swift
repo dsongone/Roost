@@ -1,23 +1,21 @@
-public import Foundation
+package import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public enum GIFPreparationError: Error, Sendable, Equatable {
+package enum GIFPreparationError: Error, Sendable, Equatable {
   case invalidPolicy, unreadableSource, notAnimatedGIF, resourceLimit, storageFailed
 }
 
-public struct PreparedGIFUpload: Sendable, Equatable {
-  public let file: URL
-  public let byteCount: Int
-  public let frameCount: Int
-  public var mediaType: String { "image/gif" }
+package struct PreparedGIFUpload: Sendable, Equatable {
+  package let file: URL
+  package var mediaType: String { "image/gif" }
 }
 
 /// Copies and validates GIF bytes without changing animation timing or silently converting to
 /// a static image. Limits are local resource policy; this does not enable GIF publishing.
-public enum AnimatedGIFPreparation {
+package enum AnimatedGIFPreparation {
   @concurrent
-  public static func prepare(
+  package static func prepare(
     _ source: URL, directory: URL, maximumBytes: Int = 64 * 1024 * 1024,
     maximumFrames: Int = 500, maximumDimension: Int = 4096
   ) async throws -> PreparedGIFUpload {
@@ -84,6 +82,6 @@ public enum AnimatedGIFPreparation {
       throw GIFPreparationError.unreadableSource
     }
     completed = true
-    return PreparedGIFUpload(file: copy, byteCount: size, frameCount: frames)
+    return PreparedGIFUpload(file: copy)
   }
 }

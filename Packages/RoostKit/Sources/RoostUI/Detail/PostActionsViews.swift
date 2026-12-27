@@ -94,58 +94,6 @@ struct SensitiveMediaRows: View {
   }
 }
 
-private struct MuteReading: Equatable {
-  let conversation: PostIdentity
-  let value: Bool?
-  let version: PostProjectionVersion?
-}
-struct ConversationMuteMenu: View {
-  let post: PostRowModel
-  @Environment(\.postActions.native) private var model
-  var body: some View {
-    if let model, model.canMute, model.owner == post.owner, let conversation = post.conversation,
-      post.id != nil, post.available, !post.readOnlyHistory
-    {
-      let state = model.muteState(conversation)
-      let known = model.muteValue(post)
-      let unknown = state?.result?.outcome == .unknown
-      ReadingMenu {
-        if known == nil {
-          Text("Conversation mute status unknown").accessibilityIdentifier(
-            "conversation-mute-unknown")
-        }
-        if known != true {
-          Button("Mute this conversation") { Task { await model.changeMute(true, post: post) } }
-            .disabled(unknown).accessibilityIdentifier("conversation-mute")
-        }
-        if known != false {
-          Button("Unmute this conversation") { Task { await model.changeMute(false, post: post) } }
-            .disabled(unknown).accessibilityIdentifier("conversation-unmute")
-        }
-        PostActionStatus(outcome: state?.result?.outcome, inMenu: true)
-        if unknown {
-          Button("Retry muting conversation") {
-            Task { await model.changeMute(true, post: post, retryUnknown: true) }
-          }
-          .accessibilityIdentifier("conversation-mute-retry")
-          Button("Retry unmuting conversation") {
-            Task { await model.changeMute(false, post: post, retryUnknown: true) }
-          }
-          .accessibilityIdentifier("conversation-unmute-retry")
-        }
-      } label: {
-        Label("Conversation notifications", systemImage: "bell.slash")
-      }
-      .disabled(model.isBusy(conversation)).accessibilityIdentifier("conversation-mute-menu")
-      .task(
-        id: MuteReading(
-          conversation: conversation, value: post.conversationMuted,
-          version: post.conversationMuteReadVersion)
-      ) { await model.restoreMute(post) }
-    }
-  }
-}
-
 struct PostAnalyticsView: View {
   let post: PostIdentity
   var createdAt: Date? = nil
@@ -257,26 +205,6 @@ struct PostRecommendationFeedback: Equatable {
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.position == rhs.position && lhs.tree == rhs.tree && lhs.model === rhs.model
-  }
-}
-
-struct TimelineFeedbackActions: View {
-  let feedback: PostRecommendationFeedback
-  var body: some View {
-    let state = feedback.model.state(at: feedback.position)
-    let busy = feedback.model.isBusy(feedback.position)
-    Section("For you feedback") {
-      ForEach(feedback.tree.roots.compactMap { feedback.tree.actions[$0] }) { action in
-        Button {
-          Task { await feedback.model.perform(feedback.position, key: action.id) }
-        } label: {
-          Text(verbatim: action.prompt)
-        }
-        .disabled(state?.uncertain == true || busy)
-        .accessibilityIdentifier(
-          "feedback-action-" + action.id)
-      }
-    }
   }
 }
 

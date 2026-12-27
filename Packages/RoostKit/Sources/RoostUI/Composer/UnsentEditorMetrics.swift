@@ -29,8 +29,6 @@ import RoostText
     let remaining: Int
   }
 
-  @ObservationIgnored private let measureRemaining: (String) -> Int
-  @ObservationIgnored private let measureRemainingOffMain: @Sendable (String) async -> Int
   @ObservationIgnored private var entries: [MeasurementTarget: Entry] = [:]
   @ObservationIgnored private var activePartIDs: [UUID] = []
   @ObservationIgnored private var generation: UInt64 = 0
@@ -41,25 +39,8 @@ import RoostText
     var revision: UInt64 = 0
   }
 
-  convenience init() {
-    self.init(measureRemaining: { PostLength.remaining($0) })
-  }
-
-  init(
-    measureRemaining: @escaping (String) -> Int,
-    measureRemainingOffMain: (@Sendable (String) async -> Int)? = nil
-  ) {
-    self.measureRemaining = measureRemaining
-    self.measureRemainingOffMain =
-      measureRemainingOffMain ?? Self.defaultMeasureRemainingOffMain
-  }
-
   nonisolated static func requiresAsynchronousMeasurement(_ text: String) -> Bool {
     ComposerTextCounting.requiresAsynchronousMeasurement(text)
-  }
-
-  nonisolated static func defaultMeasureRemainingOffMain(_ text: String) async -> Int {
-    PostLength.remaining(text)
   }
 
   func reset() {
@@ -101,9 +82,9 @@ import RoostText
   }
 
   private func count(_ text: String, for target: MeasurementTarget?) -> Int {
-    guard let target else { return measureRemaining(text) }
+    guard let target else { return PostLength.remaining(text) }
     if let cached = entries[target], cached.text == text { return cached.remaining }
-    let value = measureRemaining(text)
+    let value = PostLength.remaining(text)
     entries[target] = Entry(text: text, remaining: value)
     return value
   }
@@ -205,7 +186,7 @@ import RoostText
       if let value = batch[segment.text] {
         remaining = value
       } else {
-        remaining = await ComposerTextCounting.measure(segment.text, using: measureRemainingOffMain)
+        remaining = await ComposerTextCounting.measure(segment.text)
         guard !Task.isCancelled, generation == ticket else { return }
         batch[segment.text] = remaining
       }

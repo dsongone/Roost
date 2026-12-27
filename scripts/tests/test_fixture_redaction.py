@@ -1,11 +1,8 @@
-import importlib.util
 import unittest
-from pathlib import Path
 
-spec = importlib.util.spec_from_file_location(
-    'fixture_redaction', Path(__file__).resolve().parents[1] / 'fixtures-redact.py')
-redactor = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(redactor)
+from script_loader import load_script
+
+redactor = load_script('fixtures-redact')
 
 
 class FixtureRedactionTests(unittest.TestCase):

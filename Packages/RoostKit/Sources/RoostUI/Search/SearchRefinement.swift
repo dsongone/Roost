@@ -5,7 +5,7 @@ import Synchronization
 /// The advanced form accepts literal values. The ordinary search box does not use this builder.
 public nonisolated struct SearchRefinement: Sendable, Equatable {
   public enum Validation: Error, Equatable {
-    case invalidAuthor, invalidDates, conflictingOperators, empty
+    case invalidAuthor, invalidDates, empty
     case invalidLiteral, invalidHashtag, invalidLanguage, invalidNumber
   }
   public var term: String

@@ -34,9 +34,6 @@ private actor HistoryPageStore: ReadingHistoryStoring {
   }
 
   @Test func listStartsUnderTheSearchFieldInsetFromTheEdges() async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
     let now = Date()
     let store = HistoryPageStore(
       (0..<6).map { index in
@@ -48,7 +45,7 @@ private actor HistoryPageStore: ReadingHistoryStoring {
             authorName: "Reader \(index)", authorHandle: "reader\(index)",
             kinds: [.text]), status: .saved)
       })
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: TabView {
         Tab("Home", systemImage: "house") {
@@ -62,11 +59,7 @@ private actor HistoryPageStore: ReadingHistoryStoring {
       .environment(\.dynamicTypeSize, .large))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     func list() -> UICollectionView? { descendants(UICollectionView.self, in: host.view).first }
     func firstRow() -> CGRect? {
       list().flatMap { list in

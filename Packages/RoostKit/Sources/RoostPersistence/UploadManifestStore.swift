@@ -27,9 +27,6 @@ public struct UploadManifestStore: UploadManifestStoring {
   public func acknowledge(_ result: UploadResult) async throws {
     try await persistence.acknowledgeUpload(result)
   }
-  public func manifests(owner: AccountRef) async throws -> [UploadManifest] {
-    try await persistence.uploadManifests(owner: owner)
-  }
 }
 
 extension PersistenceActor {
@@ -127,11 +124,6 @@ extension PersistenceActor {
     else { return }
     modelContext.delete(row)
     try commitUploads()
-  }
-
-  func uploadManifests(owner: AccountRef) throws -> [UploadManifest] {
-    try validateUploadOwner(owner)
-    return try uploadRows(owner.id).compactMap { decodeUpload($0, account: owner.id) }
   }
 
   /// Part of a draft save/delete transaction; the caller commits both changes together.

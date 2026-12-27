@@ -71,18 +71,28 @@ extension ReviewedTimelineCatalog {
       }
     default: return nil
     }
+    return scopedDirectoryProfile(record, query: query, browser: browser, subject: subject)
+  }
+
+  private func scopedDirectoryProfile(
+    _ record: EndpointID, query: QueryIdentity, browser: BrowserProfile,
+    shape: TimelineResponseShape = .scopedDirectory,
+    subject: [String: JSONValue],
+    nullFirstCursor: Bool = false,
+    allowsPagination: Bool = true
+  ) -> TimelineRequestProfile? {
     let reviewed = registry.reviewed(record)
-    let acceptsCursor = reviewed?.requestVariables.contains("cursor") == true
+    let pages = reviewed?.requestVariables.contains("cursor") == true && allowsPagination
     return try? Self.profile(
-      reviewed, browser: browser, shape: .scopedDirectory, maximumRedirectHops: 0,
-      maximumAttempts: 2
+      reviewed, browser: browser, shape: shape, maximumRedirectHops: 0, maximumAttempts: 2
     ) { request in
       guard request.query == query else { throw TimelineReadError.unconfigured }
       var values = subject
       switch request.direction {
-      case .refresh: break
+      case .refresh:
+        if nullFirstCursor { values["cursor"] = .null }
       case .append:
-        guard acceptsCursor, let cursor = request.cursor, !cursor.token.isEmpty,
+        guard pages, let cursor = request.cursor, !cursor.token.isEmpty,
           cursor.context == ScopedDirectoryNormalizer.cursorContext(query)
         else { throw NormalizationError.unexpectedIdentity }
         values["cursor"] = .string(cursor.token)
@@ -237,27 +247,9 @@ extension ReviewedTimelineCatalog {
       (record, shape) = (.rweb060Web1, .communityTopics)
     default: return nil
     }
-    let reviewed = registry.reviewed(record)
-    let acceptsCursor = reviewed?.requestVariables.contains("cursor") == true
-    let (fixed, explicitNull) = (subject, nullFirstCursor)
-    let pages = acceptsCursor && allowsPagination
-    return try? Self.profile(
-      reviewed, browser: browser, shape: shape, maximumRedirectHops: 0, maximumAttempts: 2
-    ) { request in
-      guard request.query == query else { throw TimelineReadError.unconfigured }
-      var values = fixed
-      switch request.direction {
-      case .refresh:
-        if explicitNull { values["cursor"] = .null }
-      case .append:
-        guard pages, let cursor = request.cursor, !cursor.token.isEmpty,
-          cursor.context == ScopedDirectoryNormalizer.cursorContext(query)
-        else { throw NormalizationError.unexpectedIdentity }
-        values["cursor"] = .string(cursor.token)
-      default: throw TimelineReadError.unconfigured
-      }
-      return values
-    }
+    return scopedDirectoryProfile(
+      record, query: query, browser: browser, shape: shape, subject: subject,
+      nullFirstCursor: nullFirstCursor, allowsPagination: allowsPagination)
   }
 
   func searchProfile(

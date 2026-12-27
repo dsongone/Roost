@@ -19,11 +19,7 @@ import SwiftUI
   @ObservationIgnored private var offscreenCleanups: [UUID: @MainActor () -> Void] = [:]
   @ObservationIgnored private var needsOffscreenCleanup = false
 
-  func update(displayed: Bool, fraction: Double) {
-    guard displayed else {
-      endDisplay()
-      return
-    }
+  func update(fraction: Double) {
     if !isDisplayed { isDisplayed = true }
     needsOffscreenCleanup = true
     let nextTenth = TimelineVisibilityCalculator.isVisibleForTranslation(fraction: fraction)

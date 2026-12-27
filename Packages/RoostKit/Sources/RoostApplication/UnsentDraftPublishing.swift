@@ -27,8 +27,7 @@ extension UnsentCoordinator {
         madeWithAI: source.content.madeWithAI, paidPartnership: source.content.paidPartnership))
   }
   public func publish(
-    _ source: UnsentPost, draft: Draft, owner: AccountRef,
-    progress: (@Sendable (PublishProgress) async throws -> Void)? = nil
+    _ source: UnsentPost, draft: Draft, owner: AccountRef
   ) async throws
     -> UnsentTaskSnapshot
   {
@@ -56,7 +55,6 @@ extension UnsentCoordinator {
           if step.stage == .publishing, let attempt = step.publicationAttempt {
             publicationAttempt.withLock { $0 = attempt }
           }
-          try await progress?(step)
         })
     } catch {
       let sent = dispatched.withLock { $0 }

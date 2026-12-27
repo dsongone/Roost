@@ -8,20 +8,7 @@ import SwiftUI
 /// Confirmed deletion and local history belong to the post-action feature.
 @MainActor @Observable public final class PostDeletionModel {
   public private(set) var cacheWriteFailures: Set<AccountRef> = []
-  /// Observed as a whole; views read one post through `isPending(_:)`, so deleting one post
-  /// invalidates only rows for that post.
   @ObservationIgnored private var storedPending: Set<PostManagementTarget> = []
-  private(set) var pending: Set<PostManagementTarget> {
-    get {
-      access(keyPath: \.pending)
-      return storedPending
-    }
-    set {
-      let old = storedPending
-      withMutation(keyPath: \.pending) { storedPending = newValue }
-      pendingSlots.publish(from: old, to: newValue)
-    }
-  }
   @ObservationIgnored private let pendingSlots = KeyedObservation<PostManagementTarget, Bool>()
   let owner: AccountRef?
   @ObservationIgnored private var isInvalidated = false
@@ -46,7 +33,7 @@ import SwiftUI
     generation = UUID()
     guard !storedPending.isEmpty else { return }
     let old = storedPending
-    withMutation(keyPath: \.pending) { storedPending.removeAll() }
+    storedPending.removeAll()
     pendingSlots.publish(from: old, to: [])
   }
   func isPending(_ post: PostRowModel) -> Bool {
@@ -61,12 +48,12 @@ import SwiftUI
     let owner = row.owner
     let target = PostManagementTarget(owner: owner, post: post)
     guard !storedPending.contains(target) else { throw PostDeletionError.inProgress }
-    withMutation(keyPath: \.pending) { _ = storedPending.insert(target) }
+    storedPending.insert(target)
     pendingSlots.publish(target, true)
     let generation = self.generation
     defer {
       if self.generation == generation, storedPending.contains(target) {
-        withMutation(keyPath: \.pending) { _ = storedPending.remove(target) }
+        storedPending.remove(target)
         pendingSlots.publish(target, false)
       }
     }

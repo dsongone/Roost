@@ -333,10 +333,7 @@ struct PostTranslationInput: Equatable {
   /// repeated body evaluations reuse the cached `ReadingBody` without re-running `TextRenderer`.
   func renderedBody(
     for translation: RoostDomain.Translation,
-    original: TextDocument?,
-    render: (RoostDomain.Translation, TextDocument?) -> AttributedString = {
-      $0.rendered(original: $1)
-    }
+    original: TextDocument?
   ) -> ReadingBody {
     if let cached = renderedTranslationCache,
       cached.translation == translation,
@@ -344,11 +341,104 @@ struct PostTranslationInput: Equatable {
     {
       return cached.body
     }
-    let text = render(translation, original)
+    let text = translation.rendered(original: original)
     let body = ReadingBody(text: text, script: TextScript(text))
     renderedTranslationCache = RenderedTranslationCache(
       translation: translation, original: original, body: body)
     return body
+  }
+}
+
+/// Manages one native post or quote slot's translation lifecycle tasks on the main actor.
+@MainActor final class PostTranslationTaskController {
+  private(set) var model: PostTranslationModel?
+  private var autoTask: Task<Void, Never>?
+  private var runTask: Task<Void, Never>?
+  private var lastInput: PostTranslationInput?
+  private var lastAttemptID: UUID?
+
+  isolated deinit {
+    cancelTasks()
+  }
+
+  /// Cancels in-flight tasks without suspending the shared model (used on cell deallocation).
+  func cancelTasks() {
+    autoTask?.cancel()
+    autoTask = nil
+    runTask?.cancel()
+    runTask = nil
+  }
+
+  /// Switches the bound model. Body rows leave in-flight tasks until the next `sync` supersedes
+  /// them (`cancelTasks: false`); quote rows cancel tasks immediately (`cancelTasks: true`).
+  func bind(_ next: PostTranslationModel?, cancelTasks shouldCancel: Bool) {
+    guard model !== next else { return }
+    if shouldCancel {
+      suspend()
+    } else {
+      model?.suspend()
+      lastInput = nil
+      lastAttemptID = nil
+    }
+    model = next
+  }
+
+  func suspend() {
+    cancelTasks()
+    lastInput = nil
+    lastAttemptID = nil
+    model?.suspend()
+  }
+
+  func reset() {
+    suspend()
+    model = nil
+  }
+
+  func sync(
+    model: PostTranslationModel,
+    input snapshotInput: PostTranslationInput,
+    isVisible: Bool,
+    translator: (any PostTranslating)?,
+    onUpdate: @escaping @MainActor () -> Void
+  ) {
+    let current = PostTranslationInput(
+      request: snapshotInput.request,
+      embedded: snapshotInput.embedded,
+      automatic: snapshotInput.automatic,
+      eligible: snapshotInput.eligible,
+      active: snapshotInput.active && isVisible,
+      pendingLanguageCheck: snapshotInput.pendingLanguageCheck)
+
+    if current != lastInput {
+      lastInput = current
+      model.update(current)
+      autoTask?.cancel()
+      if current.automatic || current.pendingLanguageCheck != nil {
+        autoTask = Task { @MainActor in
+          await model.runAutomaticLifecycle(for: current)
+          guard !Task.isCancelled else { return }
+          onUpdate()
+        }
+      } else {
+        autoTask = nil
+      }
+    }
+
+    let attemptID = model.attempt?.id
+    if attemptID != lastAttemptID {
+      lastAttemptID = attemptID
+      runTask?.cancel()
+      if attemptID != nil {
+        runTask = Task { @MainActor in
+          await model.run(using: translator)
+          guard !Task.isCancelled else { return }
+          onUpdate()
+        }
+      } else {
+        runTask = nil
+      }
+    }
   }
 }
 
@@ -406,10 +496,7 @@ struct PostTranslationSnapshot: Equatable {
     focalTranslation: FocalPostTranslation?,
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
-    translation: PostTranslationModel,
-    preferredLocalization: () -> String? = { Bundle.main.preferredLocalizations.first },
-    sourceLanguage: (() -> String?)? = nil,
-    renderTranslation: ((RoostDomain.Translation, TextDocument?) -> AttributedString)? = nil
+    translation: PostTranslationModel
   ) -> PostTranslationSnapshot {
     let config = translationSettings?.configuration ?? .default
     let service = translation.manualChoice ? config.manual : config.automatic
@@ -421,7 +508,7 @@ struct PostTranslationSnapshot: Equatable {
       focalTranslation: focalTranslation, displayMode: displayMode,
       isUsingCloudTranslation: isUsingCloud, preferences: preferences,
       translationSettings: translationSettings, translation: translation,
-      sourceLanguage: sourceLanguage, allowPendingDetection: true)
+      allowPendingDetection: true)
     let effectiveAutomatic = automaticResolution.isEnabled
     let showsTranslation =
       expanded || preferences?.previewTranslation != false || effectiveAutomatic
@@ -431,10 +518,13 @@ struct PostTranslationSnapshot: Equatable {
     let request: PostTranslationRequest? =
       if wanted, let id = post.id, let revision = post.textRevision {
         Self.makeRequest(
-          post: post, id: id, revision: revision,
+          owner: post.owner, id: id, revision: revision,
           service: service, reply: post.isTranslationReply(in: focalTranslation),
-          preferences: preferences,
-          translationSettings: translationSettings, preferredLocalization: preferredLocalization)
+          preferences: preferences, translationSettings: translationSettings
+        ) {
+          post.readingBody.map { String($0.text.characters) }
+            ?? post.text.map { String($0.characters) }
+        }
       } else {
         nil
       }
@@ -460,12 +550,8 @@ struct PostTranslationSnapshot: Equatable {
         case .idle, .translated: shownTranslation != nil || canTranslate
         }
       }
-    let translatedBody: ReadingBody? = shownTranslation.map { shown in
-      if let renderTranslation {
-        return translation.renderedBody(
-          for: shown, original: post.textDocument, render: renderTranslation)
-      }
-      return translation.renderedBody(for: shown, original: post.textDocument)
+    let translatedBody: ReadingBody? = shownTranslation.map {
+      translation.renderedBody(for: $0, original: post.textDocument)
     }
     let shownBody: ReadingBody?
     let bilingualTranslatedBody: ReadingBody?
@@ -509,9 +595,7 @@ struct PostTranslationSnapshot: Equatable {
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
     translation: PostTranslationModel? = nil,
-    manual: Bool = true,
-    preferredLocalization: () -> String? = { Bundle.main.preferredLocalizations.first },
-    sourceLanguage: (() -> String?)? = nil
+    manual: Bool = true
   ) -> PostTranslationInput {
     let config = translationSettings?.configuration ?? .default
     let service = manual ? config.manual : config.automatic
@@ -523,15 +607,18 @@ struct PostTranslationSnapshot: Equatable {
       focalTranslation: focalTranslation, displayMode: displayMode,
       isUsingCloudTranslation: isUsingCloud, preferences: preferences,
       translationSettings: translationSettings, translation: translation,
-      sourceLanguage: sourceLanguage, allowPendingDetection: false
+      allowPendingDetection: false
     ).isEnabled
     let request: PostTranslationRequest? =
       if let id = post.id, let revision = post.textRevision {
         Self.makeRequest(
-          post: post, id: id, revision: revision,
+          owner: post.owner, id: id, revision: revision,
           service: service, reply: post.isTranslationReply(in: focalTranslation),
-          preferences: preferences,
-          translationSettings: translationSettings, preferredLocalization: preferredLocalization)
+          preferences: preferences, translationSettings: translationSettings
+        ) {
+          post.readingBody.map { String($0.text.characters) }
+            ?? post.text.map { String($0.characters) }
+        }
       } else {
         nil
       }
@@ -557,7 +644,7 @@ struct PostTranslationSnapshot: Equatable {
       focalTranslation: focalTranslation, displayMode: preferences.translationDisplayMode,
       isUsingCloudTranslation: cloud, preferences: preferences,
       translationSettings: translationSettings,
-      translation: nil, sourceLanguage: nil, allowPendingDetection: true)
+      translation: nil, allowPendingDetection: true)
     guard decision.isEnabled || decision.pendingCheck != nil else { return nil }
     if let check = decision.pendingCheck {
       guard let result = await TranslationLanguageDetector.detectOffMain(for: check.token)
@@ -593,7 +680,6 @@ struct PostTranslationSnapshot: Equatable {
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
     translation: PostTranslationModel?,
-    sourceLanguage: (() -> String?)?,
     allowPendingDetection: Bool
   ) -> AutomaticResolution {
     guard displayMode != .original,
@@ -612,33 +698,30 @@ struct PostTranslationSnapshot: Equatable {
     }
     return .resolve(
       post, owner: post.owner, skipped: preferences?.translationSkipLanguages,
-      translation: translation, sourceLanguage: sourceLanguage,
+      translation: translation,
       mayDetect: allowPendingDetection && canTranslate && !previewOnly)
   }
 
-  private static func makeRequest(
-    post: PostRowModel,
+  static func makeRequest(
+    owner: AccountRef,
     id: PostIdentity,
     revision: String,
-    service: TranslationServiceSelection, reply: Bool,
+    service: TranslationServiceSelection,
+    reply: Bool,
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
-    preferredLocalization: () -> String?
+    cloudSourceText: () -> String?
   ) -> PostTranslationRequest {
     let effectiveTarget = TranslationTargetLanguage.effectiveIdentifier(
       configured: preferences?.translationTargetLanguage ?? TranslationTargetLanguage.appLocaleCode,
-      preferredLocalization: preferredLocalization())
+      preferredLocalization: Bundle.main.preferredLocalizations.first)
     let providerKey = service.providerKey
     let target = XPostTranslation.target(for: effectiveTarget, provider: providerKey)
     let fingerprint = (translationSettings?.configuration ?? .default).fingerprint(for: service)
-    let sourceText: String? =
-      !service.isCloud
-      ? nil
-      : (post.readingBody.map { String($0.text.characters) }
-        ?? post.text.map { String($0.characters) })
     var request = PostTranslationRequest(
-      owner: post.owner, post: id, textRevision: revision, target: target,
-      sourceText: sourceText, providerKey: providerKey, configurationFingerprint: fingerprint)
+      owner: owner, post: id, textRevision: revision, target: target,
+      sourceText: service.isCloud ? cloudSourceText() : nil,
+      providerKey: providerKey, configurationFingerprint: fingerprint)
     request.isReply = reply
     return request
   }

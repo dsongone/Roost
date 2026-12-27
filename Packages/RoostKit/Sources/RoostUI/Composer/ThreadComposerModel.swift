@@ -45,8 +45,8 @@ public final class ThreadComposerModel {
       refreshDerivedState()
     }
   }
-  /// Observed as a whole; part views read one item via `text(for:)` and `remaining(for:)` so
-  /// typing in one part never invalidates sibling parts or the enclosing editor.
+  /// Observed as a whole; part views read one item via `text(for:)` and `displayRemaining(for:)`
+  /// so typing in one part never invalidates sibling parts or the enclosing editor.
   @ObservationIgnored private var storedTextEdits: [UUID: String] = [:]
   @ObservationIgnored private var storedEditBases: [UUID: PartEditBase] = [:]
   @ObservationIgnored private var externalEditConflict = false
@@ -64,8 +64,6 @@ public final class ThreadComposerModel {
       refreshDerivedState()
     }
   }
-  /// Flips only when unsaved text transitions between empty and non-empty.
-  public private(set) var hasUnsavedText = false
   /// True while this thread came from continuing an unsaved post and has not been explicitly
   /// saved or started yet; closing asks whether to save or discard the whole thread.
   public internal(set) var hasUnsavedContinuation = false {
@@ -86,8 +84,6 @@ public final class ThreadComposerModel {
   @ObservationIgnored private var itemStates: [UUID: PartLengthState] = [:]
   @ObservationIgnored private var pendingLengthIDs: [UUID] = []
   @ObservationIgnored private var lengthTask: Task<Void, Never>?
-  @ObservationIgnored private let measureRemaining: (String) -> Int
-  @ObservationIgnored private let measureLongRemaining: (@Sendable (String) async -> Int)?
 
   // Text shares its buffer with the current draft or edit. Moving an item or
   // committing the same text keeps both its display and submission counts.
@@ -96,11 +92,11 @@ public final class ThreadComposerModel {
     let videoSource: DraftVideoSource?
 
     @concurrent
-    func counts(using measure: @Sendable (String) async -> Int) async -> (Int, Int) {
-      let raw = await measure(text)
+    func counts() async -> (Int, Int) {
+      let raw = PostLength.remaining(text)
       guard !Task.isCancelled, let videoSource else { return (raw, raw) }
       let submitted = videoSource.compose(text)
-      return (raw, submitted == text ? raw : await measure(submitted))
+      return (raw, submitted == text ? raw : PostLength.remaining(submitted))
     }
 
     var needsBackgroundCount: Bool {
@@ -155,15 +151,6 @@ public final class ThreadComposerModel {
   /// Only the edited part observes its pending and completed count.
   func displayRemaining(for id: UUID) -> Int? {
     remainingSlots.value(for: id, current: itemStates[id]?.raw)
-  }
-
-  public func remaining(for id: UUID) -> Int {
-    displayRemaining(for: id) ?? measureRemaining(currentText(for: id))
-  }
-
-  subscript(partText id: UUID) -> String {
-    get { text(for: id) }
-    set { setText(newValue, for: id) }
   }
 
   private var canEditText: Bool {
@@ -314,16 +301,17 @@ public final class ThreadComposerModel {
     let input = PartInput(text: text, videoSource: videoSource)
     guard itemStates[id]?.input != input else { return }
     pendingLengthIDs.removeAll { $0 == id }
-    if let measureLongRemaining, input.needsBackgroundCount {
+    if input.needsBackgroundCount {
       itemStates[id] = PartLengthState(input: input)
       remainingSlots.publish(id, nil)
       if prioritize { pendingLengthIDs.insert(id, at: 0) } else { pendingLengthIDs.append(id) }
-      startLengthWorkerIfNeeded(using: measureLongRemaining)
+      startLengthWorkerIfNeeded()
     } else {
-      let raw = measureRemaining(text)
+      let raw = PostLength.remaining(text)
       let submitted = videoSource?.compose(text) ?? text
       itemStates[id] = PartLengthState(
-        input: input, raw: raw, submitted: submitted == text ? raw : measureRemaining(submitted))
+        input: input, raw: raw,
+        submitted: submitted == text ? raw : PostLength.remaining(submitted))
       remainingSlots.publish(id, raw)
     }
   }
@@ -356,12 +344,12 @@ public final class ThreadComposerModel {
 
   // One worker per thread. A later edit replaces its queued ID. An in-flight
   // result is valid only for the same part, text and attached video source.
-  private func startLengthWorkerIfNeeded(using measure: @escaping @Sendable (String) async -> Int) {
+  private func startLengthWorkerIfNeeded() {
     guard lengthTask == nil else { return }
     lengthTask = Task { [weak self] in
       defer { if !Task.isCancelled { self?.lengthTask = nil } }
       while !Task.isCancelled, let job = self?.nextLengthJob() {
-        let (raw, submitted) = await job.input.counts(using: measure)
+        let (raw, submitted) = await job.input.counts()
         guard !Task.isCancelled, let self, self.itemStates[job.id]?.input == job.input else {
           continue
         }
@@ -374,7 +362,6 @@ public final class ThreadComposerModel {
 
   private func refreshDerivedState() {
     let nextUnsaved = !storedTextEdits.isEmpty
-    if nextUnsaved != hasUnsavedText { hasUnsavedText = nextUnsaved }
     // Auto-discard applies only when the saved thread itself is blank; emptying a previously
     // non-empty saved thread to whitespace must still ask before closing.
     let nextNeedsCloseConfirmation =
@@ -438,9 +425,6 @@ public final class ThreadComposerModel {
     await deleteLocalDraft()
   }
 
-  public func url(for attachment: DraftAttachment) -> URL? {
-    try? attachments.url(for: attachment, owner: owner.id)
-  }
   private var editedGroup: ThreadDraft {
     var next = group
     for index in next.items.indices where index >= next.confirmed.count {
@@ -459,30 +443,13 @@ public final class ThreadComposerModel {
   @ObservationIgnored var generation = UUID()
   var lastAddedPartID: UUID?
 
-  public convenience init(
+  public init(
     owner: AccountRef, group: ThreadDraft? = nil, threads: any ThreadDraftStoring,
     drafts: any DraftStoring, attachments: any AttachmentStoring,
     coordinator: ThreadPublishCoordinator,
     publishingAvailable: Bool, mentions: (any MentionSuggesting)? = nil,
     mediaPolicy: PostMediaPolicy = .ordinary,
     uploads: PostUploadAvailability = PostUploadAvailability(gif: true, video: true)
-  ) {
-    self.init(
-      owner: owner, group: group, threads: threads, drafts: drafts, attachments: attachments,
-      coordinator: coordinator, publishingAvailable: publishingAvailable, mentions: mentions,
-      mediaPolicy: mediaPolicy, uploads: uploads,
-      measureRemaining: nil, measureLongRemaining: { PostLength.remaining($0) })
-  }
-
-  package init(
-    owner: AccountRef, group: ThreadDraft? = nil, threads: any ThreadDraftStoring,
-    drafts: any DraftStoring, attachments: any AttachmentStoring,
-    coordinator: ThreadPublishCoordinator,
-    publishingAvailable: Bool, mentions: (any MentionSuggesting)? = nil,
-    mediaPolicy: PostMediaPolicy = .ordinary,
-    uploads: PostUploadAvailability = PostUploadAvailability(gif: true, video: true),
-    measureRemaining: ((String) -> Int)?,
-    measureLongRemaining: (@Sendable (String) async -> Int)? = nil
   ) {
     self.owner = owner
     sendDelay = SendDelayController(owner: owner)
@@ -502,8 +469,6 @@ public final class ThreadComposerModel {
     self.mentions = mentions
     self.mediaPolicy = mediaPolicy
     self.uploads = uploads
-    self.measureRemaining = measureRemaining ?? { PostLength.remaining($0) }
-    self.measureLongRemaining = measureLongRemaining
     syncItemSlots(previousItems: [])
     refreshDerivedState()
   }

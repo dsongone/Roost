@@ -2,10 +2,7 @@ public import Foundation
 public import RoostCredentials
 public import RoostIdentity
 public import RoostPlatform
-
-#if canImport(WebKit)
-  import WebKit
-#endif
+import WebKit
 
 /// Synchronizes an account's active native session cookies (including rotated `ct0` and clearance
 /// cookies persisted in Keychain) into that account's isolated `WKWebsiteDataStore` before an
@@ -35,16 +32,14 @@ public enum WebSessionCookieBridge {
   public static func sync(
     owner: AccountRef, contextID: UUID, service: AccountService
   ) async {
-    #if canImport(WebKit)
-      let records = await service.webSessionCookies(for: owner)
+    let records = await service.webSessionCookies(for: owner)
+    guard !Task.isCancelled, service.webContext(for: owner) == contextID else { return }
+    let cookies = cookiesToSync(records)
+    guard !cookies.isEmpty else { return }
+    let store = WKWebsiteDataStore(forIdentifier: contextID).httpCookieStore
+    for cookie in cookies {
       guard !Task.isCancelled, service.webContext(for: owner) == contextID else { return }
-      let cookies = cookiesToSync(records)
-      guard !cookies.isEmpty else { return }
-      let store = WKWebsiteDataStore(forIdentifier: contextID).httpCookieStore
-      for cookie in cookies {
-        guard !Task.isCancelled, service.webContext(for: owner) == contextID else { return }
-        await store.setCookie(cookie)
-      }
-    #endif
+      await store.setCookie(cookie)
+    }
   }
 }

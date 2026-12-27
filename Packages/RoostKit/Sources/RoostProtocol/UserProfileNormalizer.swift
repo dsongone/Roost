@@ -38,16 +38,9 @@ public enum UserProfileNormalizer {
   /// context, and the header the first page installed stays in place.
   public static func continuing(_ timeline: NormalizedBatch, user: UserIdentity) -> NormalizedBatch
   {
-    var cursors = timeline.patch.cursors
-    for (position, value) in cursors {
-      if case .value(let cursor) = value {
-        cursors[position] = .value(
-          TimelineCursor(
-            token: cursor.token,
-            context: cursorContext(
-              user, section: timeline.patch.query.child, filter: timeline.patch.query.filter)))
-      }
-    }
+    let cursors = timeline.patch.cursors.rebinding(
+      context: cursorContext(
+        user, section: timeline.patch.query.child, filter: timeline.patch.query.filter))
     var batch = NormalizedBatch(
       entities: timeline.entities,
       patch: TimelinePatch(
@@ -72,16 +65,9 @@ public enum UserProfileNormalizer {
     entities.users += header.entities.users
     entities.relationships.removeAll { $0.user == user.id }
     entities.relationships += header.entities.relationships
-    var cursors = timeline.patch.cursors
-    for (position, value) in cursors {
-      if case .value(let cursor) = value {
-        cursors[position] = .value(
-          TimelineCursor(
-            token: cursor.token,
-            context: cursorContext(
-              user.id, section: timeline.patch.query.child, filter: timeline.patch.query.filter)))
-      }
-    }
+    let cursors = timeline.patch.cursors.rebinding(
+      context: cursorContext(
+        user.id, section: timeline.patch.query.child, filter: timeline.patch.query.filter))
     return NormalizedBatch(
       entities: entities,
       patch: TimelinePatch(

@@ -77,17 +77,7 @@ public actor TimelineStore {
     else { throw OwnershipError.superseded }
     synchronizeAccount(account)
     if let old = bindings[slotID], old.query == query, old.account == account { return old }
-    for (id, observer) in observers where observer.binding.slotID == slotID {
-      observer.continuation.finish()
-      observers.removeValue(forKey: id)
-    }
-    cachedProjections.removeValue(forKey: slotID)
-    postInteractionDeltas.removeValue(forKey: slotID)
-    if let old = bindings[slotID] {
-      references.removeValue(forKey: slotID)
-      entities.retain(nil, binding: slotID, account: old.account.id)
-      entities.prune(account: old.account.id)
-    }
+    if let old = bindings[slotID] { unbind(old) }
     let binding = TimelineBinding(slotID: slotID, identity: UUID(), query: query, account: account)
     bindings[slotID] = binding
     states[slotID] = TimelineState(query: query)
@@ -662,12 +652,6 @@ public actor TimelineStore {
 
   }
 
-  public func close(_ binding: TimelineBinding) throws -> TimelineArchive {
-    let value = try archive(binding)
-    unbind(binding)
-    return value
-  }
-
   /// Validates ownership, applies any ordered viewport observation, captures whether the page has
   /// entries and its final viewport anchor, and unbinds the slot without building a full archive.
   package func closeForViewport(
@@ -970,8 +954,6 @@ public actor TimelineStore {
     for binding in affected { publish(binding) }
   }
 
-  public var bindingCount: Int { bindings.count }
-
   /// Allocates a slotless lookup ticket at request start, capturing the monotonic merge `order`
   /// and observation clock before any remote I/O begins without opening a `TimelineStore` slot.
   public func beginEntityLookup(query: QueryIdentity, account: AccountRef) throws
@@ -999,16 +981,6 @@ public actor TimelineStore {
   /// Releases an uncommitted slotless entity lookup ticket on failure or cancellation.
   public func cancelEntityLookup(_ ticket: TimelineLoadTicket) {
     activeLookups.removeValue(forKey: ticket.requestID)
-  }
-
-  /// Records a higher credential revision observed for `account` so deliveries fetched under
-  /// superseded revisions within the same session generation are rejected at commit time.
-  public func recordCredentialRevision(_ revision: UInt64, for account: AccountRef) {
-    invalidateRemovedStateIfNeeded(for: account.id)
-    guard credentialAuthority?.isSessionCurrent(account: account) ?? true,
-      accountGenerations[account.id] == account.sessionGeneration
-    else { return }
-    credentialRevisions[account.id] = max(credentialRevisions[account.id] ?? 0, revision)
   }
 
   /// Outcome of a zero-slot entity lookup commit: authoritative merged user records, post-merge
@@ -1273,11 +1245,6 @@ public actor TimelineStore {
     return entities.user(account: account, id: author)?.username
   }
 
-  public func mediaProjection(_ post: PostIdentity, owner: AccountRef) throws -> PostProjection? {
-    try validateSession(owner)
-    return entities.projection(account: owner.id, id: post)
-  }
-
   public func effectiveRestrictions(
     appearance: PostAppearance, owner: AccountRef, use: PostRestrictionUse = .reading
   ) throws
@@ -1456,9 +1423,5 @@ public actor TimelineStore {
     let kept = Set(state.entries.map { $0.id.entryID })
     state.unreadEntries = state.unreadEntries.filter { kept.contains($0.key) }
     state.viewport = state.viewport.flatMap { kept.contains($0.entryID) ? $0 : nil }
-  }
-
-  public func relationship(account: AccountID, user: UserIdentity) -> UserRelationship? {
-    entities.relationship(account: account, user: user)
   }
 }

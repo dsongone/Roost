@@ -431,15 +431,6 @@ public enum XPostTranslation {
   }
 
   public static let contractID = "X-REST-32"
-  public static let path = "/2/grok/translation.json"
-  public static let contentType = "text/plain;charset=UTF-8"
-
-  public static func body(postID: String, target: String) throws -> Data {
-    let object: [String: String] = [
-      "content_type": "POST", "id": postID, "dst_lang": target.lowercased(),
-    ]
-    return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-  }
 
   /// The lowercase language code of a language identifier, for example "zh" for "zh-Hans-CN".
   public static func target(for identifier: String) -> String {

@@ -28,10 +28,6 @@ public enum PostMediaComposition: Sendable, Equatable {
 
 public struct PostMediaPolicy: Sendable, Equatable {
   public static let ordinary = Self(maximum: 0)
-  /// Exactly one photo and one ordinary video in a new post; all other mixed forms stay closed.
-  public static let photoVideo = Self(maximum: 2)
-  /// One ordinary video and up to three photos, only in a new post.
-  public static let photosVideo = Self(maximum: 4)
   public let maximumPhotoVideoAttachmentCount: Int
   public let maximumReplyPhotoVideoAttachmentCount: Int
   public let maximumQuotePhotoVideoAttachmentCount: Int

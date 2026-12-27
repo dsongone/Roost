@@ -1264,8 +1264,7 @@ struct TimelineAndMediaFixTests {
         onRetryRefresh: {},
         onLoadOlder: {},
         onLoadEarlierWindow: {},
-        onLoadLaterWindow: {},
-        onRecordStackDepth: { _ in })
+        onLoadLaterWindow: {})
     }
 
     // MARK: - T01-58: NativeMediaTileView lays out retryButton after async image load failure

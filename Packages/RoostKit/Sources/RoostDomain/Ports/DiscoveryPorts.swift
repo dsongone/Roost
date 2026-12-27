@@ -111,11 +111,8 @@ public struct SearchSafetyRead: Sendable, Equatable {
   }
 }
 
-public protocol SearchSafetyReading: Sendable {
+public protocol SearchSafetyChanging: Sendable {
   func read(owner: AccountRef, fresh: Bool) async throws -> SearchSafetyRead
-}
-
-public protocol SearchSafetyChanging: SearchSafetyReading {
   func change(_ setting: SearchSafetySetting, enabled: Bool, owner: AccountRef) async
     -> PostActionResult<SearchSafetyRead>
 }

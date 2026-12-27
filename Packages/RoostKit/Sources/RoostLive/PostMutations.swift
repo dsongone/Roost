@@ -114,13 +114,15 @@ public struct LivePostMutations: PostMutationPerforming {
         browser: browser, challengePolicy: .stopWithoutReplay,
         wasDispatched: { dispatch.mark() },
         record: { failure, status in
-          if let codes = alreadySatisfied(failure, action: action, desired: desired) {
-            record(
-              action, desired: desired, endpoint: endpoint, outcome: "alreadySatisfied",
-              codes: codes)
-          } else {
-            record(action, desired: desired, endpoint: endpoint, failure: failure, status: status)
-          }
+          let (outcome, httpStatus, codes): (String, Int?, [Int]) =
+            if let codes = alreadySatisfied(failure, action: action, desired: desired) {
+              ("alreadySatisfied", nil, codes)
+            } else {
+              failure.map(RequestOutcome.describe) ?? ("committed", status, [])
+            }
+          sender.recordPostMutation(
+            contractID: endpoint.key.contractID, action: action.rawValue, desired: desired,
+            outcome: outcome, status: httpStatus, codes: codes)
         },
         build: { try .graphQL(endpoint, payload: payload, headers: headers) },
         decode: { envelope in
@@ -154,26 +156,6 @@ public struct LivePostMutations: PostMutationPerforming {
     case .object(let object): !object.isEmpty
     default: false
     }
-  }
-
-  private func record(
-    _ action: PostAction, desired: Bool, endpoint: PipelineEndpoint, failure: (any Error)?,
-    status: Int?
-  ) {
-    let (outcome, status, codes) =
-      failure.map(RequestOutcome.describe) ?? ("committed", status, [])
-    record(
-      action, desired: desired, endpoint: endpoint, outcome: outcome, status: status,
-      codes: codes)
-  }
-
-  private func record(
-    _ action: PostAction, desired: Bool, endpoint: PipelineEndpoint, outcome: String,
-    status: Int? = nil, codes: [Int]
-  ) {
-    sender.recordPostMutation(
-      contractID: endpoint.key.contractID, action: action.rawValue, desired: desired,
-      outcome: outcome, status: status, codes: codes)
   }
 }
 

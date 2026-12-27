@@ -57,12 +57,18 @@
         VStack(alignment: .leading, spacing: 0) {
           header
             .padding(.bottom, DrawerMetrics.headerBottom)
-          primaryRow("Profile", systemImage: "person") { open(ownProfile) }
-            .accessibilityIdentifier("me-profile")
+          row(
+            Text("Profile"), systemImage: "person", primary: true, action: { open(ownProfile) },
+            trailing: EmptyView.init
+          )
+          .accessibilityIdentifier("me-profile")
           ForEach(entries, id: \.self) { entry($0) }
           Divider().padding(.vertical, ReadingStyle.rowTop)
-          secondaryRow("Settings", systemImage: "gearshape") { open(.settings) }
-            .accessibilityIdentifier("me-settings")
+          row(
+            Text("Settings"), systemImage: "gearshape", primary: false, action: { open(.settings) },
+            trailing: EmptyView.init
+          )
+          .accessibilityIdentifier("me-settings")
         }
         .padding(.horizontal, ReadingStyle.pageInset)
         .padding(.vertical, ReadingStyle.rowTop)
@@ -255,9 +261,9 @@
     /// One place the bottom bar leaves out, named as its tab.
     @ViewBuilder private func entry(_ tab: AppTab) -> some View {
       if tab == .drafts {
-        primaryRow(
-          verbatim: appTabTitleString(.drafts), systemImage: appTabSystemImage(.drafts),
-          action: openDrafts
+        row(
+          Text(verbatim: appTabTitleString(.drafts)), systemImage: appTabSystemImage(.drafts),
+          primary: true, action: openDrafts
         ) {
           // How many are waiting, as Settings shows a value beside its row.
           // It fades in when first counted, then rolls as drafts come and go.
@@ -272,9 +278,9 @@
         }
         .accessibilityIdentifier("me-drafts")
       } else {
-        primaryRow(
-          verbatim: appTabTitleString(tab), systemImage: appTabSystemImage(tab),
-          action: { open(tab.fallbackRoute) }
+        row(
+          Text(verbatim: appTabTitleString(tab)), systemImage: appTabSystemImage(tab),
+          primary: true, action: { open(tab.fallbackRoute) }
         ) {
           ZStack {
             if tab == .notifications, unreadNotifications { UnreadDot() }
@@ -293,27 +299,6 @@
       case .likes: "me-liked-posts"
       default: "me-" + tab.rawValue
       }
-    }
-
-    private func primaryRow(
-      _ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void
-    ) -> some View {
-      row(Text(title), systemImage: systemImage, primary: true, action: action) { EmptyView() }
-    }
-
-    private func primaryRow<Trailing: View>(
-      verbatim title: String, systemImage: String, action: @escaping () -> Void,
-      @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-      row(Text(verbatim: title), systemImage: systemImage, primary: true, action: action) {
-        trailing()
-      }
-    }
-
-    private func secondaryRow(
-      _ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void
-    ) -> some View {
-      row(Text(title), systemImage: systemImage, primary: false, action: action) { EmptyView() }
     }
 
     /// Main rows read large, as the places they open; Settings is smaller.

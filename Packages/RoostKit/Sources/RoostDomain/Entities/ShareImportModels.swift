@@ -15,13 +15,13 @@ public struct PendingSharedMessage: Sendable, Equatable, Identifiable {
 
 public struct ShareImportReport: Sendable, Equatable {
   /// Drafts created from shares, oldest share first.
-  public var imported: [UUID] = []
+  public var imported: [UUID]
   /// Shared messages ready to prefill in Messages, oldest share first.
-  public var messages: [PendingSharedMessage] = []
+  public var messages: [PendingSharedMessage]
   /// Shares left in the inbox: for a later try, or for the newer build that saved them.
-  public var kept = 0
+  public var kept: Int
   /// Shares that could not be read and were removed.
-  public var discarded = 0
+  public var discarded: Int
   public init(
     imported: [UUID] = [], messages: [PendingSharedMessage] = [], kept: Int = 0, discarded: Int = 0
   ) {

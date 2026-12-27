@@ -12,61 +12,33 @@ public final class PollVotingModel {
     case uncertain, unavailable
   }
   private let coordinator: PollVoteCoordinator?
-  /// Observed as a whole; views read one poll through `state(_:)`, so a vote redraws only
-  /// its poll.
-  @ObservationIgnored private var storedStates: [PollVoteTarget: State] = [:]
-  private(set) var states: [PollVoteTarget: State] {
-    get {
-      access(keyPath: \.states)
-      return storedStates
-    }
-    set {
-      let old = storedStates
-      withMutation(keyPath: \.states) { storedStates = newValue }
-      stateSlots.publish(from: old, to: newValue)
-    }
+  /// Unobserved: views read one poll through `state(_:)`, so a vote redraws only its poll.
+  @ObservationIgnored private var states: [PollVoteTarget: State] = [:] {
+    didSet { stateSlots.publish(from: oldValue, to: states) }
   }
   /// Polls whose read-only check is running; views read `isChecking(_:)`.
-  @ObservationIgnored private var storedChecking: Set<PollVoteTarget> = []
-  private(set) var checking: Set<PollVoteTarget> {
-    get {
-      access(keyPath: \.checking)
-      return storedChecking
-    }
-    set {
-      let old = storedChecking
-      withMutation(keyPath: \.checking) { storedChecking = newValue }
-      checkingSlots.publish(from: old, to: newValue)
-    }
+  @ObservationIgnored private var checking: Set<PollVoteTarget> = [] {
+    didSet { checkingSlots.publish(from: oldValue, to: checking) }
   }
   /// Votes that were not sent (a refused preflight or a closed poll); the poll can be voted on
   /// again and says so. Views read `isUnsent(_:)`.
-  @ObservationIgnored private var storedUnsent: Set<PollVoteTarget> = []
-  private(set) var unsent: Set<PollVoteTarget> {
-    get {
-      access(keyPath: \.unsent)
-      return storedUnsent
-    }
-    set {
-      let old = storedUnsent
-      withMutation(keyPath: \.unsent) { storedUnsent = newValue }
-      unsentSlots.publish(from: old, to: newValue)
-    }
+  @ObservationIgnored private var unsent: Set<PollVoteTarget> = [] {
+    didSet { unsentSlots.publish(from: oldValue, to: unsent) }
   }
   @ObservationIgnored private let unsentSlots = KeyedObservation<PollVoteTarget, Bool>()
   @ObservationIgnored private let stateSlots = KeyedObservation<PollVoteTarget, State>()
   @ObservationIgnored private let checkingSlots = KeyedObservation<PollVoteTarget, Bool>()
   /// `states[target]`, observed for that poll only.
   func state(_ target: PollVoteTarget) -> State? {
-    stateSlots.value(for: target, current: storedStates[target])
+    stateSlots.value(for: target, current: states[target])
   }
   /// `checking.contains(target)`, observed for that poll only.
   func isChecking(_ target: PollVoteTarget) -> Bool {
-    checkingSlots.contains(target, current: storedChecking.contains(target))
+    checkingSlots.contains(target, current: checking.contains(target))
   }
   /// `unsent.contains(target)`, observed for that poll only.
   func isUnsent(_ target: PollVoteTarget) -> Bool {
-    unsentSlots.contains(target, current: storedUnsent.contains(target))
+    unsentSlots.contains(target, current: unsent.contains(target))
   }
   @ObservationIgnored private var loading: Set<PollVoteTarget> = []
   @ObservationIgnored private var requested: Set<PollVoteTarget> = []

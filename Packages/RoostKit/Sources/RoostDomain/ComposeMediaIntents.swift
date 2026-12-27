@@ -1,5 +1,6 @@
 public import Foundation
 public import RoostIdentity
+import RoostLinks
 
 /// A GIF chosen from X's own search. There is no local copy: the picker keeps the provider's
 /// addresses, and the upload step sends only `sourceURL`, which X fetches server-side.
@@ -54,10 +55,7 @@ public struct DraftVideoSource: Sendable, Equatable, Codable {
   public let url: URL
   public init?(post: PostIdentity, author: UserIdentity, username: String?) {
     guard !post.postID.isEmpty, post.postID.count <= 64, !author.userID.isEmpty,
-      let username, !username.isEmpty, username.count <= 15,
-      username.utf8.allSatisfy({
-        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
-      }),
+      let username, LinkGrammar.validUsername(username),
       let url = URL(
         string: "https://x.com/\(username)/status/\(post.postID)/video/1"),
       url.host == "x.com"

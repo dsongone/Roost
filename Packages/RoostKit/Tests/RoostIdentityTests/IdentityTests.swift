@@ -39,33 +39,6 @@ struct IdentityTests {
     }
   }
 
-  @Test func test_SESSION_01_rejectsOtherAccountGenerationAndCredential() throws {
-    let account = AccountID(userID: "synthetic-a")
-    let original = CredentialRef(
-      account: AccountRef(id: account, sessionGeneration: 1), audience: .xWeb, mode: .cookie,
-      revision: 1)
-    let lease = RequestLease(credential: original, queryGeneration: 4)
-    try lease.validate(current: original, queryGeneration: 4)
-    let replacements = [
-      CredentialRef(
-        account: AccountRef(id: AccountID(userID: "synthetic-b"), sessionGeneration: 1),
-        audience: .xWeb, mode: .cookie, revision: 1),
-      CredentialRef(
-        account: AccountRef(id: account, sessionGeneration: 2), audience: .xWeb, mode: .cookie,
-        revision: 1),
-      CredentialRef(account: original.account, audience: .xWeb, mode: .cookie, revision: 2),
-      CredentialRef(account: original.account, audience: .xchat, mode: .bearerToken, revision: 1),
-    ]
-    for replacement in replacements {
-      #expect(throws: OwnershipError.self) {
-        try lease.validate(current: replacement, queryGeneration: 4)
-      }
-    }
-    #expect(throws: OwnershipError.self) {
-      try lease.validate(current: original, queryGeneration: 5)
-    }
-  }
-
   @Test func opaqueIDsAndOccurrenceIdentitySurviveRoundTrip() throws {
     let account = AccountID(userID: "00090071992547409931234")
     let query = QueryIdentity(account: account, timeline: .home)

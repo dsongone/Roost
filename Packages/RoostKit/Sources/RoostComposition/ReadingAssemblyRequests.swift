@@ -38,55 +38,50 @@ import RoostUI
       await service.updateAccountIdentity(
         for: owner, displayName: identity.displayName, username: identity.username)
     }
+    let challengeCoordinator = challenges.coordinator
+    let livePages: LiveWebClientPages
+    let webClient: WebClientMaterialCache
+    let makeRequests:
+      (BrowserMaterialCache<LiveTransactionGenerator>, SessionCredentialRecovery?)
+        -> LiveRequestContext
     #if DEBUG
       let hooks = configuration.observations
-      let livePages = LiveWebClientPages(
+      livePages = LiveWebClientPages(
         service: service, pipeline: pipeline, transport: transport, report: hooks.report)
-      let webClient = WebClientMaterialCache(
+      webClient = WebClientMaterialCache(
         pages: pages ?? livePages, facts: facts,
         report: hooks.report, onSessionExpired: expire, onSessionIdentity: updateIdentity)
-      self.webClient = webClient
-      let transactions = BrowserMaterialCache(
-        generator: LiveTransactionGenerator(pages: webClient, facts: facts))
-      self.transactions = transactions
-      let verifyLive: @Sendable (AccountRef, BrowserProfile, String) async throws -> String? = {
-        [livePages, transactions] owner, profile, bearer in
-        try await livePages.verifyAccountSession(
-          owner: owner, profile: profile, bearer: bearer, transactions: transactions)
+      makeRequests = { transactions, credentialRecovery in
+        LiveRequestContext(
+          service: service, pipeline: pipeline, challenges: challengeCoordinator,
+          webClient: webClient, transactions: transactions, credentialRecovery: credentialRecovery,
+          responses: hooks.responses, report: hooks.report)
       }
-      sessionVerifier = pages == nil ? verifyLive : nil
-      let credentialRecovery =
-        configuration.backend.mode.isLive
-        ? SessionCredentialRecovery(service: service, webClient: webClient) : nil
-      requests = LiveRequestContext(
-        service: service, pipeline: pipeline,
-        challenges: challenges.coordinator, webClient: webClient, transactions: transactions,
-        credentialRecovery: credentialRecovery,
-        responses: hooks.responses, report: hooks.report)
     #else
-      let livePages = LiveWebClientPages(
-        service: service, pipeline: pipeline, transport: transport)
-      let webClient = WebClientMaterialCache(
+      livePages = LiveWebClientPages(service: service, pipeline: pipeline, transport: transport)
+      webClient = WebClientMaterialCache(
         pages: pages ?? livePages, facts: facts,
         onSessionExpired: expire, onSessionIdentity: updateIdentity)
-      self.webClient = webClient
-      let transactions = BrowserMaterialCache(
-        generator: LiveTransactionGenerator(pages: webClient, facts: facts))
-      self.transactions = transactions
-      let verifyLive: @Sendable (AccountRef, BrowserProfile, String) async throws -> String? = {
-        [livePages, transactions] owner, profile, bearer in
-        try await livePages.verifyAccountSession(
-          owner: owner, profile: profile, bearer: bearer, transactions: transactions)
+      makeRequests = { transactions, credentialRecovery in
+        LiveRequestContext(
+          service: service, pipeline: pipeline, challenges: challengeCoordinator,
+          webClient: webClient, transactions: transactions, credentialRecovery: credentialRecovery)
       }
-      sessionVerifier = pages == nil ? verifyLive : nil
-      let credentialRecovery =
-        configuration.backend.mode.isLive
-        ? SessionCredentialRecovery(service: service, webClient: webClient) : nil
-      requests = LiveRequestContext(
-        service: service, pipeline: pipeline,
-        challenges: challenges.coordinator, webClient: webClient, transactions: transactions,
-        credentialRecovery: credentialRecovery)
     #endif
+    self.webClient = webClient
+    let transactions = BrowserMaterialCache(
+      generator: LiveTransactionGenerator(pages: webClient, facts: facts))
+    self.transactions = transactions
+    let verifyLive: @Sendable (AccountRef, BrowserProfile, String) async throws -> String? = {
+      [livePages, transactions] owner, profile, bearer in
+      try await livePages.verifyAccountSession(
+        owner: owner, profile: profile, bearer: bearer, transactions: transactions)
+    }
+    sessionVerifier = pages == nil ? verifyLive : nil
+    let credentialRecovery =
+      configuration.backend.mode.isLive
+      ? SessionCredentialRecovery(service: service, webClient: webClient) : nil
+    requests = makeRequests(transactions, credentialRecovery)
     plainRequests = requests.usingMaterial(webClient: webClient, transactions: nil)
     pollRequests = requests.usingMaterial(
       webClient: configuration.backend.mode.isLive ? webClient : nil, transactions: nil)

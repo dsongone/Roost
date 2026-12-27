@@ -11,7 +11,6 @@
     let service: AccountService
     let features: any ReadingFeaturesProviding
     @Bindable var navigation: SceneNavigation
-    let synthetic: Bool
     @Binding var managingAccounts: Bool
     let sessionRecovery: SessionRecoveryPrompt?
     let allowsShareImport: Bool
@@ -21,15 +20,6 @@
     @Environment(\.displayScale) var displayScale
     @Environment(\.dynamicTypeSize) var dynamicType
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    #if DEBUG
-      @Environment(\.readingDiagnostics.debugProbeSink) var debugProbeSink
-
-      func attachPlaybackObservation() {
-        inlinePlayback.debugProbeSink = debugProbeSink
-      }
-    #else
-      func attachPlaybackObservation() {}
-    #endif
     @State var router = ShellRouter()
     /// The New post buttons the post editor grows out of (`ComposeButtonZoom`).
     @Namespace var composeNamespace
@@ -66,14 +56,13 @@
     }
     package init(
       account: AccountRef, service: AccountService, features: any ReadingFeaturesProviding,
-      navigation: SceneNavigation, synthetic: Bool, managingAccounts: Binding<Bool>,
+      navigation: SceneNavigation, managingAccounts: Binding<Bool>,
       sessionRecovery: SessionRecoveryPrompt? = nil, allowsShareImport: Bool = true
     ) {
       self.account = account
       self.service = service
       self.features = features
       self.navigation = navigation
-      self.synthetic = synthetic
       _managingAccounts = managingAccounts
       self.sessionRecovery = sessionRecovery
       self.allowsShareImport = allowsShareImport

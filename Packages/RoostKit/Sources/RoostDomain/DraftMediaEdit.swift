@@ -46,7 +46,7 @@ public struct MediaEditTime: Sendable, Equatable, Codable {
     self.timescale = timescale
   }
   public var seconds: Double { Double(value) / Double(timescale) }
-  public var isValid: Bool { value >= 0 && timescale > 0 && seconds.isFinite && seconds <= 600 }
+  public var isValid: Bool { value >= 0 && timescale > 0 && seconds <= 600 }
 }
 
 public struct MediaVideoTrim: Sendable, Equatable, Codable {

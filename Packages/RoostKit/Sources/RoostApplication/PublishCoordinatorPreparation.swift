@@ -53,7 +53,7 @@ extension PublishCoordinator {
   func validateMediaDraft(_ draft: Draft, owner: AccountRef, threadRun: ThreadRunGrant?)
     async throws
   {
-    var current = draft
+    let current = draft
     let policy = threadRun == nil ? mediaPolicy : threadMediaPolicy
     let plan = PublicationPlan.evaluate(
       draft: current, isThreadItem: threadRun != nil,
@@ -119,7 +119,7 @@ extension PublishCoordinator {
         guard !plan.issues.contains(.invalidRemoteGif),
           !plan.issues.contains(.altTextTooLong),
           let attachment = current.remoteGif,
-          let gif = attachment.remoteGif,
+          attachment.remoteGif != nil,
           let description = PhotoAltText.normalized(attachment.altText),
           PhotoAltText.remaining(description) >= 0,
           attachment.sensitiveWarnings.isEmpty
@@ -139,11 +139,6 @@ extension PublishCoordinator {
               videoSource: nil),
             owner: owner)
           try await sourceGifs?.validateSourceGif(owner: owner)
-          if let upload = current.attachments.first?.upload,
-            upload.gifOrigin?.assetID != gif.assetID
-          {
-            current.attachments[0].upload = nil
-          }
         } catch {
           throw PublishFailure(
             stage: .preparing, draft: current, cause: PublishFailure.classify(error))
@@ -250,7 +245,7 @@ extension PublishCoordinator {
       }
       try await publisher.validate(.poll, owner: owner)
       try Task.checkCancellation()
-      let card = try await pollCards.creator.createCard(input, owner: owner)
+      let card = try await pollCards.creator.createCard(input, owner: owner, onDispatched: {})
       try Task.checkCancellation()
       guard card.owner == owner, card.input == input else { throw PublishingError.unavailable }
       return card

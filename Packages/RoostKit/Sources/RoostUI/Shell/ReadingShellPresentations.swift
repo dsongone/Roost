@@ -52,38 +52,18 @@
       let scenePhase = self.scenePhase
       return ShellActions.Handlers(
         compose: { target, context in
-          let publishing = features.availability.canPublish ? features.publishing.coordinator : nil
           let presentation = ComposerPresentation(
-            model: ComposerModel(
-              owner: account, draft: Draft(owner: account.id, target: target, text: ""),
-              context: context, drafts: features.drafts.store,
-              attachments: features.drafts.attachments,
-              publishing: publishing, mentionSource: features.reading.reader,
-              typeaheadSource: features.reading.typeahead,
-              gifSource: features.reading.gifs,
-              communitySource: features.publishing.community,
-              communityReader: features.reading.reader,
-              threadMediaPolicy: features.availability.threadMediaPolicy,
-              uploads: features.availability.uploads))
+            model: Self.makeComposer(
+              Draft(owner: account.id, target: target, text: ""), owner: account,
+              features: features, context: context))
           if case .reply = target { presentation.choosingReply = true }
           router.composing = presentation
         },
         composeVideo: { source, context in
-          let publishing = features.availability.canPublish ? features.publishing.coordinator : nil
           router.composing = ComposerPresentation(
-            model: ComposerModel(
-              owner: account,
-              draft: Draft(
-                owner: account.id, target: .newPost, text: "", videoSource: source),
-              context: context, drafts: features.drafts.store,
-              attachments: features.drafts.attachments,
-              publishing: publishing, mentionSource: features.reading.reader,
-              typeaheadSource: features.reading.typeahead,
-              gifSource: features.reading.gifs,
-              communitySource: features.publishing.community,
-              communityReader: features.reading.reader,
-              threadMediaPolicy: features.availability.threadMediaPolicy,
-              uploads: features.availability.uploads))
+            model: Self.makeComposer(
+              Draft(owner: account.id, target: .newPost, text: "", videoSource: source),
+              owner: account, features: features, context: context))
         },
         exportPost: { post, translation in
           guard post.owner == account,
@@ -207,7 +187,6 @@
         content
         .environment(\.timelineOverlayPresented, !readingUncovered)
         .modifier(NetworkPathEnvironmentModifier(network: features.reading.network))
-        .onAppear { attachPlaybackObservation() }
         .modifier(PostWindowLauncher(service: service))
         .modifier(
           ActionConfirmationPresenter(
@@ -609,17 +588,25 @@
       }
     }
 
-    func makeComposer(_ draft: Draft, owner: AccountRef, context: ComposeContext? = nil)
-      -> ComposerModel
-    {
+    static func makeComposer(
+      _ draft: Draft, owner: AccountRef, features: any ReadingFeaturesProviding,
+      context: ComposeContext? = nil
+    ) -> ComposerModel {
       ComposerModel(
         owner: owner, draft: draft, context: context, drafts: features.drafts.store,
-        attachments: features.drafts.attachments, publishing: publishing,
+        attachments: features.drafts.attachments,
+        publishing: features.availability.canPublish ? features.publishing.coordinator : nil,
         mentionSource: features.reading.reader, typeaheadSource: features.reading.typeahead,
         gifSource: features.reading.gifs, communitySource: features.publishing.community,
         communityReader: features.reading.reader,
         threadMediaPolicy: features.availability.threadMediaPolicy,
         uploads: features.availability.uploads)
+    }
+
+    func makeComposer(_ draft: Draft, owner: AccountRef, context: ComposeContext? = nil)
+      -> ComposerModel
+    {
+      Self.makeComposer(draft, owner: owner, features: features, context: context)
     }
   }
 

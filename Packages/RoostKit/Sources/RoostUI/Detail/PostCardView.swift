@@ -1,7 +1,6 @@
 import Foundation
 import RoostDomain
 import RoostIdentity
-import RoostLinks
 import RoostMedia
 import RoostText
 import SwiftUI
@@ -26,13 +25,8 @@ struct PostCardView: View {
   @Environment(\.readingServices.mediaLayout) private var mediaLayout
   @Environment(\.readingServices.audioSpaceCoordinator) private var audioSpaces
 
-  // Revalidate persisted URLs at the presentation boundary as well as in the wire adapter.
-  nonisolated static func destination(_ card: PostCard) -> URL? {
-    SafeTextURL.parse(card.url.absoluteString)
-  }
-
   var body: some View {
-    if card.kind == .poll, let poll = card.poll, let url = Self.destination(card) {
+    if card.kind == .poll, let poll = card.poll, let url = PostCardGeometry.visibleLinkURL(card) {
       PostPollView(
         poll: poll, destination: url, owner: owner, images: images,
         environment: environment, availableWidth: availableWidth,
@@ -231,20 +225,17 @@ struct PostCardView: View {
   private func coverImage(_ image: PostCard.Image) -> some View {
     let resource = try? ImageVariantResolver.resolve(image.url)
     let imageAspect = aspect(of: image, resource: resource)
-    let fits = Self.coverFills(aspect: imageAspect, width: availableWidth)
+    let fits = PostCardGeometry.coverFills(aspect: imageAspect, width: availableWidth)
     return preview(
       image, resource: resource, dimension: availableWidth, mode: fits ? .fill : .fit
     )
     .frame(maxWidth: .infinity)
-    .frame(height: imageHeight(aspect: imageAspect))
+    .frame(
+      height: PostCardGeometry.coverHeight(aspect: imageAspect, availableWidth: availableWidth)
+    )
     // A cover shown whole sits on the placeholder fill where it leaves the frame empty.
     .background(fits ? AnyShapeStyle(.clear) : AnyShapeStyle(ReadingStyle.placeholderFill))
     .clipped()
-  }
-
-  /// Whether filling the cover's frame keeps the whole image, within a few percent.
-  nonisolated static func coverFills(aspect: CGFloat, width: CGFloat) -> Bool {
-    PostCardGeometry.coverFills(aspect: aspect, width: width)
   }
 
   @ViewBuilder private func preview(
@@ -273,9 +264,5 @@ struct PostCardView: View {
   private func aspect(of image: PostCard.Image, resource: RoostMedia.ImageResource?) -> CGFloat {
     let locked = resource.flatMap { mediaLayout?.aspectRatio(for: $0.identity, account: owner.id) }
     return PostCardGeometry.resolvedAspect(image: image, lockedAspect: locked)
-  }
-
-  private func imageHeight(aspect: CGFloat) -> CGFloat {
-    PostCardGeometry.coverHeight(aspect: aspect, availableWidth: availableWidth)
   }
 }

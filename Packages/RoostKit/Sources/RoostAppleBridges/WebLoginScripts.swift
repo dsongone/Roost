@@ -1,8 +1,5 @@
 import Foundation
-
-#if canImport(WebKit)
-  public import WebKit
-#endif
+public import WebKit
 
 /// Native feedback messages emitted by the embedded sign-in page helpers.
 public nonisolated enum WebLoginFeedbackMessage: Sendable, Equatable {
@@ -199,27 +196,25 @@ public nonisolated enum WebLoginScripts {
     })();
     """
 
-  #if canImport(WebKit)
-    @MainActor public static func install(
-      on controller: WKUserContentController, includeLandingGuard: Bool
-    ) {
+  @MainActor public static func install(
+    on controller: WKUserContentController, includeLandingGuard: Bool
+  ) {
+    controller.addUserScript(
+      WKUserScript(
+        source: compositionProtection, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    controller.addUserScript(
+      WKUserScript(
+        source: verificationFeedback, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    if includeLandingGuard {
       controller.addUserScript(
         WKUserScript(
-          source: compositionProtection, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-      controller.addUserScript(
-        WKUserScript(
-          source: verificationFeedback, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-      if includeLandingGuard {
-        controller.addUserScript(
-          WKUserScript(
-            source: landingGuard, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      }
-      controller.addUserScript(
-        WKUserScript(
-          source: focusVisibility, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
-      controller.addUserScript(
-        WKUserScript(
-          source: keyboardPreference, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+          source: landingGuard, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-  #endif
+    controller.addUserScript(
+      WKUserScript(
+        source: focusVisibility, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+    controller.addUserScript(
+      WKUserScript(
+        source: keyboardPreference, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+  }
 }

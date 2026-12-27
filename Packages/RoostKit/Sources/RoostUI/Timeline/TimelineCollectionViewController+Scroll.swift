@@ -660,7 +660,6 @@
     func resetStateForNewPage() {
       dismissPresentedGallery(animated: false)
       pendingGalleryAfterTransition = false
-      lastResolvedDismissZoom = nil
       inlinePlaybackCoordinator.stopAll()
       imagePrefetcher.cancelAll()
       translationPrefetcher.cancel()

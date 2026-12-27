@@ -68,9 +68,6 @@ public actor UnsentCoordinator {
   public func read(_ kind: UnsentKind, owner: AccountRef) async throws -> [UnsentPost] {
     try await service.list(kind, owner: owner)
   }
-  public func restore(owner: AccountRef) async throws -> [UnsentTaskSnapshot] {
-    try await restore(owner: owner, matching: drafts).tasks
-  }
 
   /// Restores pending journals and returns the read drafts only when no reconciliation ran and
   /// `store` is provably the same `DraftStore` persistence actor for `owner`.
@@ -103,7 +100,7 @@ public actor UnsentCoordinator {
   public func perform(
     _ draft: Draft, operation: UnsentOperation, content: UnsentContent,
     expected: [UnsentPost] = [], baseline: [UnsentPost]? = nil, auxiliary: Bool = false,
-    owner: AccountRef, progress: (@Sendable () async throws -> Void)? = nil
+    owner: AccountRef
   ) async throws -> UnsentTaskSnapshot {
     guard draft.owner == owner.id, draft.revision != nil, draft.threadID == nil,
       !running.contains(draft.id)
@@ -128,7 +125,6 @@ public actor UnsentCoordinator {
             auxiliary: auxiliary, targets: expected)
           let saved = try await journal.begin(receipt, draft: draft, owner: owner)
           claim.withLock { $0 = saved }
-          try await progress?()
           try Task.checkCancellation()
         }, onDispatched: { dispatched.withLock { $0 = true } })
       guard dispatched.withLock({ $0 }) else { throw UnsentError.unconfirmed }

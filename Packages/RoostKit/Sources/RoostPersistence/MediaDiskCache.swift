@@ -49,7 +49,6 @@ struct MediaCacheConfiguration: Sendable {
   let cacheRoot: URL
   let policy: MediaCachePolicy
   let files: MediaCacheFiles
-  let beforeIndexCommit: @Sendable () throws -> Void
 }
 
 /// Content-addressed APFS media cache indexed by `roost-cache.sqlite` (`media_blob` / `media_entry`).
@@ -63,13 +62,11 @@ public struct MediaDiskCache: MediaByteCaching {
     clock: @escaping @Sendable () -> Date = { Date() }
   ) throws {
     try self.init(
-      persistence: persistence, root: root, policy: policy, writer: AtomicCacheFile(), clock: clock,
-      beforeIndexCommit: {})
+      persistence: persistence, root: root, policy: policy, writer: AtomicCacheFile(), clock: clock)
   }
   init(
     persistence: PersistenceActor, root: URL, policy: MediaCachePolicy = .standard,
-    writer: AtomicCacheFile = AtomicCacheFile(), clock: @escaping @Sendable () -> Date = { Date() },
-    beforeIndexCommit: @escaping @Sendable () throws -> Void
+    writer: AtomicCacheFile = AtomicCacheFile(), clock: @escaping @Sendable () -> Date = { Date() }
   ) throws {
     try policy.validate()
     let standardized = root.standardizedFileURL
@@ -77,8 +74,7 @@ public struct MediaDiskCache: MediaByteCaching {
     self.worker = MediaIndexActor.shared(root: standardized)
     self.configuration = MediaCacheConfiguration(
       cacheRoot: standardized, policy: policy,
-      files: MediaCacheFiles(root: standardized, writer: writer),
-      beforeIndexCommit: beforeIndexCommit)
+      files: MediaCacheFiles(root: standardized, writer: writer))
     self.clock = clock
   }
   /// Drains any in-flight `storeMedia` writes on `MediaIndexActor`, then stages and removes

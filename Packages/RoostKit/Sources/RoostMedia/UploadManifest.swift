@@ -106,6 +106,4 @@ public protocol UploadManifestStoring: Sendable {
   func remove(task: UUID, owner: AccountRef) async throws
   /// Atomically remove only a complete record that confirms this durably consumed result.
   func acknowledge(_ result: UploadResult) async throws
-  /// Uploads and unacknowledged successful receipts of `owner`, oldest first.
-  func manifests(owner: AccountRef) async throws -> [UploadManifest]
 }

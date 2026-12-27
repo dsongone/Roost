@@ -60,20 +60,9 @@ public struct TimelinePageView: View {
     /// Tells Home which of its kept timelines is showing, for the reading position it keeps.
     var homeActiveListBridge: HomeActiveListBridge?
   #endif
-  /// The page's own action, after the post types in its title menu.
-  var titleMenuActionItem: TimelineTitleMenuAction?
   var showsLoadedSearch = true
   var loadedContentOnly = false
   var ownsNavigationChrome = true
-  #if DEBUG
-    @Environment(\.readingDiagnostics.debugProbeSink) var debugProbeSink
-
-    func recordTimelineStackDepth(_ label: String) {
-      debugProbeSink.recordViewStackDepth(label)
-    }
-  #else
-    func recordTimelineStackDepth(_ label: String) {}
-  #endif
   var mediaGrid = false
   var profilePostSort = ProfileTimelineSort.latest
   var createList: (() -> Void)?
@@ -206,11 +195,6 @@ public struct TimelinePageView: View {
       return page
     }
   #endif
-  func titleMenuAction(_ action: TimelineTitleMenuAction) -> Self {
-    var page = self
-    page.titleMenuActionItem = action
-    return page
-  }
   func profileMediaGrid(_ enabled: Bool) -> Self {
     var page = self
     page.mediaGrid = enabled
@@ -358,15 +342,7 @@ public struct TimelinePageView: View {
       }
       if ownsNavigationChrome {
         inset.toolbarTitleMenu {
-          Group {
-            TimelineTypeFilterMenuContent(query: query, account: account)
-            if let titleMenuActionItem {
-              Divider()
-              Button(
-                titleMenuActionItem.title, systemImage: titleMenuActionItem.systemImage,
-                action: titleMenuActionItem.perform)
-            }
-          }.menuItemColors()
+          TimelineTypeFilterMenuContent(query: query, account: account).menuItemColors()
         }
       } else {
         inset

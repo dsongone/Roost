@@ -15,7 +15,6 @@ struct ListHeaderView: View {
   @Environment(\.socialActions.listAppearance) private var appearance
   @Environment(\.socialActions.listManagement) private var management
   @Environment(\.socialActions.pinning) private var pinning
-  @Environment(\.openRoute) private var openRoute
   @Environment(\.readingDisplay.typography) private var typography
   @State private var editing = false
   private struct AppearanceInput: Hashable {
@@ -43,7 +42,7 @@ struct ListHeaderView: View {
           name: list.name, symbol: list.isPrivate == true ? "lock.fill" : nil,
           identifier: "list-name")
         if let owner = list.ownerUsername {
-          routeLink(.user(.username(owner))) {
+          RouteLink(.user(.username(owner))) {
             Text("@\(owner)").font(.subheadline).foregroundStyle(.secondary)
               .overhangingTarget()
           }
@@ -132,16 +131,6 @@ struct ListHeaderView: View {
         Divider()
         ListAppearanceActions(listID: list.id, owner: owner)
       }
-    }
-  }
-
-  @ViewBuilder private func routeLink<Label: View>(
-    _ route: AppRoute, @ViewBuilder label: () -> Label
-  ) -> some View {
-    if let openRoute {
-      Button(action: { openRoute.open(route) }, label: label)
-    } else {
-      NavigationLink(value: route, label: label)
     }
   }
 }

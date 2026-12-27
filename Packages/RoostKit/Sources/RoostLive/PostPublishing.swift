@@ -139,14 +139,7 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
     let (profile, browser) = try await configured(owner) {
       $0.createPhotoVideo(browser: $1, target: target, mediaCount: media.count)
     }
-    var values: [String: JSONValue] = [
-      "tweet_text": .string(text),
-      "media": .object([
-        "media_entities": .array(
-          media.map { .object(["media_id": .string($0.id), "tagged_users": .array([])]) }),
-        "possibly_sensitive": .bool(false),
-      ]),
-    ]
+    var values = Self.mediaPostValues(text: text, mediaIDs: media.map(\.id))
     switch target {
     case .newPost: break
     case .reply(let post):
@@ -173,6 +166,17 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
     ) { data in
       try Self.confirmPhotoVideoAcknowledgement(data)
     }
+  }
+
+  private static func mediaPostValues(text: String, mediaIDs: [String]) -> [String: JSONValue] {
+    [
+      "tweet_text": .string(text),
+      "media": .object([
+        "media_entities": .array(
+          mediaIDs.map { .object(["media_id": .string($0), "tagged_users": .array([])]) }),
+        "possibly_sensitive": .bool(false),
+      ]),
+    ]
   }
 
   static func optionValues(_ options: DraftPostOptions) -> [String: JSONValue] {
@@ -231,16 +235,7 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
       throw PublishingError.unavailable
     }
     // The two observed forms: no media, or uploaded photos without tags or a sensitive flag.
-    var values: [String: JSONValue] = [
-      "tweet_text": .string(text),
-      "media": .object([
-        "media_entities": .array(
-          mediaIDs.map {
-            .object(["media_id": .string($0), "tagged_users": .array([])])
-          }),
-        "possibly_sensitive": .bool(false),
-      ]),
-    ]
+    var values = Self.mediaPostValues(text: text, mediaIDs: mediaIDs)
     values.merge(Self.optionValues(options)) { _, new in new }
     switch target {
     case .newPost: break
@@ -307,15 +302,7 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
       PostLength.remaining(text) >= 0,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !mediaIDs.isEmpty
     else { throw PublishingError.unavailable }
-    var values: [String: JSONValue] = [
-      "tweet_text": .string(text),
-      "media": .object([
-        "media_entities": .array(
-          mediaIDs.map {
-            .object(["media_id": .string($0), "tagged_users": .array([])])
-          }), "possibly_sensitive": .bool(false),
-      ]),
-    ]
+    var values = Self.mediaPostValues(text: text, mediaIDs: mediaIDs)
     values.merge(Self.optionValues(options)) { _, new in new }
     switch target {
     case .newPost: break
@@ -383,15 +370,7 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
       guard parent?.confirmation.post == post else { throw PublishingError.unavailable }
     case .quote, .community: throw PublishingError.unavailable
     }
-    var values: [String: JSONValue] = [
-      "tweet_text": .string(text),
-      "media": .object([
-        "media_entities": .array(
-          media.map {
-            .object(["media_id": .string($0.id), "tagged_users": .array([])])
-          }), "possibly_sensitive": .bool(false),
-      ]),
-    ]
+    var values = Self.mediaPostValues(text: text, mediaIDs: media.map(\.id))
     if case .reply(let post) = target {
       values["reply"] = .object([
         "in_reply_to_tweet_id": .string(post.postID), "exclude_reply_user_ids": .array([]),

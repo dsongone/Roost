@@ -33,6 +33,7 @@ struct XClientTransactionTests {
         (0..<11).map { column in String((frame * 100 + row * 10 + column * 3 + frameOffset) % 256) }
           .joined(separator: " ")
       }
+      // Nine leading characters are dropped; the "C"-separated rows follow.
       return "M0,0,0,0," + rows.joined(separator: "C")
     }
     func svg(_ index: Int) -> String {
@@ -230,23 +231,8 @@ struct XClientTransactionTests {
   @Test func materialParsesThenComputesConsistently() throws {
     // Encode the reference's own key, frames and indices into a page and script, then confirm
     // that parsing and computing reproduces the golden animation key end to end.
-    func d(_ frame: Int) -> String {
-      let rows = (0..<16).map { row in
-        (0..<11).map { column in String((frame * 100 + row * 10 + column * 3) % 256) }
-          .joined(separator: " ")
-      }
-      // Nine leading characters are dropped; the "C"-separated rows follow.
-      return "M0,0,0,0," + rows.joined(separator: "C")
-    }
-    func svg(_ index: Int) -> String {
-      "<svg id=\"loading-x-anim-\(index)\"><path d=\"M0,0\"></path>"
-        + "<path d=\"\(d(index))\"></path></svg>"
-    }
-    let key = Data(Self.key)
-    let html =
-      "<meta name=\"twitter-site-verification\" content=\"\(key.base64EncodedString())\" />"
-      + (0..<4).map(svg).joined()
-    let script = "(z[5],16)(z[12],16)(z[7],16)(z[3],16)"
+    let html = Self.page()
+    let script = Self.script
     let material = try XClientTransaction.material(homeHTML: html, ondemandScript: script)
     #expect(material.key == Self.key)
     let frames = try XClientTransaction.parseFrames(homeHTML: html)

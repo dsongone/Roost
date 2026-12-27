@@ -12,7 +12,6 @@ public struct PostAppearance: Sendable, Equatable, Hashable {
   public let context: Context
   public let ancestors: [PostIdentity]
   public let unavailable: Bool
-  public var postID: String { post.postID }
   public init(
     post: PostIdentity, original: PostIdentity? = nil, occurrence: OccurrenceIdentity? = nil,
     context: Context = .entity, ancestors: [PostIdentity] = [], unavailable: Bool = false

@@ -206,13 +206,12 @@ enum AutomaticResolution {
 
   static func resolve(
     _ row: some TranslationLanguageSource, owner: AccountRef, skipped: TranslationSkipLanguages?,
-    translation: PostTranslationModel?, sourceLanguage: (() -> String?)?, mayDetect: Bool
+    translation: PostTranslationModel?, mayDetect: Bool
   ) -> Self {
     guard let skipped, !skipped.codes.isEmpty else { return .enabled }
     func decision(_ code: String?) -> Self {
       skipped.shouldSkip(sourceLanguage: code) ? .disabled : .enabled
     }
-    if let sourceLanguage { return decision(sourceLanguage()) }
     if case .resolved(let language) = row.knownOrCachedSourceLanguage {
       return decision(language)
     }

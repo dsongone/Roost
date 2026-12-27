@@ -154,7 +154,7 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
               DraftRow(
                 text: draft.unsent?.content.text ?? draft.text,
                 placeholder: copyPlaceholder(draft), details: [], date: draft.updatedAt
-              )
+              ) { EmptyView() }
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier(
@@ -446,21 +446,19 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
     /// line.
     private var editorContent: some View {
       VStack(alignment: .leading, spacing: ReadingLayout(display.density).moduleSpacing) {
-        if content.thread != nil {
+        if let parts = content.thread {
           VStack(alignment: .leading, spacing: 0) {
             ComposerThreadColumn(owner: model.owner) { rootText }
               .accessibilityElement(children: .contain)
               .accessibilityLabel(Text("Part \(1)"))
-            if let parts = content.thread {
-              UnsentThreadSection(
-                content: $content, partIDs: $threadPartIDs, parts: parts, owner: model.owner,
-                editable: editable
-              ) { partID, focused in
-                if focused {
-                  focusedThreadPart = partID
-                } else if focusedThreadPart == partID {
-                  focusedThreadPart = nil
-                }
+            UnsentThreadSection(
+              content: $content, partIDs: $threadPartIDs, parts: parts, owner: model.owner,
+              editable: editable
+            ) { partID, focused in
+              if focused {
+                focusedThreadPart = partID
+              } else if focusedThreadPart == partID {
+                focusedThreadPart = nil
               }
             }
           }

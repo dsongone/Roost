@@ -35,17 +35,10 @@ public protocol MutedKeywordManaging: Sendable {
   func resolve(candidateID: String?, owner: AccountRef) async throws
 }
 
-public nonisolated protocol SensitiveMediaSettingsReading: Sendable {
+public nonisolated protocol SensitiveMediaSettingsChanging: Sendable {
   func read(owner: AccountRef) async throws -> SensitiveMediaSettings
-}
-
-public protocol SensitiveMediaSettingsChanging: SensitiveMediaSettingsReading {
   func change(_ enabled: Bool, owner: AccountRef) async -> PostActionResult<SensitiveMediaSettings>
   func pending(owner: AccountRef) async throws -> SensitiveSettingsAttempt?
-}
-
-extension SensitiveMediaSettingsChanging {
-  public func pending(owner: AccountRef) async throws -> SensitiveSettingsAttempt? { nil }
 }
 
 public nonisolated protocol AppUpdateChecking: Sendable {
@@ -117,20 +110,5 @@ public nonisolated struct CacheStorageUsage: Sendable, Equatable {
     guard !first.overflow else { return nil }
     let second = first.partialValue.addingReportingOverflow(translationsBytes)
     return second.overflow ? nil : second.partialValue
-  }
-}
-
-/// What one maintenance pass removed. Each cache keeps its own interval; one that ran recently
-/// reports itself skipped.
-public nonisolated struct CacheMaintenanceReport: Sendable, Equatable {
-  public let timelineFiles: Int?
-  public let mediaEntries: Int?
-  public let seenOccurrences: Int
-  public let failures: Int
-  public init(timelineFiles: Int?, mediaEntries: Int?, seenOccurrences: Int, failures: Int) {
-    self.timelineFiles = timelineFiles
-    self.mediaEntries = mediaEntries
-    self.seenOccurrences = seenOccurrences
-    self.failures = failures
   }
 }

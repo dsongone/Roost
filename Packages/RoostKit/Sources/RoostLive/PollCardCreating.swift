@@ -115,11 +115,6 @@ public struct LivePollCardCreator: ChoiceImagePollCardCreating {
     try Task.checkCancellation()
   }
 
-  public func createCard(_ input: PollCardInput, owner: AccountRef) async throws -> CreatedPollCard
-  {
-    try await createCard(input, owner: owner, onDispatched: {})
-  }
-
   public func createCard(
     _ input: PollCardInput, owner: AccountRef, onDispatched: @escaping @Sendable () -> Void
   ) async throws -> CreatedPollCard {

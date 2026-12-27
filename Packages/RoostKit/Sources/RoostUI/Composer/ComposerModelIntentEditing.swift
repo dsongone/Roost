@@ -70,14 +70,6 @@ extension ComposerModel {
     return true
   }
 
-  public func removeRemoteGif() {
-    guard !mediaIntentLocked, !handedOffToThread, postState != .posting,
-      let gif = attachments.first(where: { $0.isRemote })
-    else { return }
-    attachments.removeAll { $0.id == gif.id }
-    edited = true
-  }
-
   public var gifAltText: String? {
     attachments.first { $0.isRemote }?.altText
   }
@@ -104,22 +96,6 @@ extension ComposerModel {
     guard attachments[index].altText != next else { return }
     attachments[index].altText = next
     edited = true
-  }
-
-  /// True when this draft can carry another post's video: a new post with no media, poll,
-  /// tags or GIF, and no declaration the observation did not cover.
-  public var canAttachVideoSource: Bool {
-    target == .newPost && !isThreadItem && poll == nil && attachments.isEmpty
-      && options.isDefault && !mediaIntentLocked && !editingMedia && !handedOffToThread
-      && postState != .posting
-      && !importing && !selectingAttachments && !checkingPublication && saveState != .saving
-  }
-
-  @discardableResult public func attachVideoSource(_ source: DraftVideoSource) -> Bool {
-    guard canAttachVideoSource else { return false }
-    videoSource = source
-    edited = true
-    return true
   }
 
   public func removeVideoSource() {

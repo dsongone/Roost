@@ -348,12 +348,6 @@ func mediaSaveMessage(_ state: MediaSaveBatch.State) -> String {
   case .failed(.invalidFile):
     String(localized: "The downloaded file isn't a valid photo or video.")
   case .failed(.saveFailed): String(localized: "Couldn't save to Photos. Try again.")
-  case .failed(.downloadNotAllowed):
-    String(localized: "X does not allow downloading this video.")
-  case .failed(.downloadPermissionMissing):
-    String(localized: "X did not provide this video's download permission.")
-  case .failed(.downloadPermissionReadFailed):
-    String(localized: "Could not check this video's download permission. Try again.")
   case .failed(.visibilityUnknown):
     String(localized: "X did not confirm this post is visible. Try again.")
   case .failed(.visibilityReadFailed):

@@ -208,7 +208,6 @@ public actor SessionRegistry {
     if activeAccount != registration.id {
       guard selectionRevision < UInt64.max else { throw .generationExhausted }
     }
-    accounts[registration.id]?.cancel()
     windowAccounts = windowAccounts.filter { $0.value != registration.id }
     var runtime = AccountRuntime(registration: registration, reference: reference)
     runtime.credentials[.xWeb] = CredentialRef(

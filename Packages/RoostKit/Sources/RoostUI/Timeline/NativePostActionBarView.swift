@@ -338,7 +338,6 @@
       let actions = PostActionBar.resolveActions(
         for: post,
         arrangement: arrangement,
-        showsReply: true,
         canCompose: compose != nil,
         canInteract: canInteract,
         countForAction: { action in
@@ -383,22 +382,6 @@
           size = replyItem.measuredSize()
           usesBounded = false
 
-        case .replyCount(let count):
-          counts.append(count)
-          replyItem.configure(
-            symbol: "bubble.left",
-            visibleCount: visibleCount(count, short: false),
-            spokenCount: spokenCount(count),
-            alignment: alignment,
-            identifier: nil,
-            accessibilityLabel: nil,
-            interactive: false,
-            isRTL: isRTL,
-            onTap: nil)
-          view = replyItem
-          size = replyItem.measuredSize()
-          usesBounded = false
-
         case .interactive(let action, let count):
           counts.append(count)
           let control = boundedControl(for: action)
@@ -416,37 +399,27 @@
           size = control.intrinsicContentSize
           usesBounded = true
 
-        case .countOnly(let action, let count):
+        case .replyCount(let count), .countOnly(_, let count), .views(let count):
           counts.append(count)
-          let item = countOnlyItem(for: action)
+          let item = plainItem(for: resolved)
+          let symbol: String =
+            switch resolved {
+            case .replyCount: "bubble.left"
+            case .countOnly(let action, _): PostActionBar.systemImage(for: action)
+            default: "chart.bar"
+            }
           item.configure(
-            symbol: PostActionBar.systemImage(for: action),
+            symbol: symbol,
             visibleCount: visibleCount(count, short: false),
             spokenCount: spokenCount(count),
             alignment: alignment,
-            identifier: nil,
-            accessibilityLabel: nil,
+            identifier: resolved.id == .views ? "post-views" : nil,
+            accessibilityLabel: resolved.id == .views ? timelinePostActionTitle(.views) : nil,
             interactive: false,
             isRTL: isRTL,
             onTap: nil)
           view = item
           size = item.measuredSize()
-          usesBounded = false
-
-        case .views(let count):
-          counts.append(count)
-          viewsItem.configure(
-            symbol: "chart.bar",
-            visibleCount: visibleCount(count, short: false),
-            spokenCount: spokenCount(count),
-            alignment: alignment,
-            identifier: "post-views",
-            accessibilityLabel: timelinePostActionTitle(.views),
-            interactive: false,
-            isRTL: isRTL,
-            onTap: nil)
-          view = viewsItem
-          size = viewsItem.measuredSize()
           usesBounded = false
 
         case .share(let url):
@@ -516,9 +489,9 @@
       return measurements
     }
 
-    /// Updates ONLY interactive `BoundedPostControl` states in place (called from `updateProperties`
+    /// Updates interactive controls and plain count items in place (called from `updateProperties`
     /// when `PostInteractionsModel` mutates) without rebuilding the row or restarting media.
-    /// Returns `true` if any button's intrinsic width changed enough to require relayout.
+    /// Returns `true` if any item's measured size changed enough to require relayout.
     @discardableResult
     func updateInteractiveStatesOnly(
       post: PostRowModel,

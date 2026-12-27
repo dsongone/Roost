@@ -25,10 +25,7 @@ struct QuoteTranslationSnapshot: Equatable {
     reply: Bool = false,
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
-    translation: PostTranslationModel,
-    preferredLocalization: () -> String? = { Bundle.main.preferredLocalizations.first },
-    sourceLanguage: (() -> String?)? = nil,
-    renderTranslation: ((RoostDomain.Translation, TextDocument?) -> AttributedString)? = nil
+    translation: PostTranslationModel
   ) -> QuoteTranslationSnapshot {
     let config = translationSettings?.configuration ?? .default
     let service = translation.manualChoice ? config.manual : config.automatic
@@ -42,7 +39,7 @@ struct QuoteTranslationSnapshot: Equatable {
       displayMode: allowsAutomatic ? displayMode : .original,
       isUsingCloudTranslation: isUsingCloud, preferences: preferences,
       translationSettings: translationSettings, translation: translation,
-      sourceLanguage: sourceLanguage, allowPendingDetection: true)
+      allowPendingDetection: true)
     let effectiveAutomatic = automaticResolution.isEnabled
     let showsTranslation =
       !previewOnly && !history
@@ -52,10 +49,13 @@ struct QuoteTranslationSnapshot: Equatable {
       translation.hasRequest || (canTranslate && effectiveAutomatic)
     let request: PostTranslationRequest? =
       if wanted, let id = quote.id, let revision = quote.textRevision {
-        Self.makeRequest(
-          quote: quote, owner: owner, id: id, revision: revision,
+        PostTranslationSnapshot.makeRequest(
+          owner: owner, id: id, revision: revision,
           service: service, reply: reply, preferences: preferences,
-          translationSettings: translationSettings, preferredLocalization: preferredLocalization)
+          translationSettings: translationSettings
+        ) {
+          quote.text.map { String($0.characters) }
+        }
       } else {
         nil
       }
@@ -81,12 +81,8 @@ struct QuoteTranslationSnapshot: Equatable {
         case .idle, .translated: shownTranslation != nil || canTranslate
         }
       }
-    let translatedBody: ReadingBody? = shownTranslation.map { shown in
-      if let renderTranslation {
-        return translation.renderedBody(
-          for: shown, original: quote.textDocument, render: renderTranslation)
-      }
-      return translation.renderedBody(for: shown, original: quote.textDocument)
+    let translatedBody: ReadingBody? = shownTranslation.map {
+      translation.renderedBody(for: $0, original: quote.textDocument)
     }
     let displayedBody: ReadingBody? =
       if let original = quote.text {
@@ -122,9 +118,7 @@ struct QuoteTranslationSnapshot: Equatable {
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
     translation: PostTranslationModel? = nil,
-    manual: Bool = true,
-    preferredLocalization: () -> String? = { Bundle.main.preferredLocalizations.first },
-    sourceLanguage: (() -> String?)? = nil
+    manual: Bool = true
   ) -> PostTranslationInput {
     let config = translationSettings?.configuration ?? .default
     let service = manual ? config.manual : config.automatic
@@ -138,14 +132,17 @@ struct QuoteTranslationSnapshot: Equatable {
       displayMode: allowsAutomatic ? displayMode : .original,
       isUsingCloudTranslation: isUsingCloud, preferences: preferences,
       translationSettings: translationSettings, translation: translation,
-      sourceLanguage: sourceLanguage, allowPendingDetection: false
+      allowPendingDetection: false
     ).isEnabled
     let request: PostTranslationRequest? =
       if let id = quote.id, let revision = quote.textRevision {
-        Self.makeRequest(
-          quote: quote, owner: owner, id: id, revision: revision,
+        PostTranslationSnapshot.makeRequest(
+          owner: owner, id: id, revision: revision,
           service: service, reply: reply, preferences: preferences,
-          translationSettings: translationSettings, preferredLocalization: preferredLocalization)
+          translationSettings: translationSettings
+        ) {
+          quote.text.map { String($0.characters) }
+        }
       } else {
         nil
       }
@@ -176,7 +173,6 @@ struct QuoteTranslationSnapshot: Equatable {
     preferences: PreferencesModel?,
     translationSettings: TranslationSettingsModel?,
     translation: PostTranslationModel?,
-    sourceLanguage: (() -> String?)?,
     allowPendingDetection: Bool
   ) -> AutomaticResolution {
     guard displayMode != .original,
@@ -188,33 +184,7 @@ struct QuoteTranslationSnapshot: Equatable {
     }
     return .resolve(
       quote, owner: owner, skipped: preferences?.translationSkipLanguages,
-      translation: translation, sourceLanguage: sourceLanguage,
+      translation: translation,
       mayDetect: allowPendingDetection && canTranslate)
-  }
-
-  private static func makeRequest(
-    quote: QuoteRowModel,
-    owner: AccountRef,
-    id: PostIdentity,
-    revision: String,
-    service: TranslationServiceSelection, reply: Bool,
-    preferences: PreferencesModel?,
-    translationSettings: TranslationSettingsModel?,
-    preferredLocalization: () -> String?
-  ) -> PostTranslationRequest {
-    let effectiveTarget = TranslationTargetLanguage.effectiveIdentifier(
-      configured: preferences?.translationTargetLanguage ?? TranslationTargetLanguage.appLocaleCode,
-      preferredLocalization: preferredLocalization())
-    let providerKey = service.providerKey
-    let target = XPostTranslation.target(for: effectiveTarget, provider: providerKey)
-    let fingerprint = (translationSettings?.configuration ?? .default).fingerprint(for: service)
-    let sourceText: String? =
-      !service.isCloud
-      ? nil : quote.text.map { String($0.characters) }
-    var request = PostTranslationRequest(
-      owner: owner, post: id, textRevision: revision, target: target,
-      sourceText: sourceText, providerKey: providerKey, configurationFingerprint: fingerprint)
-    request.isReply = reply
-    return request
   }
 }

@@ -1,13 +1,11 @@
 import json
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('check_localization', SCRIPTS / 'check-localization.py')
-localization = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(localization)
+from script_loader import load_script
+
+localization = load_script('check-localization')
 
 
 class LocalizationTests(unittest.TestCase):

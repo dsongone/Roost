@@ -204,38 +204,18 @@ public final class SceneNavigation {
       }
     case .route(let route):
       switch route {
-      case .search where inPlace, .messages where inPlace, .conversation where inPlace:
+      case .search where inPlace, .conversation where inPlace:
         break
       case .search, .explore, .newsStory, .connectPeople:
         if configuredTabs.contains(.search) { selectedTab = .search }
-      case .messages:
-        if configuredTabs.contains(.messages) {
-          selectedTab = .messages
-          stack(.messages).path.removeAll()
-          return
-        }
       case .conversation:
         if configuredTabs.contains(.messages) { selectedTab = .messages }
-      case .lists where !inPlace && configuredTabs.contains(.lists):
-        selectedTab = .lists
-        stack(.lists).path.removeAll()
-        return
-      case .communities where !inPlace && configuredTabs.contains(.communities):
-        selectedTab = .communities
-        stack(.communities).path.removeAll()
-        return
-      case .readingHistory where !inPlace && configuredTabs.contains(.history):
-        selectedTab = .history
-        stack(.history).path.removeAll()
-        return
-      case .likedPosts where !inPlace && configuredTabs.contains(.likes):
-        selectedTab = .likes
-        stack(.likes).path.removeAll()
-        return
-      case .drafts where !inPlace && configuredTabs.contains(.drafts):
-        selectedTab = .drafts
-        stack(.drafts).path.removeAll()
-        return
+      case .messages, .lists, .communities, .readingHistory, .likedPosts, .drafts:
+        if !inPlace, let tab = configuredTabs.first(where: { $0.fallbackRoute == route }) {
+          selectedTab = tab
+          stack(tab).path.removeAll()
+          return
+        }
       default:
         break
       }

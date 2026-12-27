@@ -190,10 +190,4 @@ public struct RequestLease: Hashable, Sendable, Codable {
     self.queryGeneration = queryGeneration
     self.requestID = requestID
   }
-
-  public func validate(current: CredentialRef, queryGeneration: UInt64) throws(OwnershipError) {
-    guard credential == current, self.queryGeneration == queryGeneration else {
-      throw .superseded
-    }
-  }
 }

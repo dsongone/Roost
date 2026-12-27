@@ -374,7 +374,8 @@
           showsStatus = true
           showsDot = true
           showsAction = true
-          statusLabel.text = TimelinePostView.translatedByString(result, locale: locale)
+          statusLabel.text = String(
+            localized: TimelinePostView.translatedBy(result, locale: locale))
           statusLabel.accessibilityIdentifier = style.translationID
           configureButton(
             title: String(localized: "Show original"),

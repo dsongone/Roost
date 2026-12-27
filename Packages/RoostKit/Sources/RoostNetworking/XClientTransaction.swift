@@ -103,12 +103,11 @@ public enum XClientTransaction {
   }
 
   /// The fields a header carries once its random byte is removed and the rest is un-XORed: the
-  /// key, the four little-endian time bytes, the 16 hash bytes, and the trailer. Used by the tests
+  /// key, the decoded timestamp (`seconds`), the 16 hash bytes, and the trailer. Used by the tests
   /// and by the golden check that reproduces the hash from Roost's own frames.
   public struct Decoded: Sendable, Equatable {
     public let random: UInt8
     public let key: [UInt8]
-    public let timeBytes: [UInt8]
     public let seconds: Int
     public let hash16: [UInt8]
     public let trailer: UInt8
@@ -126,14 +125,14 @@ public enum XClientTransaction {
     let keyLength = bytes.count - 21
     guard keyLength >= 1 else { throw XClientTransactionError.headerMalformed }
     let key = Array(bytes[0..<keyLength])
-    let timeBytes = Array(bytes[keyLength..<(keyLength + 4)])
     let hash16 = Array(bytes[(keyLength + 4)..<(keyLength + 20)])
     let trailer = bytes[keyLength + 20]
     var seconds = 0
-    for (offset, value) in timeBytes.enumerated() { seconds |= Int(value) << (offset * 8) }
+    for (offset, value) in bytes[keyLength..<(keyLength + 4)].enumerated() {
+      seconds |= Int(value) << (offset * 8)
+    }
     return Decoded(
-      random: random, key: key, timeBytes: timeBytes, seconds: seconds, hash16: hash16,
-      trailer: trailer)
+      random: random, key: key, seconds: seconds, hash16: hash16, trailer: trailer)
   }
 
   // MARK: Golden check

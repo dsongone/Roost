@@ -1,5 +1,6 @@
 public import Foundation
 public import RoostIdentity
+import RoostLinks
 
 /// The four observed entry points of X's typeahead read. Each one fixes its own `src`,
 /// `result_type` and optional `topic_type`; anything else is refused before a request exists.
@@ -81,11 +82,7 @@ public struct TypeaheadUser: Sendable, Equatable, Codable, Identifiable {
   public init?(
     id: UserIdentity, name: String?, username: String, mediaTagging: Bool?, avatarURL: URL? = nil
   ) {
-    guard !id.userID.isEmpty, !username.isEmpty, username.count <= 15,
-      username.utf8.allSatisfy({
-        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
-      })
-    else { return nil }
+    guard !id.userID.isEmpty, LinkGrammar.validUsername(username) else { return nil }
     self.id = id
     let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     self.name = trimmed.isEmpty ? username : trimmed

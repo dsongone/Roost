@@ -105,48 +105,6 @@ private actor SystemGalleryAudioBackend {
   @ObservationIgnored private var loadToken = UUID()
   @ObservationIgnored private weak var pool: InlinePlaybackPool?
   @ObservationIgnored private let claimID = UUID()
-  #if DEBUG
-    @ObservationIgnored var debugProbeSink = DebugProbeSink()
-
-    private func makeMediaSession(plan: PlaybackPlan) -> any InlinePlaybackSession {
-      MediaPlayerSession(plan, holdsAtEnd: true, playbackURL: debugProbeSink.playbackURL)
-    }
-
-    private func recordGalleryEvent(
-      _ event: String, fields: @autoclosure () -> [String: String] = [:]
-    ) {
-      runtimeEvidence(event, fields: fields())
-    }
-
-    func runtimeEvidence(_ event: String, fields: [String: String] = [:]) {
-      guard debugProbeSink.gallery != nil else { return }
-      var sample = fields
-      sample["event"] = event
-      sample["kind"] = mediaKind.map { String(describing: $0) } ?? "none"
-      sample["phase"] = String(describing: phase)
-      sample["scene"] = String(describing: scene)
-      sample["generation"] = generation.uuidString
-      sample["rate"] = player.map { String($0.rate) } ?? "none"
-      sample["time"] = player.map { String($0.currentTime().seconds) } ?? "none"
-      sample["itemStatus"] = player?.currentItem.map { String($0.status.rawValue) } ?? "none"
-      sample["container"] = playbackPlan?.container.rawValue ?? "none"
-      sample["pipAllowed"] = String(allowsPictureInPicture)
-      sample["pipState"] = String(describing: pipState)
-      sample["mediaRequests"] =
-        player?.currentItem?.accessLog().map {
-          String($0.events.reduce(0) { $0 + max(0, $1.numberOfMediaRequests) })
-        } ?? "none"
-      debugProbeSink.gallery?(sample)
-    }
-  #else
-    private func makeMediaSession(plan: PlaybackPlan) -> any InlinePlaybackSession {
-      MediaPlayerSession(plan, holdsAtEnd: true)
-    }
-
-    private func recordGalleryEvent(
-      _ event: String, fields: @autoclosure () -> [String: String] = [:]
-    ) {}
-  #endif
   @ObservationIgnored private let makeSession:
     (@MainActor (PlaybackPlan) -> any InlinePlaybackSession)?
   @ObservationIgnored private let acquireAudio: @MainActor () async throws -> any GalleryAudioLease
@@ -275,7 +233,6 @@ private actor SystemGalleryAudioBackend {
       }
       self.pool = pool
       pool?.claim(claimID) { [weak self] in
-        self?.recordGalleryEvent("pool-replaced")
         self?.stop(keepingPositions: true)
       }
       // Claiming the gallery first makes the outgoing inline player save its final position.
@@ -287,7 +244,7 @@ private actor SystemGalleryAudioBackend {
           $0.version == MediaPlaybackVersion(media) ? $0.position : nil
         }
       }
-      let session = makeSession?(plan) ?? makeMediaSession(plan: plan)
+      let session = makeSession?(plan) ?? MediaPlayerSession(plan, holdsAtEnd: true)
       session.onFailure = { [weak self] in
         guard let self, self.generation == token else { return }
         self.stop(keepingPositions: true, outcome: .failed)
@@ -363,9 +320,6 @@ private actor SystemGalleryAudioBackend {
       session.pause()
     }
     await probeOrientation(media: media, token: token, currentLoad: currentLoad)
-    if generation == token, loadToken == currentLoad, !Task.isCancelled {
-      recordGalleryEvent("started")
-    }
   }
 
   private func probeOrientation(media: Media, token: UUID, currentLoad: UUID) async {
@@ -413,7 +367,6 @@ private actor SystemGalleryAudioBackend {
       session?.pause()
     }
     // Returning to foreground never overrides a user's native pause selection.
-    recordGalleryEvent("scene-changed")
     wakeRestoreWaiters()
   }
   func presents(_ media: Media, owner: AccountRef) -> Bool {
@@ -513,7 +466,6 @@ private actor SystemGalleryAudioBackend {
   }
 
   func stop(ifGeneration token: UUID) {
-    recordGalleryEvent("surface-dismantled", fields: ["tokenMatches": String(generation == token)])
     guard generation == token else { return }
     leavePage()
   }
@@ -535,7 +487,6 @@ private actor SystemGalleryAudioBackend {
     playback.readyForDisplay()
   }
   func stop(keepingPositions: Bool = false, outcome: PlaybackOutcome = .cancelled) {
-    recordGalleryEvent("stopping", fields: ["keepingPositions": String(keepingPositions)])
     rememberPosition()
     dismissing = false
     _ = holdRate.end()
@@ -567,7 +518,6 @@ private actor SystemGalleryAudioBackend {
       progressOwner = nil
     }
     wakeRestoreWaiters()
-    recordGalleryEvent("stopped")
   }
   private func accepts(_ token: UUID) -> Bool {
     token == generation && session != nil && phase != .idle && phase != .failed

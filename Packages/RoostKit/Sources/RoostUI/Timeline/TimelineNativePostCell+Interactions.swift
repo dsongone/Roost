@@ -17,8 +17,8 @@
       if !displayed {
         isTenthVisible = false
         endExposureImmediately()
-        suspendActiveTranslation()
-        suspendActiveQuoteTranslation()
+        bodyTranslation.suspend()
+        quoteTranslation.suspend()
         mediaView?.endDisplay()
         return
       }
@@ -43,7 +43,7 @@
 
       if nextTenth != isTenthVisible {
         isTenthVisible = nextTenth
-        if let model = activeTranslationModel, let post, let environment {
+        if let model = bodyTranslation.model, let post, let environment {
           let snapshot = PostTranslationSnapshot.resolve(
             post: post, expanded: false, previewOnly: false,
             focalTranslation: environment.postContext.focalPostTranslation,
@@ -57,9 +57,10 @@
           {
             setNeedsUpdateProperties()
           }
-          syncTranslationLifecycle(model: model, snapshot: snapshot)
+          syncTranslationLifecycle(
+            controller: bodyTranslation, model: model, input: snapshot.input)
         }
-        if let quoteModel = activeQuoteTranslationModel, let post, let quote = post.quote,
+        if let quoteModel = quoteTranslation.model, let post, let quote = post.quote,
           let environment
         {
           let qSnapshot = QuoteTranslationSnapshot.resolve(
@@ -77,7 +78,8 @@
           {
             setNeedsUpdateProperties()
           }
-          syncQuoteTranslationLifecycle(model: quoteModel, snapshot: qSnapshot)
+          syncTranslationLifecycle(
+            controller: quoteTranslation, model: quoteModel, input: qSnapshot.input)
         }
       }
     }
@@ -98,60 +100,24 @@
     }
 
     func syncTranslationLifecycle(
-      model: PostTranslationModel, snapshot: PostTranslationSnapshot
+      controller: PostTranslationTaskController,
+      model: PostTranslationModel,
+      input: PostTranslationInput
     ) {
       guard let environment else { return }
       let exposureEnabled =
         environment.timelinePageVisible && !environment.timelineOverlayPresented
-      let active =
-        snapshot.input.active && isTenthVisible && exposureEnabled
-        && environment.scenePhase == .active
-      let current = PostTranslationInput(
-        request: snapshot.input.request,
-        embedded: snapshot.input.embedded,
-        automatic: snapshot.input.automatic,
-        eligible: snapshot.input.eligible,
-        active: active,
-        pendingLanguageCheck: snapshot.input.pendingLanguageCheck)
-
-      if current != lastTranslationInput {
-        lastTranslationInput = current
-        model.update(current)
-        translationAutoTask?.cancel()
-        if current.automatic || current.pendingLanguageCheck != nil {
-          let token = reuseGeneration
-          translationAutoTask = Task { @MainActor [weak self] in
-            await model.runAutomaticLifecycle(for: current)
-            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
-            self.setNeedsUpdateProperties()
-          }
-        }
+      let isVisible = isTenthVisible && exposureEnabled && environment.scenePhase == .active
+      let token = reuseGeneration
+      controller.sync(
+        model: model,
+        input: input,
+        isVisible: isVisible,
+        translator: environment.readingServices.postTranslator
+      ) { [weak self] in
+        guard let self, self.reuseGeneration == token else { return }
+        self.setNeedsUpdateProperties()
       }
-
-      let attemptID = model.attempt?.id
-      if attemptID != lastTranslationAttemptID {
-        lastTranslationAttemptID = attemptID
-        translationRunTask?.cancel()
-        if attemptID != nil {
-          let translator = environment.readingServices.postTranslator
-          let token = reuseGeneration
-          translationRunTask = Task { @MainActor [weak self] in
-            await model.run(using: translator)
-            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
-            self.setNeedsUpdateProperties()
-          }
-        }
-      }
-    }
-
-    func suspendActiveTranslation() {
-      translationAutoTask?.cancel()
-      translationAutoTask = nil
-      translationRunTask?.cancel()
-      translationRunTask = nil
-      lastTranslationInput = nil
-      lastTranslationAttemptID = nil
-      activeTranslationModel?.suspend()
     }
 
     // MARK: - Actions
@@ -164,7 +130,7 @@
     }
 
     func toggleTranslation() {
-      guard let post, let environment, let model = activeTranslationModel else { return }
+      guard let post, let environment, let model = bodyTranslation.model else { return }
       let asked = PostTranslationSnapshot.askedInput(
         post: post, expanded: false, previewOnly: false,
         focalTranslation: environment.postContext.focalPostTranslation,
@@ -176,7 +142,7 @@
     }
 
     func retryTranslation() {
-      guard let post, let environment, let model = activeTranslationModel else { return }
+      guard let post, let environment, let model = bodyTranslation.model else { return }
       let asked = PostTranslationSnapshot.askedInput(
         post: post, expanded: false, previewOnly: false,
         focalTranslation: environment.postContext.focalPostTranslation,
@@ -223,7 +189,7 @@
       }
       let actions = environment.postActions
       let services = environment.readingServices
-      let translationModel = activeTranslationModel
+      let translationModel = bodyTranslation.model
       let translationSnapshot = translationModel.map {
         PostTranslationSnapshot.resolve(
           post: post, expanded: false, previewOnly: false,
@@ -249,7 +215,6 @@
 
       let context = PostMenuContext(
         post: post,
-        expanded: false,
         previewOnly: false,
         recommendationPosition: liveFeedbackContext?.position,
         recommendationTree: liveFeedbackContext?.tree,
@@ -369,7 +334,7 @@
       case .copyTranslation(let translated):
         ReadingClipboard.copy(translated)
       case .retranslate:
-        guard let model = activeTranslationModel else { return }
+        guard let model = bodyTranslation.model else { return }
         let asked = PostTranslationSnapshot.askedInput(
           post: post, expanded: false, previewOnly: false,
           focalTranslation: environment.postContext.focalPostTranslation,
@@ -549,17 +514,11 @@
       } else if access.isAllowed {
         let view = ensureMediaView()
         view.isHidden = false
-        let renderedID = payload.row.renderingChildren.first?.id
-        let stateItem: TimelineRowStateKey.Item =
-          renderedID == .focal
-          ? .focal(dependencies.query, dependencies.account)
-          : .entry(payload.row.id, child: child.id)
         view.configureMedia(
           post: post,
           itemID: boundItemID,
           entry: payload.row.id,
           childID: child.id,
-          rowStateItem: stateItem,
           rowStateKey: rowStateKey,
           columnWidth: columnW,
           scale: scale,

@@ -28,29 +28,10 @@ private actor SearchScrollScriptedSource: TimelineDataSource {
   func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
     let query = ticket.binding.query
     fetchCounts[query, default: 0] += 1
-    let pair = fixtures[query] ?? ([], EntityDelta())
-    let batch = NormalizedBatch(
-      entities: pair.1,
-      patch: TimelinePatch(
-        query: query, direction: ticket.direction,
-        instructions: [.clear, .add(pair.0)]),
-      issues: [])
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    return TimelineReadDelivery(batch: batch, lease: lease, receivedAt: Date())
+    return makeTimelineDelivery(for: ticket, fixtures[query] ?? ([], EntityDelta()))
   }
 
   func validate(_ lease: RequestLease) {}
-}
-
-private actor SearchScrollStubImages: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
 }
 
 @MainActor
@@ -78,7 +59,7 @@ private struct SingleTimelineHostView: View {
         query: state.query,
         account: state.account,
         reader: reader,
-        images: SearchScrollStubImages(),
+        images: NoImageLoader(),
         environment: MediaEnvironment(isExpensive: false, isConstrained: false, isLowPower: false)
       )
     }
@@ -86,12 +67,7 @@ private struct SingleTimelineHostView: View {
       $0.preferences = preferences
       $0.inlinePlaybackPool = pool
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: state.account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: state.account.id)
     .environment(\.timelinePageVisible, true)
     .environment(\.timelineOverlayPresented, false)
   }
@@ -124,7 +100,7 @@ private struct SearchStackHostView: View {
       SearchResultsStack(
         selection: state.selection,
         reader: reader,
-        images: SearchScrollStubImages(),
+        images: NoImageLoader(),
         environment: MediaEnvironment(isExpensive: false, isConstrained: false, isLowPower: false)
       )
       .stackedTimelineNavigation(query: state.selection.query, account: state.selection.account)
@@ -137,13 +113,7 @@ private struct SearchStackHostView: View {
       $0.inlinePlaybackPool = pool
       $0.mediaOperations = state.operationsByAccount[state.selection.account]
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(
-        account: state.selection.account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: state.selection.account.id)
     .environment(\.timelinePageVisible, true)
     .environment(\.timelineOverlayPresented, false)
     .environment(\.readingTopRequest, state.topRequest)
@@ -155,19 +125,6 @@ private struct SearchStackHostView: View {
 struct SearchCategoryScrollPositionTests {
   private let owner = AccountRef(
     id: AccountID(userID: "search-scroll-reader"), sessionGeneration: 1)
-
-  private func findCollectionControllers(in root: UIViewController)
-    -> [TimelineCollectionViewController]
-  {
-    var found: [TimelineCollectionViewController] = []
-    if let controller = root as? TimelineCollectionViewController {
-      found.append(controller)
-    }
-    for child in root.children {
-      found.append(contentsOf: findCollectionControllers(in: child))
-    }
-    return found
-  }
 
   private func makePosts(
     query: QueryIdentity, prefix: String, count: Int = 14
@@ -210,10 +167,7 @@ struct SearchCategoryScrollPositionTests {
   }
 
   private func mount<V: View>(_ view: V) throws -> (UIWindow, UIViewController, UIWindow?) {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(rootView: view)
     window.rootViewController = host
     window.makeKeyAndVisible()
@@ -250,25 +204,19 @@ struct SearchCategoryScrollPositionTests {
     ])
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root), source: source)
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     let state = SingleTimelineHostState(query: photos, account: owner)
     let (window, host, previous) = try mount(
       SingleTimelineHostView(state: state, reader: reader, preferences: prefs, pool: pool))
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame {
-      guard let c = findCollectionControllers(in: host).first else { return false }
+      guard let c = controllers(in: host).first else { return false }
       return c.currentInput?.query == photos && (c.currentInput?.rows.count ?? 0) >= 10
         && c.collectionView.contentSize.height > 1000
     }
-    let controller = try #require(findCollectionControllers(in: host).first)
+    let controller = try #require(controllers(in: host).first)
 
     // Scroll Photos to 143 pt, settle, switch to Videos, then back to Photos.
     scrollToVisibleTop(143, in: controller, settle: true)
@@ -303,7 +251,7 @@ struct SearchCategoryScrollPositionTests {
   private func controller(
     for query: QueryIdentity, in host: UIViewController
   ) -> TimelineCollectionViewController? {
-    findCollectionControllers(in: host).first { $0.currentInput?.query == query }
+    controllers(in: host).first { $0.currentInput?.query == query }
   }
 
   @Test(.timeLimit(.minutes(1)))
@@ -327,19 +275,13 @@ struct SearchCategoryScrollPositionTests {
     ])
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root), source: source)
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     let state = SearchStackHostState(
       selection: SearchSelection(query: catsPhotos, account: owner), accounts: [owner, ownerB])
     let (window, host, previous) = try mount(
       SearchStackHostView(state: state, reader: reader, preferences: prefs, pool: pool))
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame {
       guard let c = controller(for: catsPhotos, in: host) else { return false }
@@ -433,19 +375,13 @@ struct SearchCategoryScrollPositionTests {
     ])
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root), source: source)
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     let state = SearchStackHostState(
       selection: SearchSelection(query: photos, account: owner), accounts: [owner])
     let (window, host, previous) = try mount(
       SearchStackHostView(state: state, reader: reader, preferences: prefs, pool: pool))
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame {
       guard let c = controller(for: photos, in: host) else { return false }
@@ -504,19 +440,13 @@ struct SearchCategoryScrollPositionTests {
     ])
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root), source: source)
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     let state = SearchStackHostState(
       selection: SearchSelection(query: catsPhotos, account: owner), accounts: [owner])
     let (window, host, previous) = try mount(
       SearchStackHostView(state: state, reader: reader, preferences: prefs, pool: pool))
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame {
       guard let c = controller(for: catsPhotos, in: host) else { return false }

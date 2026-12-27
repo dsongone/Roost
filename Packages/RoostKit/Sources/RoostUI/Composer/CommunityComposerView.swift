@@ -7,18 +7,12 @@ import SwiftUI
 
 /// A confirmation refreshes only pages of this exact account session and community.
 @MainActor @Observable public final class CommunityPostUpdates {
-  public private(set) var revision: UInt64 = 0
-  public private(set) var lastOwner: AccountRef?
-  public private(set) var lastCommunity: String?
   private var owners: Set<AccountRef> = []
   private var versions: [AccountRef: [String: UInt64]] = [:]
   public init() {}
   public func confirm(_ community: String, owner: AccountRef) {
     guard owners.contains(owner) else { return }
-    lastOwner = owner
-    lastCommunity = community
     versions[owner, default: [:]][community, default: 0] &+= 1
-    revision &+= 1
   }
   public func version(community: String, owner: AccountRef) -> UInt64 {
     versions[owner]?[community] ?? 0
@@ -26,10 +20,6 @@ import SwiftUI
   public func retain(_ owners: Set<AccountRef>) {
     self.owners = owners
     versions = versions.filter { owners.contains($0.key) }
-    if let lastOwner, !owners.contains(lastOwner) {
-      self.lastOwner = nil
-      lastCommunity = nil
-    }
   }
 }
 

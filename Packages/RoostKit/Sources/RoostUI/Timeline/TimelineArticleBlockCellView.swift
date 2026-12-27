@@ -18,6 +18,7 @@ struct TimelineArticleBlockCellView: View {
   let child: String?
   let rowStateItem: TimelineRowStateKey.Item
   let zoomScope: ReadingZoomScope?
+  let mediaZoomIdentity: (Media) -> ReadingZoomIdentity?
   let openMedia: (Media, Bool) -> Void
 
   @Environment(\.readingDisplay) private var display
@@ -41,7 +42,7 @@ struct TimelineArticleBlockCellView: View {
   }
 
   private var contentWidth: CGFloat {
-    TimelinePostView.estimatedContentWidth(
+    PostRowMetrics.contentWidth(
       containerWidth: containerWidth,
       hasAvatarColumn: false,
       density: display.density,
@@ -51,13 +52,6 @@ struct TimelineArticleBlockCellView: View {
   private var playbackContext: MediaPlaybackContext? {
     guard let playbackResumeScope, let entry, let child, let id = post.id else { return nil }
     return playbackResumeScope.context(MediaPlaybackPlacement(entry: entry, child: child, post: id))
-  }
-
-  private func mediaZoomIdentity(_ media: Media) -> ReadingZoomIdentity? {
-    guard let zoomScope, let entry, let child, let id = post.id else { return nil }
-    return ReadingZoomIdentity(
-      page: zoomScope.id, owner: post.owner, entry: entry, child: child, post: id,
-      content: .media(media.id))
   }
 
   var body: some View {

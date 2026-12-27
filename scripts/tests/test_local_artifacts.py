@@ -1,5 +1,4 @@
 """Exercise destructive cleanup against isolated trees, including provenance and ownership."""
-import importlib.util
 import contextlib
 import io
 import json
@@ -16,8 +15,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
+from script_loader import SCRIPTS, load_script
 import local_artifacts as artifacts
 
 
@@ -175,8 +173,7 @@ class ArtifactTests(unittest.TestCase):
         app_container.mkdir(parents=True)
         (app_container / '.com.apple.mobile_container_manager.metadata.plist').write_bytes(
             plistlib.dumps({'MCMMetadataIdentifier': 'yes.computer.roost'}))
-        with patch.object(artifacts.subprocess, 'check_output', return_value=''):
-            self.assertEqual(artifacts.simulator_candidates(home=home, udid=udid, root=self.root), [])
+        self.assertEqual(artifacts.simulator_candidates(home=home, udid=udid, root=self.root), [])
 
     def test_legacy_compiler_outputs_are_identified_by_header_and_archives_stay_protected(self):
         task = self.directory('.build/validation')
@@ -572,9 +569,7 @@ class ArtifactTests(unittest.TestCase):
         artifacts.check_layout(self.root)
 
     def test_ios_help_does_not_start_cleanup_or_create_a_run(self):
-        spec = importlib.util.spec_from_file_location('artifact_test_runner', SCRIPTS / 'run-ios-tests.py')
-        runner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runner)
+        runner = load_script('run-ios-tests')
         with patch.object(sys, 'argv', ['run-ios-tests.py', '--help']), \
                 patch.object(artifacts, 'project_lock', side_effect=AssertionError('No cleanup on help')), \
                 contextlib.redirect_stdout(io.StringIO()):

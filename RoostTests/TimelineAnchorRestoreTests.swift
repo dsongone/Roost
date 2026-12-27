@@ -96,9 +96,9 @@ struct TimelineAnchorRestoreTests {
     let firstTopBefore = framesBefore[1].minY - visibleTopBefore
     let firstTopAfter = framesAfter[1].minY - visibleTopAfter
     #expect(abs(firstTopAfter - firstTopBefore) <= 0.5)
-    // `prev`'s visible tail stays 16.7 pt (not 38.7 pt).
-    let prevTailAfter = framesAfter[0].maxY - visibleTopAfter
-    #expect(abs(prevTailAfter - 16.7) <= 0.5)
+    // The anchor handed off from the mostly offscreen `prev` to `first` with a negative offset.
+    #expect(visual.itemID == first)
+    #expect(persisted.entryID == "first" && abs(persisted.offset + 16.7) <= 0.5)
   }
 
   @Test func mostlyVisibleLeadingRowKeepsPositiveAnchorAndDoesNotShiftDownwardOnExpansion() throws {

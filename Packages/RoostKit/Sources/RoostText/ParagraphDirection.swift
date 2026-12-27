@@ -19,36 +19,8 @@ public struct ParagraphDirectionSpan: Sendable, Equatable {
 /// First-strong Unicode BiDi paragraph direction detector (UAX #9 P2/P3 simplified for UI layout).
 /// Skips explicit directional isolate spans (`U+2066`–`U+2068` through matching `U+2069`).
 public enum ParagraphDirection {
-  public static func detect(for paragraph: String) -> ParagraphWritingDirection {
-    detect(for: paragraph[...])
-  }
-
   public static func detect(for paragraph: Substring) -> ParagraphWritingDirection {
-    var isolateDepth = 0
-    for scalar in paragraph.unicodeScalars {
-      switch scalar.value {
-      case 0x2066, 0x2067, 0x2068:
-        isolateDepth += 1
-        continue
-      case 0x2069:
-        if isolateDepth > 0 { isolateDepth -= 1 }
-        continue
-      default:
-        break
-      }
-      if isolateDepth > 0 { continue }
-      if isStrongRTL(scalar) { return .rightToLeft }
-      if isStrongLTR(scalar) { return .leftToRight }
-    }
-    return .natural
-  }
-
-  /// Dominant writing direction of the first paragraph that contains a strong directional scalar.
-  public static func dominant(in text: String) -> ParagraphWritingDirection {
-    for span in paragraphs(in: text) where span.direction != .natural {
-      return span.direction
-    }
-    return .natural
+    scanStrong(in: paragraph.unicodeScalars, resetsIsolateOnSeparator: false)
   }
 
   /// Whether any scalar of `text` is a strong right-to-left letter. Without one, no paragraph
@@ -57,16 +29,23 @@ public enum ParagraphDirection {
     text.unicodeScalars.contains(where: isStrongRTL)
   }
 
-  /// `dominant(in:)` without splitting the text into paragraphs: the first strong scalar outside
-  /// an isolate. A paragraph separator closes every open isolate, as a new paragraph would.
+  /// Dominant writing direction without splitting the text into paragraphs: the first strong
+  /// scalar outside an isolate. A paragraph separator closes every open isolate, as a new
+  /// paragraph would.
   public static func firstStrong(in scalars: some Sequence<Unicode.Scalar>)
     -> ParagraphWritingDirection
   {
+    scanStrong(in: scalars, resetsIsolateOnSeparator: true)
+  }
+
+  private static func scanStrong(
+    in scalars: some Sequence<Unicode.Scalar>, resetsIsolateOnSeparator: Bool
+  ) -> ParagraphWritingDirection {
     var isolateDepth = 0
     for scalar in scalars {
       switch scalar.value {
       case 0x0A, 0x0D, 0x2029:
-        isolateDepth = 0
+        if resetsIsolateOnSeparator { isolateDepth = 0 }
         continue
       case 0x2066, 0x2067, 0x2068:
         isolateDepth += 1

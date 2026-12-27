@@ -5,7 +5,6 @@ import RoostIdentity
 import RoostNetworking
 import RoostPlatform
 import RoostProtocol
-import Synchronization
 
 /// Reads the account's own post and changes its content declarations. The add operation is
 /// also the way X removes one of two declarations: it re-sends the remaining object. The
@@ -34,22 +33,7 @@ public struct LivePostDisclosureManager: ContentDisclosureManaging {
     let desired = ContentDisclosure(
       paidPromotion: desired.paidPromotion, aiGeneratedMedia: desired.aiGeneratedMedia,
       aiDetectionSource: desired.aiGeneratedMedia ? "UserDeclared" : nil)
-    guard let browser = await sender.service.browserProfile(for: target.owner) else {
-      throw PostManagementError.unavailable
-    }
     let change = DraftPostOptions.disclosureChange(to: desired)
-    let recordID: EndpointID = change == .delete ? .xgql119Web1 : .xgql118Web1
-    guard let record = EndpointRegistry.bundled.reviewed(recordID),
-      let url = URL(string: record.url)
-    else { throw PostManagementError.unavailable }
-    let endpoint = try record.writeEndpoint(
-      url: url, browser: browser, graphQL: true, maximumBytes: 1024 * 1024,
-      timeout: "content-disclosure-change")
-    let bearer: TimelineBearer = record.bearer == .webClient ? .webClient : .none
-    let transactionIDs = record.transactionID == .required
-    guard sender.permits(endpoint, bearer: bearer, transactionIDs: transactionIDs) else {
-      throw PostManagementError.unavailable
-    }
     var values: [String: JSONValue] = ["tweet_id": .string(target.post.postID)]
     switch change {
     case .add(let disclosure):
@@ -63,31 +47,14 @@ public struct LivePostDisclosureManager: ContentDisclosureManaging {
       }
     case .delete: break
     }
-    let payload = try record.graphQLPayload(adding: values)
-    let root =
-      change == .delete
-      ? "tweet_add_content_disclosure_delete" : "tweet_add_content_disclosure_put"
-    let dispatched = Mutex(false)
-    do {
-      try await sender.send(
-        endpoint, bearer: bearer, transactionIDs: transactionIDs, owner: target.owner,
-        browser: browser,
-        challengePolicy: .stopWithoutReplay, wasDispatched: { dispatched.withLock { $0 = true } },
-        record: {
-          self.record(
-            change == .delete ? "delete" : "add", contract: record.contractID, failure: $0,
-            status: $1)
-        },
-        build: { try .graphQL(endpoint, payload: payload, headers: record.contentTypeHeader) },
-        decode: { envelope in
-          guard envelope.error.transportStatus == 200,
-            envelope.data?.at([root]) == .string("Done")
-          else { throw PostManagementError.unconfirmed }
-        })
-    } catch {
-      throw LiveReplyPermissions.preAck(
-        error, wasDispatched: dispatched.withLock { $0 })
-    }
+    try await LiveReplyPermissions.sendDoneWrite(
+      change == .delete ? .xgql119Web1 : .xgql118Web1,
+      values: values,
+      root: change == .delete
+        ? "tweet_add_content_disclosure_delete" : "tweet_add_content_disclosure_put",
+      timeout: "content-disclosure-change",
+      action: change == .delete ? "disclosure-delete" : "disclosure-add",
+      owner: target.owner, sender: sender)
     return DisclosureSnapshot(target: target, disclosure: desired)
   }
 
@@ -107,10 +74,5 @@ public struct LivePostDisclosureManager: ContentDisclosureManaging {
     case .null: ContentDisclosure(paidPromotion: false, aiGeneratedMedia: false)
     case .missing: nil
     }
-  }
-
-  private func record(_ action: String, contract: String, failure: (any Error)?, status: Int?) {
-    sender.recordPostManagement(
-      contractID: contract, action: "disclosure-" + action, failure: failure, status: status)
   }
 }

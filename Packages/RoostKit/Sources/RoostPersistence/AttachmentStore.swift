@@ -12,11 +12,7 @@ import Synchronization
 /// before completion or same-ID re-login.
 public struct AttachmentStore: AttachmentStoring {
   private struct GateState: Sendable {
-    var lastRevision: UInt64 = 0
-    var admitted: [AccountID: UInt64] = [:]
-    var lastKnownGenerations: [AccountID: UInt64] = [:]
-    var retiredGenerations: [AccountID: UInt64] = [:]
-    var removing: Set<AccountID> = []
+    var sessions = AccountSessionFence()
     var inFlightWrites: [AccountID: Int] = [:]
     var drainWaiters: [AccountID: [CheckedContinuation<Void, Never>]] = [:]
   }
@@ -31,48 +27,23 @@ public struct AttachmentStore: AttachmentStoring {
 
     func synchronize(_ owners: Set<AccountRef>, revision: UInt64) {
       state.withLock { s in
-        if revision > 0 {
-          guard revision >= s.lastRevision else { return }
-          s.lastRevision = revision
-        }
-        var next: [AccountID: UInt64] = [:]
-        for ref in owners {
-          let retired = s.retiredGenerations[ref.id] ?? 0
-          // A retired or currently-removing generation can never re-open admission; only a
-          // strictly newer session generation after removal completes may admit writes again.
-          guard ref.sessionGeneration > retired else { continue }
-          if let existing = next[ref.id] {
-            next[ref.id] = max(existing, ref.sessionGeneration)
-          } else {
-            next[ref.id] = ref.sessionGeneration
-          }
-          s.lastKnownGenerations[ref.id] = max(
-            s.lastKnownGenerations[ref.id] ?? 0, ref.sessionGeneration)
-          s.removing.remove(ref.id)
-        }
-        s.admitted = next
+        _ = s.sessions.synchronize(owners, revision: revision)
       }
     }
 
     func beginRemoval(_ owner: AccountID) {
       state.withLock { s in
-        s.removing.insert(owner)
-        let current = s.admitted.removeValue(forKey: owner) ?? 0
-        let lastKnown = s.lastKnownGenerations[owner] ?? 0
-        let ceiling = max(current, lastKnown)
-        if ceiling > 0 {
-          s.retiredGenerations[owner] = max(s.retiredGenerations[owner] ?? 0, ceiling)
-        }
+        s.sessions.beginRemoval(owner)
       }
     }
 
     func enterWrite(owner: AccountRef) throws {
       try state.withLock { s in
-        if s.removing.contains(owner.id) {
+        if s.sessions.removing.contains(owner.id) {
           throw OwnershipError.superseded
         }
         if gated {
-          guard s.admitted[owner.id] == owner.sessionGeneration else {
+          guard s.sessions.admitted[owner.id] == owner.sessionGeneration else {
             throw OwnershipError.superseded
           }
         }
@@ -82,7 +53,7 @@ public struct AttachmentStore: AttachmentStoring {
 
     func enterUngatedWrite(owner: AccountID) throws {
       try state.withLock { s in
-        if s.removing.contains(owner) {
+        if s.sessions.removing.contains(owner) {
           throw OwnershipError.superseded
         }
         s.inFlightWrites[owner, default: 0] += 1
@@ -91,16 +62,16 @@ public struct AttachmentStore: AttachmentStoring {
 
     func isStillAdmitted(owner: AccountRef) -> Bool {
       state.withLock { s in
-        guard !s.removing.contains(owner.id) else { return false }
+        guard !s.sessions.removing.contains(owner.id) else { return false }
         if gated {
-          return s.admitted[owner.id] == owner.sessionGeneration
+          return s.sessions.admitted[owner.id] == owner.sessionGeneration
         }
         return true
       }
     }
 
     func isRemoving(_ owner: AccountID) -> Bool {
-      state.withLock { $0.removing.contains(owner) }
+      state.withLock { $0.sessions.removing.contains(owner) }
     }
 
     func leaveWrite(owner: AccountID) {
@@ -140,10 +111,6 @@ public struct AttachmentStore: AttachmentStoring {
   public init(root: URL, gated: Bool = false) {
     self.root = root.appendingPathComponent("roost-attachments-v1")
     self.gate = Gate(gated: gated)
-  }
-
-  public func synchronize(_ owners: Set<AccountRef>) {
-    gate.synchronize(owners, revision: 0)
   }
 
   public func synchronize(_ owners: Set<AccountRef>, revision: UInt64) {
@@ -272,28 +239,10 @@ public struct AttachmentStore: AttachmentStoring {
     try FileManager.default.removeItem(at: url(for: attachment, owner: owner))
   }
 
-  public func removeAccount(_ owner: AccountID) throws {
+  private func removeAccount(_ owner: AccountID) throws {
     let directory = try accountDirectory(owner)
     do { try FileManager.default.removeItem(at: directory) } catch CocoaError.fileNoSuchFile {
       return
-    }
-  }
-
-  public func retainAccounts(_ accounts: Set<AccountID>) throws {
-    guard FileManager.default.fileExists(atPath: root.path) else { return }
-    let allowed = Set(
-      try accounts.map { account in
-        guard let data = account.storageKey.data(using: .utf8) else {
-          throw AttachmentError.storageFailed
-        }
-        return data.sha256Hex
-      })
-    let entries = try FileManager.default.contentsOfDirectory(
-      at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-    for entry in entries where !allowed.contains(entry.lastPathComponent) {
-      do { try FileManager.default.removeItem(at: entry) } catch CocoaError.fileNoSuchFile {
-        continue
-      }
     }
   }
 

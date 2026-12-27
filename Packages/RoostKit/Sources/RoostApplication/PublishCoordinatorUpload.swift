@@ -176,20 +176,12 @@ extension PublishCoordinator {
     do {
       try await progress?(
         PublishProgress(stage: .uploading, draft: current, attachmentID: attachment.id))
-      let captured = current
-      let attachmentID = attachment.id
       let request = UploadRequest(
         task: attachment.id, owner: owner, purpose: purpose, file: prepared.file,
         mediaType: prepared.mediaType, category: category, segmentBytes: prepared.segmentBytes,
         durationMilliseconds: prepared.durationMilliseconds)
-      let report: @Sendable (UploadProgress) -> Void = { value in
-        Task {
-          try? await progress?(
-            PublishProgress(
-              stage: .uploading, draft: captured, upload: value, attachmentID: attachmentID))
-        }
-      }
-      result = try await performUpload(request, uploader: uploader, report: report)
+      result = try await performUpload(
+        request, uploader: uploader, draft: current, progress: progress)
     } catch MediaTaskExecutionError.interrupted(let reason) {
       throw PublishInterruption(draft: current, reason: reason, attachmentID: attachment.id)
     } catch is CancellationError {
@@ -207,9 +199,17 @@ extension PublishCoordinator {
   }
 
   func performUpload(
-    _ request: UploadRequest, uploader: MediaUploader,
-    report: @escaping @Sendable (UploadProgress) -> Void
+    _ request: UploadRequest, uploader: MediaUploader, draft: Draft,
+    progress: (@Sendable (PublishProgress) async throws -> Void)?
   ) async throws -> UploadResult {
+    let attachmentID = request.task
+    let report: @Sendable (UploadProgress) -> Void = { value in
+      Task {
+        try? await progress?(
+          PublishProgress(
+            stage: .uploading, draft: draft, upload: value, attachmentID: attachmentID))
+      }
+    }
     if let mediaTasks {
       return try await mediaTasks.perform(request.task, owner: request.owner) { update in
         try await uploader.upload(request) { value in
@@ -355,16 +355,8 @@ extension PublishCoordinator {
           task: attachment.id, owner: owner, purpose: .post, file: image.file,
           mediaType: ChoiceImageUploadPreparation.mediaType,
           category: ChoiceImageUploadPreparation.category, segmentBytes: image.byteCount)
-        let captured = current
-        let attachmentID = attachment.id
-        let report: @Sendable (UploadProgress) -> Void = { value in
-          Task {
-            try? await progress?(
-              PublishProgress(
-                stage: .uploading, draft: captured, upload: value, attachmentID: attachmentID))
-          }
-        }
-        let result = try await performUpload(request, uploader: uploader, report: report)
+        let result = try await performUpload(
+          request, uploader: uploader, draft: current, progress: progress)
         guard result.owner == owner, result.task == attachment.id,
           result.category == ChoiceImageUploadPreparation.category,
           result.sha256 == image.sha256, result.byteCount == image.byteCount

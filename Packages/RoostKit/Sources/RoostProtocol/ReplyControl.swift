@@ -45,9 +45,4 @@ public enum ReplyControlCapability {
     }
     return any
   }
-
-  /// Kept for the earlier two-choice record: it only answers whether any setting is usable.
-  public static func supportsFollowing(_ data: JSONValue) throws -> Bool {
-    try canChange(data)
-  }
 }

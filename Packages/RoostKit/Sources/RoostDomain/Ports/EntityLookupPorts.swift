@@ -1,4 +1,3 @@
-import Foundation
 public import RoostIdentity
 
 /// Single-entity remote lookup that does not represent a paginated timeline.
@@ -54,34 +53,5 @@ public nonisolated enum EntityLookup: Hashable, Sendable {
     case .card(let post):
       QueryIdentity(account: account, timeline: .card, owner: post.postID)
     }
-  }
-}
-
-/// Executes a single-entity read directly without allocating a `TimelineStore` page slot.
-public nonisolated protocol EntityLookupSource: Sendable {
-  func lookup(_ target: EntityLookup, owner: AccountRef) async throws -> EntityDelta
-}
-
-extension TimelineLoadTicket {
-  /// Constructs a single-shot refresh ticket for an out-of-band entity lookup without
-  /// registering a `TimelineStore` slot.
-  public nonisolated static func singleLookup(
-    query: QueryIdentity, account: AccountRef
-  ) throws -> TimelineLoadTicket {
-    let binding = TimelineBinding(
-      slotID: UUID(), identity: UUID(), query: query, account: account)
-    return TimelineLoadTicket(
-      binding: binding,
-      requestID: UUID(),
-      startedAt: .now,
-      generation: 1,
-      order: 1,
-      conversationMuteObservation: try RequestObservationClock().begin(account),
-      direction: .refresh,
-      cursor: nil,
-      target: nil,
-      windowCheckpoint: nil,
-      showLatest: false,
-      replacesWindow: false)
   }
 }

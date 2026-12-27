@@ -126,14 +126,10 @@ import RoostPlatform
   }
   let owner: AccountRef?
   private(set) var isInvalidated = false
-  @ObservationIgnored private let maximumRetainedBatches: Int
   @ObservationIgnored private var batches: [Key: MediaSaveBatch] = [:]
   @ObservationIgnored private var order: [Key] = []
-  package init(
-    owner: AccountRef? = nil, maximumRetainedBatches: Int = defaultMaximumRetainedBatches
-  ) {
+  package init(owner: AccountRef? = nil) {
     self.owner = owner
-    self.maximumRetainedBatches = max(1, maximumRetainedBatches)
   }
   package func invalidate() {
     guard !isInvalidated else { return }
@@ -173,7 +169,7 @@ import RoostPlatform
     order.append(key)
   }
   private func evictOverflowIfNeeded(preserving current: Key) {
-    while batches.count > maximumRetainedBatches {
+    while batches.count > Self.defaultMaximumRetainedBatches {
       guard
         let index = order.firstIndex(where: { key in
           key != current && batches[key]?.running != true

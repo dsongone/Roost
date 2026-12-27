@@ -207,14 +207,8 @@ enum TimelineImageRequestPlanner {
     }
 
     var output: [ImageRequest] = []
-    var seen: Set<TimelineImagePrefetchKey> = []
-
-    func appendUnique(_ request: ImageRequest?) {
-      guard let request else { return }
-      let key = TimelineImagePrefetchKey(request)
-      if seen.insert(key).inserted {
-        output.append(request)
-      }
+    func append(_ request: ImageRequest?) {
+      if let request { output.append(request) }
     }
 
     for rendered in displayedChildren {
@@ -231,17 +225,17 @@ enum TimelineImageRequestPlanner {
       switch child.content {
       case .post(let post):
         let expanded = query.timeline == .post && post.id?.postID == query.owner
-        let postRequests = requests(
-          for: post,
-          expanded: expanded,
-          section: childPostSection,
-          mediaGrid: mediaGrid,
-          revealedPosts: revealedPosts,
-          mediaWarningRevealed: isMediaWarningRevealed(child.id, post.id),
-          selectedCarouselMedia: selectedCarouselMedia(child.id, post.id),
-          context: context,
-          priority: priority)
-        for request in postRequests { appendUnique(request) }
+        output.append(
+          contentsOf: requests(
+            for: post,
+            expanded: expanded,
+            section: childPostSection,
+            mediaGrid: mediaGrid,
+            revealedPosts: revealedPosts,
+            mediaWarningRevealed: isMediaWarningRevealed(child.id, post.id),
+            selectedCarouselMedia: selectedCarouselMedia(child.id, post.id),
+            context: context,
+            priority: priority))
 
       case .user(let user):
         let isOwner =
@@ -249,7 +243,7 @@ enum TimelineImageRequestPlanner {
           || (query.timeline == .userName && user.username != nil && query.owner != nil
             && user.username!.caseInsensitiveCompare(query.owner!) == .orderedSame)
         if !isOwner {
-          appendUnique(
+          append(
             avatarRequest(
               url: user.avatar, diameter: ReadingStyle.avatar, owner: account,
               environment: context.environment, scale: context.scale, priority: priority))
@@ -258,13 +252,13 @@ enum TimelineImageRequestPlanner {
       case .notification(let notification):
         let people = notification.actors.filter(\.available)
         if let first = people.first {
-          appendUnique(
+          append(
             avatarRequest(
               url: first.avatar, diameter: ReadingStyle.avatar, owner: account,
               environment: context.environment, scale: context.scale, priority: priority))
         }
         for actor in people.dropFirst().prefix(3) {
-          appendUnique(
+          append(
             avatarRequest(
               url: actor.avatar, diameter: notificationParticipantAvatarDiameter, owner: account,
               environment: context.environment, scale: context.scale, priority: priority))
@@ -314,45 +308,38 @@ enum TimelineImageRequestPlanner {
     }
 
     let hasAvatarColumn = post.author != nil && !context.isAccessibilitySize && !expanded
-    let columnWidth = TimelinePostView.estimatedContentWidth(
+    let columnWidth = PostRowMetrics.contentWidth(
       containerWidth: context.containerWidth,
       hasAvatarColumn: hasAvatarColumn,
       density: context.density,
       previewOnly: false)
 
     var output: [ImageRequest] = []
-    var seen: Set<TimelineImagePrefetchKey> = []
-
-    func appendUnique(_ request: ImageRequest?) {
-      guard let request else { return }
-      let key = TimelineImagePrefetchKey(request)
-      if seen.insert(key).inserted {
-        output.append(request)
-      }
+    func append(_ request: ImageRequest?) {
+      if let request { output.append(request) }
     }
 
     if section != .articleTail {
-      appendUnique(
+      append(
         avatarRequest(
           url: post.author?.avatar, diameter: ReadingStyle.avatar, owner: post.owner,
           environment: context.environment, scale: context.scale, priority: priority))
 
-      if let card = post.card,
-        let cardRequest = linkCardPrefetchRequest(
-          card: card,
-          compact: post.quote != nil && !expanded,
-          columnWidth: columnWidth,
-          owner: post.owner,
-          context: context,
-          priority: priority)
-      {
-        appendUnique(cardRequest)
+      if let card = post.card {
+        append(
+          linkCardPrefetchRequest(
+            card: card,
+            compact: post.quote != nil && !expanded,
+            columnWidth: columnWidth,
+            owner: post.owner,
+            context: context,
+            priority: priority))
       }
     }
 
     if section == .articleHeader {
       if mediaAllowed, let cover = post.article?.body?.cover {
-        appendUnique(
+        append(
           postMediaRequest(
             media: cover, columnWidth: columnWidth, owner: post.owner,
             imageQuality: context.imageQuality, environment: context.environment,
@@ -367,7 +354,7 @@ enum TimelineImageRequestPlanner {
           selectedCarouselMedia: selectedCarouselMedia,
           isAccessibilitySize: context.isAccessibilitySize)
         {
-          appendUnique(
+          append(
             postMediaRequest(
               media: media, columnWidth: columnWidth, owner: post.owner,
               imageQuality: context.imageQuality, environment: context.environment,
@@ -377,7 +364,7 @@ enum TimelineImageRequestPlanner {
 
       if let quote = post.quote, quote.available {
         if quote.author != nil || quote.authorAvatar != nil {
-          appendUnique(
+          append(
             avatarRequest(
               url: quote.authorAvatar, diameter: TimelinePostView.quoteAvatar, owner: post.owner,
               environment: context.environment, scale: context.scale, priority: priority))
@@ -386,7 +373,7 @@ enum TimelineImageRequestPlanner {
         if quoteAccess.isAllowed, let quoteMedia = quote.media.first {
           let bodyKind = TimelinePostView.quoteBody(available: quote.available, text: quote.text)
           let hasSideThumbnail = bodyKind == .text && !context.isAccessibilitySize
-          appendUnique(
+          append(
             quoteMediaRequest(
               media: quoteMedia, hasSideThumbnail: hasSideThumbnail, columnWidth: columnWidth,
               owner: post.owner, imageQuality: context.imageQuality,
@@ -413,27 +400,18 @@ enum TimelineImageRequestPlanner {
         .isAllowed
     else { return [] }
 
-    let columnWidth = TimelinePostView.estimatedContentWidth(
+    let columnWidth = PostRowMetrics.contentWidth(
       containerWidth: context.containerWidth,
       hasAvatarColumn: false,
       density: context.density,
       previewOnly: false)
 
-    var output: [ImageRequest] = []
-    var seen: Set<TimelineImagePrefetchKey> = []
-    for media in block.media.prefix(maximumPrefetchedMediaPerPost) {
-      if let request = postMediaRequest(
+    return block.media.prefix(maximumPrefetchedMediaPerPost).compactMap { media in
+      postMediaRequest(
         media: media, columnWidth: columnWidth, owner: post.owner,
         imageQuality: context.imageQuality, environment: context.environment,
         scale: context.scale, priority: priority)
-      {
-        let key = TimelineImagePrefetchKey(request)
-        if seen.insert(key).inserted {
-          output.append(request)
-        }
-      }
     }
-    return output
   }
 
   private static func firstScreenMedia(
@@ -464,27 +442,13 @@ enum TimelineImageRequestPlanner {
     context: TimelineRowImageContext,
     priority: Priority
   ) -> ImageRequest? {
-    guard card.kind != .poll, let url = PostCardView.destination(card), let image = card.image
-    else {
-      return nil
-    }
-    let informative: Bool
-    if case .unknown = card.kind { informative = false } else { informative = true }
-    guard
-      informative || url.host?.lowercased() != "t.co" || card.title?.isEmpty == false
-        || card.summary?.isEmpty == false
+    guard card.kind != .poll, PostCardGeometry.visibleLinkURL(card) != nil, let image = card.image
     else { return nil }
-
-    let shownKind: PostCard.Kind =
-      compact && card.kind == .summaryLargeImage ? .summary : card.kind
     let dimension: CGFloat
-    switch shownKind {
-    case .summary:
-      dimension = 72
-    case .summaryLargeImage, .broadcast:
-      dimension = columnWidth
-    case .unknown, .poll, .audioSpace:
-      return nil
+    switch PostCardGeometry.shownKind(card: card, compact: compact) {
+    case .summary: dimension = PostCardGeometry.thumbnailSize
+    case .summaryLargeImage, .broadcast: dimension = columnWidth
+    case .unknown, .poll, .audioSpace: return nil
     }
     return cardImageRequest(
       image: image, dimension: dimension, owner: owner, imageQuality: context.imageQuality,

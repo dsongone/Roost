@@ -2,6 +2,7 @@ import Foundation
 public import Observation
 public import RoostDomain
 public import RoostIdentity
+import RoostLinks
 
 public nonisolated struct SearchSelection: Sendable, Equatable, Hashable {
   public let query: QueryIdentity
@@ -66,11 +67,7 @@ public final class SearchModel {
     let explicit = value.hasPrefix("@")
     guard explicit || peopleOnly else { return nil }
     let username = explicit ? String(value.dropFirst()) : value
-    guard !username.isEmpty, username.utf8.count <= 15,
-      username.utf8.allSatisfy({
-        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
-      })
-    else { return nil }
+    guard LinkGrammar.validUsername(username) else { return nil }
     return username.lowercased()
   }
 

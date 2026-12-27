@@ -50,9 +50,8 @@ public enum MediaSavePlanner {
     switch media.kind {
     case .image:
       guard selection == .best else { return .failure(.unsupportedMedia) }
-      // Direct message images need the account's credentials; saving never sends them.
       guard let url = media.previewURL, let resource = try? ImageVariantResolver.resolve(url),
-        resource.family != .directMessage, let candidate = resource.candidate(for: .original)
+        let candidate = resource.candidate(for: .original)
       else { return .failure(.unsupportedMedia) }
       return .success(
         MediaSavePlan(

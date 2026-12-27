@@ -14,14 +14,6 @@ import UIKit
 @Suite(.serialized)
 @MainActor
 struct ComposerReplyLayoutTests {
-  private func textView(in view: UIView) -> UITextView? {
-    if let textView = view as? UITextView { return textView }
-    for subview in view.subviews {
-      if let found = textView(in: subview) { return found }
-    }
-    return nil
-  }
-
   private static let owner = AccountRef(
     id: AccountID(userID: "SYNTHETIC-reply-layout"), sessionGeneration: 1)
 
@@ -47,10 +39,7 @@ struct ComposerReplyLayoutTests {
     let root = try temporaryRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     let composer = try await model(target, root: root)
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: ComposerView(model: composer)
         .frame(width: 440, height: 700)
@@ -58,11 +47,7 @@ struct ComposerReplyLayoutTests {
         .environment(\.dynamicTypeSize, .large))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     try await waitForNativeFrame {
       guard let editor = textView(in: window) else { return false }
       return editor.window != nil && editor.bounds.width > 0

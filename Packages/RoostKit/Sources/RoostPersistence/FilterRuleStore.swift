@@ -8,24 +8,9 @@ import SwiftData
 public struct FilterRuleStore: FilterRuleStoring {
   public static let localSource = FilterRuleSource.local.id
   private let persistence: PersistenceActor
-  private let encodeLocal: @Sendable ([FilterRule]) throws -> Data
-  private let encodeBundle: @Sendable (VerifiedFilterBundle) throws -> Data
 
   public init(persistence: PersistenceActor) {
-    self.init(
-      persistence: persistence,
-      encodeLocal: { try JSONEncoder().encode($0) },
-      encodeBundle: { try JSONEncoder().encode($0) })
-  }
-
-  init(
-    persistence: PersistenceActor,
-    encodeLocal: @escaping @Sendable ([FilterRule]) throws -> Data,
-    encodeBundle: @escaping @Sendable (VerifiedFilterBundle) throws -> Data
-  ) {
     self.persistence = persistence
-    self.encodeLocal = encodeLocal
-    self.encodeBundle = encodeBundle
   }
 
   public func read(owner: AccountRef) async throws -> StoredFilterRules {
@@ -36,7 +21,7 @@ public struct FilterRuleStore: FilterRuleStoring {
     guard rules.allSatisfy({ $0.source == .local }) else {
       throw FilterRuleStoreError.invalidSource
     }
-    let payload = try encodeLocal(rules)
+    let payload = try JSONEncoder().encode(rules)
     try await persistence.writeFilterRules(payload, source: Self.localSource, owner: owner)
   }
   @concurrent
@@ -46,7 +31,7 @@ public struct FilterRuleStore: FilterRuleStoring {
       source != HardLaborFilterList.sourceID,
       bundle.rules.allSatisfy({ $0.source == bundle.manifest.source })
     else { throw FilterRuleStoreError.invalidSource }
-    let payload = try encodeBundle(bundle)
+    let payload = try JSONEncoder().encode(bundle)
     try await persistence.writeFilterRules(payload, source: source, owner: owner)
   }
   public func removeBundle(_ source: String, owner: AccountRef) async throws {
@@ -61,11 +46,12 @@ public struct FilterRuleStore: FilterRuleStoring {
   public func saveKeywords(
     _ list: KeywordFilterList, scope: KeywordFilterScope, owner: AccountRef
   ) async throws {
-    try await persistence.writeKeywords(list, scope: scope, owner: owner)
+    try await persistence.writeVersionedFilterList(list, source: scope.sourceID, owner: owner)
   }
 
   public func saveHardLabor(_ list: HardLaborFilterList, owner: AccountRef) async throws {
-    try await persistence.writeHardLabor(list, owner: owner)
+    try await persistence.writeVersionedFilterList(
+      list, source: HardLaborFilterList.sourceID, owner: owner)
   }
 }
 
@@ -136,29 +122,18 @@ extension PersistenceActor {
       hardLabor: hardLabor)
   }
 
-  func writeKeywords(_ list: KeywordFilterList, scope: KeywordFilterScope, owner: AccountRef) throws
-  {
+  func writeVersionedFilterList<List: Codable & Sendable>(
+    _ list: List, source: String, owner: AccountRef
+  ) throws {
     try validatePreferenceScope(.account(owner.id), owner: owner)
     // Preserve both future formats and malformed payloads, just as an unreadable global row.
-    for row in try filterRows(owner.id) where row.sourceID == scope.sourceID {
+    for row in try filterRows(owner.id) where row.sourceID == source {
       guard row.formatVersion == 2,
-        (try? JSONDecoder().decode(KeywordFilterList.self, from: row.payload)) != nil
+        (try? JSONDecoder().decode(List.self, from: row.payload)) != nil
       else { throw FilterRuleStoreError.unsupportedVersion }
     }
     try writeFilterRules(
-      JSONEncoder().encode(list), source: scope.sourceID, owner: owner, formatVersion: 2)
-  }
-
-  func writeHardLabor(_ list: HardLaborFilterList, owner: AccountRef) throws {
-    try validatePreferenceScope(.account(owner.id), owner: owner)
-    for row in try filterRows(owner.id) where row.sourceID == HardLaborFilterList.sourceID {
-      guard row.formatVersion == 2,
-        (try? JSONDecoder().decode(HardLaborFilterList.self, from: row.payload)) != nil
-      else { throw FilterRuleStoreError.unsupportedVersion }
-    }
-    try writeFilterRules(
-      JSONEncoder().encode(list), source: HardLaborFilterList.sourceID, owner: owner,
-      formatVersion: 2)
+      JSONEncoder().encode(list), source: source, owner: owner, formatVersion: 2)
   }
 
   func writeFilterRules(

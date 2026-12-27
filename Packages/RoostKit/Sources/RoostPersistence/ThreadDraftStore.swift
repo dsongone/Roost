@@ -161,15 +161,6 @@ extension PersistenceActor {
     return value
   }
 
-  /// Group rows do not own extra attachment references; their validated children do.
-  func storedDraftAttachments(_ row: DraftRecord) throws -> [DraftAttachment] {
-    if row.isThreadManifest {
-      _ = try readThreadRow(row)
-      return []
-    }
-    return try draftPayload(row).allAttachments
-  }
-
   /// Editing needs the validated child records and payloads as well as the visible draft.
   /// Listing and post-commit reads can use the same validation without building those maps.
   private func loadThreadRow(

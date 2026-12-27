@@ -222,7 +222,7 @@ package enum ReadingStyle {
   nonisolated static let insertionScale: CGFloat = 0.94
   /// Floating glass that arrives or leaves on its own (a bottom notice card, the new-posts
   /// capsule): the glass materializes, as the system's glass does (`glassEffectTransition`
-  /// `.materialize`, the default for glass outside a `FloatingGlassGroup`), so the view adds no
+  /// `.materialize`, the default for glass outside a `GlassEffectContainer`), so the view adds no
   /// fade of its own: a fade over glass shows the posts behind through the card's words. It
   /// slides in from `edge` with the transaction's `motion`; under Reduce Motion it only
   /// materializes. Not for `.overMedia` glass, whose dim is not glass and would cut in.
@@ -657,30 +657,18 @@ private struct Hairline<S: InsettableShape>: ViewModifier {
   }
 }
 
-private struct CategoryPickerStyle: ViewModifier {
-  func body(content: Content) -> some View {
-    FittedSegments {
-      content.pickerStyle(.segmented)
-    } fallback: {
-      content.pickerStyle(.menu)
-    }
-  }
-}
-
 /// Fixed categories as segments across the offered width while every title fits at its natural
 /// size; otherwise, and always at accessibility sizes, the fallback (a current-value menu).
 /// `ViewThatFits` measures the segments at their ideal width and then gives them the whole row.
-struct FittedSegments<Segments: View, Fallback: View>: View {
-  @ViewBuilder let segments: Segments
-  @ViewBuilder let fallback: Fallback
+private struct CategoryPickerStyle: ViewModifier {
   @Environment(\.dynamicTypeSize) private var dynamicType
-  var body: some View {
+  func body(content: Content) -> some View {
     if dynamicType.isAccessibilitySize {
-      fallback
+      content.pickerStyle(.menu)
     } else {
       ViewThatFits(in: .horizontal) {
-        segments
-        fallback
+        content.pickerStyle(.segmented)
+        content.pickerStyle(.menu)
       }
     }
   }

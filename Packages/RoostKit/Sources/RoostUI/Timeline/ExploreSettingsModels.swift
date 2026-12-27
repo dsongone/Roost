@@ -18,7 +18,7 @@ public import RoostIdentity
   let cooldown: LocalRequestCooldown
   @ObservationIgnored private let source: (any ExploreSettingsChanging)?
   @ObservationIgnored private var generation = UUID()
-  @ObservationIgnored private var automaticRead: (id: UUID, task: Task<Void, Never>)?
+  @ObservationIgnored private let automaticRead = AutomaticReadCoalescer()
   @ObservationIgnored private var observation: RequestObservation?
   private nonisolated enum WriteField: Hashable, Sendable {
     case toggle(ExploreSetting)
@@ -53,8 +53,7 @@ public import RoostIdentity
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    automaticRead?.task.cancel()
-    automaticRead = nil
+    automaticRead.cancel()
     writes.stop()
     generation = UUID()
     confirmedValue = nil
@@ -71,22 +70,11 @@ public import RoostIdentity
   }
   /// Display reads survive view reconstruction; explicit reloads remain fresh.
   public func loadIfNeeded() async {
-    guard !Task.isCancelled, !isInvalidated, owner != nil else { return }
-    if let read = automaticRead {
-      await read.task.value
-      return
-    }
-    guard !loading, !busy, !(confirmedValue != nil && !failed) else { return }
-    let id = UUID()
-    let task = Task {
-      guard !Task.isCancelled, !isInvalidated, automaticRead?.id == id, !loading, !busy else {
-        return
-      }
-      await load()
-    }
-    automaticRead = (id, task)
-    await task.value
-    if automaticRead?.id == id { automaticRead = nil }
+    guard !isInvalidated, owner != nil else { return }
+    await automaticRead.run(
+      shouldStart: { !loading && !busy && !(confirmedValue != nil && !failed) },
+      canExecute: { !self.isInvalidated && !self.loading && !self.busy },
+      load: { await self.load() })
   }
   public func load() async {
     guard !isInvalidated, let owner, let source, !busy, !cooldown.waiting else { return }

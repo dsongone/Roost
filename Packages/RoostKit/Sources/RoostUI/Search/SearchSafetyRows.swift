@@ -37,16 +37,12 @@ struct SearchSafetyRows: View {
       StatusRow(tone: .unknown, Text("Search settings unknown"), retry: model.failed ? nil : read)
         .accessibilityIdentifier("search-safety-unknown")
     }
-    // One retry, on the status it answers: the failed read, else the unknown values, else the
-    // change whose result is unknown.
     if model.failed {
       StatusRow(
         tone: .failure, Text("Could not read search settings from X."),
         retry: model.loading ? nil : retry("Retry"))
     }
-    PostActionStatus(
-      outcome: model.result?.outcome,
-      retry: model.failed || model.value == nil || model.loading ? nil : read)
+    PostActionStatus(outcome: model.result?.outcome)
   }
 
   private var read: RetryAction { retry("Read again") }

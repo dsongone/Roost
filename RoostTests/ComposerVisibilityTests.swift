@@ -201,8 +201,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     #expect(ThreadComposerScrollPolicy.needsFooterReveal(footerSpan: nil, visibleRange: 170...550))
   }
 
-  @Test @MainActor func threadModelAddReturnsNewIDAndNilOnConflictOrLimit() async throws {
-    let owner = AccountRef(id: AccountID(userID: "thread-add-test"), sessionGeneration: 1)
+  private func openLoggedInDatabase(for owner: AccountRef) async throws -> PersistenceActor {
     let database = try await PersistenceActor.open(inMemory: true)
     let context = UUID()
     try await database.beginLogin(account: owner.id, contextID: context)
@@ -213,13 +212,12 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
         vaultVersion: CredentialVersion(incarnation: UUID(), revision: 1)))
     try await database.commitLogin(contextID: context)
     try await database.finishLoginCleanup(contextID: context)
-    let drafts = DraftStore(persistence: database)
-    let rawThreads = ThreadDraftStore(persistence: database)
-    let store = ToggleFailThreadStore(inner: rawThreads)
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let attachments = AttachmentStore(root: root)
+    return database
+  }
+
+  private func makeThreadCoordinator(
+    drafts: DraftStore, threads: ThreadDraftStore, attachments: AttachmentStore, root: URL
+  ) throws -> ThreadPublishCoordinator {
     let publisher = StubPublisher()
     let publishing = PublishCoordinator(
       drafts: drafts, attachments: attachments,
@@ -227,11 +225,24 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
         commands: StubUploadCommands(), policy: try ProcessingWaitPolicy(),
         scratch: root.appendingPathComponent("segments")),
       publisher: publisher,
-      category: { _, _ in "tweet_image" }, threadDrafts: rawThreads,
-      threadMediaPolicy: .ordinary)
-    let coordinator = ThreadPublishCoordinator(
-      threads: rawThreads, drafts: drafts, publishing: publishing, verifier: publisher,
+      category: { _, _ in "tweet_image" }, threadDrafts: threads, threadMediaPolicy: .ordinary)
+    return ThreadPublishCoordinator(
+      threads: threads, drafts: drafts, publishing: publishing, verifier: publisher,
       mediaPolicy: .ordinary)
+  }
+
+  @Test @MainActor func threadModelAddReturnsNewIDAndNilOnConflictOrLimit() async throws {
+    let owner = AccountRef(id: AccountID(userID: "thread-add-test"), sessionGeneration: 1)
+    let database = try await openLoggedInDatabase(for: owner)
+    let drafts = DraftStore(persistence: database)
+    let rawThreads = ThreadDraftStore(persistence: database)
+    let store = ToggleFailThreadStore(inner: rawThreads)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let attachments = AttachmentStore(root: root)
+    let coordinator = try makeThreadCoordinator(
+      drafts: drafts, threads: rawThreads, attachments: attachments, root: root)
     let initial = (0..<(ThreadDraft.maximumItems - 1)).map {
       Draft(owner: owner.id, target: .newPost, text: "Part \($0)")
     }
@@ -273,50 +284,26 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
   @Test(.timeLimit(.minutes(1))) @MainActor
   func aContinuedThreadFocusesItsEmptyPartAndKeepsTextChangedOutside() async throws {
     let owner = AccountRef(id: AccountID(userID: "thread-text-test"), sessionGeneration: 1)
-    let database = try await PersistenceActor.open(inMemory: true)
-    let context = UUID()
-    try await database.beginLogin(account: owner.id, contextID: context)
-    try await database.installLogin(
-      AccountMetadata(
-        registration: AccountRegistration(id: owner.id, loginContextID: context),
-        credential: CredentialRef(account: owner, audience: .xWeb, mode: .cookie, revision: 1),
-        vaultVersion: CredentialVersion(incarnation: UUID(), revision: 1)))
-    try await database.commitLogin(contextID: context)
-    try await database.finishLoginCleanup(contextID: context)
+    let database = try await openLoggedInDatabase(for: owner)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let drafts = DraftStore(persistence: database)
     let threads = ThreadDraftStore(persistence: database)
     let attachments = AttachmentStore(root: root)
-    let publisher = StubPublisher()
-    let publishing = PublishCoordinator(
-      drafts: drafts, attachments: attachments,
-      uploader: MediaUploader(
-        commands: StubUploadCommands(), policy: try ProcessingWaitPolicy(),
-        scratch: root.appendingPathComponent("segments")),
-      publisher: publisher,
-      category: { _, _ in "tweet_image" }, threadDrafts: threads, threadMediaPolicy: .ordinary)
     let parts = ["First part", ""].map { Draft(owner: owner.id, target: .newPost, text: $0) }
     let model = ThreadComposerModel(
       owner: owner, group: ThreadDraft(owner: owner.id, items: parts), threads: threads,
       drafts: drafts, attachments: attachments,
-      coordinator: ThreadPublishCoordinator(
-        threads: threads, drafts: drafts, publishing: publishing, verifier: publisher,
-        mediaPolicy: .ordinary), publishingAvailable: true)
+      coordinator: try makeThreadCoordinator(
+        drafts: drafts, threads: threads, attachments: attachments, root: root),
+      publishingAvailable: true)
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     window.rootViewController = UIHostingController(
       rootView: ThreadHostView(model: model, onFrames: { _ in }))
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     func editor(_ id: UUID, in view: UIView? = nil) -> UITextView? {
       let view = view ?? window
       if let text = view as? UITextView, text.accessibilityIdentifier == "thread-text-\(id)" {
@@ -329,7 +316,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     let first = try #require(editor(parts[0].id))
     #expect(first.text == "First part")
 
-    model[partText: parts[0].id] = "Rewritten in the details editor"
+    model.setText("Rewritten in the details editor", for: parts[0].id)
     try await waitForNativeFrame { first.text == "Rewritten in the details editor" }
     #expect(first.becomeFirstResponder())
     first.insertText("!")
@@ -353,10 +340,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     model.addPoll()
 
     let box = FrameCaptureBox()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let view = ComposerView(model: model)
       .frame(width: 440, height: 540)
       .fixedSize()
@@ -368,11 +352,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     let host = UIHostingController(rootView: view)
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame {
       box.frames["composer-add-poll-choice"]?.first != nil
@@ -415,10 +395,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     model.text = String(repeating: "a", count: 100)
 
     let box = FrameCaptureBox()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: ComposerView(model: model)
         .frame(width: width, height: 700)
@@ -428,11 +405,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
         .onPreferenceChange(ComposerRenderedFramesKey.self) { box.frames = $0 })
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame { box.frames["composer-insert-tools"]?.first != nil }
     for _ in 0..<6 { try await nextNativeFrame() }
@@ -493,34 +466,15 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
   @Test(.timeLimit(.minutes(1))) @MainActor
   func threadAddingAPartFocusesItAboveToolsAndMenuMovesParts() async throws {
     let owner = AccountRef(id: AccountID(userID: "thread-add-focus-test"), sessionGeneration: 1)
-    let database = try await PersistenceActor.open(inMemory: true)
-    let context = UUID()
-    try await database.beginLogin(account: owner.id, contextID: context)
-    try await database.installLogin(
-      AccountMetadata(
-        registration: AccountRegistration(id: owner.id, loginContextID: context),
-        credential: CredentialRef(account: owner, audience: .xWeb, mode: .cookie, revision: 1),
-        vaultVersion: CredentialVersion(incarnation: UUID(), revision: 1)))
-    try await database.commitLogin(contextID: context)
-    try await database.finishLoginCleanup(contextID: context)
+    let database = try await openLoggedInDatabase(for: owner)
     let drafts = DraftStore(persistence: database)
     let rawThreads = ThreadDraftStore(persistence: database)
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let attachments = AttachmentStore(root: root)
-    let publisher = StubPublisher()
-    let publishing = PublishCoordinator(
-      drafts: drafts, attachments: attachments,
-      uploader: MediaUploader(
-        commands: StubUploadCommands(), policy: try ProcessingWaitPolicy(),
-        scratch: root.appendingPathComponent("segments")),
-      publisher: publisher,
-      category: { _, _ in "tweet_image" }, threadDrafts: rawThreads,
-      threadMediaPolicy: .ordinary)
-    let coordinator = ThreadPublishCoordinator(
-      threads: rawThreads, drafts: drafts, publishing: publishing, verifier: publisher,
-      mediaPolicy: .ordinary)
+    let coordinator = try makeThreadCoordinator(
+      drafts: drafts, threads: rawThreads, attachments: attachments, root: root)
     let p1 = Draft(owner: owner.id, target: .newPost, text: "第一条正文")
     let p2 = Draft(owner: owner.id, target: .newPost, text: "第二条正文")
     let p3 = Draft(owner: owner.id, target: .newPost, text: "")
@@ -530,18 +484,11 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
       coordinator: coordinator, publishingAvailable: true)
 
     let box = FrameCaptureBox()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(rootView: ThreadHostView(model: model) { box.frames = $0 })
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     // Every part writes in the post editor's own text view, and none takes the keyboard on
     // its own when the thread opens.

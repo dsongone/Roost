@@ -755,7 +755,7 @@
     @ViewBuilder let list: () -> Suggestions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var frame: CGRect? {
-      if case .anchored(let frame, _) = placement { return frame }
+      if case .anchored(let frame) = placement { return frame }
       return nil
     }
     var body: some View {

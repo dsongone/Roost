@@ -1,6 +1,6 @@
 import Foundation
-public import RoostDomain
-public import RoostIdentity
+package import RoostDomain
+package import RoostIdentity
 import RoostPlatform
 
 /// Re-evaluates the latest normalized restriction at the execution boundary, after every await.
@@ -10,7 +10,7 @@ public nonisolated struct MediaAccessValidator: Sendable {
   let settings: @Sendable (AccountRef) async -> SensitiveMediaSettings?
   let validateOwner: @Sendable (AccountRef) async throws -> Void
   let readVisibility: (@Sendable (PostIdentity, AccountRef) async throws -> Void)?
-  public init(
+  package init(
     store: TimelineStore,
     settings: @escaping @Sendable (AccountRef) async -> SensitiveMediaSettings?,
     validateOwner: @escaping @Sendable (AccountRef) async throws -> Void,
@@ -21,24 +21,13 @@ public nonisolated struct MediaAccessValidator: Sendable {
     self.validateOwner = validateOwner
     self.readVisibility = readVisibility
   }
-  public func access(post: PostIdentity, owner: AccountRef) async throws -> MediaAccess {
-    try await access(appearance: PostAppearance(post: post), owner: owner)
-  }
-  /// Passive execution eligibility. Unknown is not permission; only an explicit execution
-  /// starts a focal read. The reading observer below keeps unknown ordinary posts visible.
-  public func access(appearance: PostAppearance, owner: AccountRef) async throws -> MediaAccess {
-    let (latest, preferences) = try await resolution(
-      appearance: appearance, owner: owner, use: .download, resolveUnknown: false)
-    return latest.mediaAccess(settings: preferences)
-  }
   private func resolution(
-    appearance: PostAppearance, owner: AccountRef, use: PostRestrictionUse = .reading,
-    resolveUnknown: Bool = true
+    appearance: PostAppearance, owner: AccountRef, use: PostRestrictionUse = .reading
   ) async throws
     -> (EffectivePostRestrictions, SensitiveMediaSettings?)
   {
     try await validateOwner(owner)
-    if use != .reading, resolveUnknown {
+    if use != .reading {
       try await resolveVisibility(appearance: appearance, owner: owner)
     }
     // One consistent pair: the restrictions are read once, between two equal settings reads,
@@ -73,10 +62,7 @@ public nonisolated struct MediaAccessValidator: Sendable {
     let latest = try await store.effectiveRestrictions(appearance: appearance, owner: owner)
     guard latest.unknownVisibility.isEmpty else { throw PostVisibilityReadError.unknown }
   }
-  public func download(_ media: Media, post: PostIdentity?, owner: AccountRef) async throws {
-    try await download(media, appearance: post.map { PostAppearance(post: $0) }, owner: owner)
-  }
-  public func download(_ media: Media, appearance: PostAppearance?, owner: AccountRef) async throws
+  package func download(_ media: Media, appearance: PostAppearance?, owner: AccountRef) async throws
   {
     guard let appearance else { throw PostManagementError.unavailable }
     let (latest, preferences) = try await resolution(
@@ -88,26 +74,7 @@ public nonisolated struct MediaAccessValidator: Sendable {
       access.canExport, access.canView(current)
     else { throw PostManagementError.unavailable }
   }
-  public func resolveDownloadPermission(_ media: Media, post: PostIdentity?, owner: AccountRef)
-    async throws
-  {
-    try await resolveDownloadPermission(
-      media, appearance: post.map { PostAppearance(post: $0) }, owner: owner)
-  }
-  public func resolveDownloadPermission(
-    _ media: Media, appearance: PostAppearance?, owner: AccountRef
-  )
-    async throws
-  {
-    guard let appearance else { throw PostManagementError.unavailable }
-    // Retained for callers of the previous API. No download-permission read is performed.
-    try await download(media, appearance: appearance, owner: owner)
-  }
-  public func imageSource(_ post: PostIdentity, owner: AccountRef, includesMedia: Bool) async throws
-  {
-    try await imageSource(PostAppearance(post: post), owner: owner, includesMedia: includesMedia)
-  }
-  public func imageSource(_ appearance: PostAppearance, owner: AccountRef, includesMedia: Bool)
+  package func imageSource(_ appearance: PostAppearance, owner: AccountRef, includesMedia: Bool)
     async throws
   {
     let (latest, preferences) = try await resolution(
@@ -119,12 +86,7 @@ public nonisolated struct MediaAccessValidator: Sendable {
   }
   /// An entity-only binding: no network request and no invented cursor. The ordinary store's
   /// snapshot stream carries later deletions and restriction changes to an already open sheet.
-  public func observe(_ post: PostIdentity, owner: AccountRef) async throws -> AsyncStream<
-    MediaAccess
-  > {
-    try await observe(PostAppearance(post: post), owner: owner)
-  }
-  public func observe(_ appearance: PostAppearance, owner: AccountRef) async throws -> AsyncStream<
+  package func observe(_ appearance: PostAppearance, owner: AccountRef) async throws -> AsyncStream<
     MediaAccess
   > {
     let root = appearance.ancestors.first ?? appearance.post

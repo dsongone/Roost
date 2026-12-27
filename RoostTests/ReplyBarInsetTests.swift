@@ -12,41 +12,6 @@ import UIKit
 @testable import RoostPersistence
 @testable import RoostUI
 
-private actor ReplyBarScriptedSource: TimelineDataSource {
-  private let fixture: (QueryIdentity, [TimelineEntry], EntityDelta)
-
-  init(_ query: QueryIdentity, _ entries: [TimelineEntry], _ delta: EntityDelta) {
-    fixture = (query, entries, delta)
-  }
-
-  func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
-    let query = ticket.binding.query
-    let found = query == fixture.0
-    let batch = NormalizedBatch(
-      entities: found ? fixture.2 : EntityDelta(),
-      patch: TimelinePatch(
-        query: query, direction: ticket.direction,
-        instructions: [.clear, .add(found ? fixture.1 : [])]),
-      issues: [])
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    return TimelineReadDelivery(batch: batch, lease: lease, receivedAt: Date())
-  }
-
-  func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
-}
-
-private actor ReplyBarStubImages: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
-}
-
 /// A post page in a stack, as a tab shows one, with an editor to open and the tab's room for a
 /// page's bottom bar.
 @MainActor private struct ReplyBarHostView: View {
@@ -62,7 +27,7 @@ private actor ReplyBarStubImages: ImageLoading {
   var body: some View {
     NavigationStack {
       TimelinePageView(
-        query: query, account: account, reader: reader, images: ReplyBarStubImages(),
+        query: query, account: account, reader: reader, images: NoImageLoader(),
         environment: MediaEnvironment(isExpensive: false, isConstrained: false, isLowPower: false)
       )
       .navigationTitle("Post")
@@ -81,12 +46,7 @@ private actor ReplyBarStubImages: ImageLoading {
           owner: account, post: PostIdentity(postID: id), model: focalTranslation)
       }
     }
-    .environment(
-      \.timelineFilters,
-      TimelineFilters(account: account.id, revision: 1, rules: .empty, settled: true)
-    )
-    .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-    .environment(\.scenePhase, .active)
+    .timelineTestEnvironment(account: account.id)
     .environment(\.timelineOverlayPresented, false)
   }
 }
@@ -95,13 +55,6 @@ private actor ReplyBarStubImages: ImageLoading {
 @MainActor
 struct ReplyBarInsetTests {
   private let owner = AccountRef(id: AccountID(userID: "reply-bar-inset"), sessionGeneration: 1)
-
-  private func controllers(in root: UIViewController) -> [TimelineCollectionViewController] {
-    var found: [TimelineCollectionViewController] = []
-    if let controller = root as? TimelineCollectionViewController { found.append(controller) }
-    for child in root.children { found.append(contentsOf: controllers(in: child)) }
-    return found
-  }
 
   /// The focused post first, then its replies, longer together than the screen.
   private func makeConversation(query: QueryIdentity, focal: String, replies: Int)
@@ -157,10 +110,7 @@ struct ReplyBarInsetTests {
   @Test(.timeLimit(.minutes(1)), arguments: [ReadingScene.home, .detail, .article])
   func translatesBelowTheViewportBeforeScrolling(page: ReadingScene) async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let focal = "translation-focal"
     let query =
       page != .home
@@ -198,7 +148,7 @@ struct ReplyBarInsetTests {
     }
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
-      source: ReplyBarScriptedSource(query, entries, delta))
+      source: ScriptedTimelineSource([query: (entries, delta)]))
     let persistence = try await PersistenceActor.open(inMemory: true)
     let store = PreferenceStore(persistence: persistence)
     _ = try await store.write("zh-Hans", key: .translationTargetLanguage, scope: .device)
@@ -208,21 +158,14 @@ struct ReplyBarInsetTests {
     let prefs = PreferencesModel(store: store)
     await prefs.loadDevice()
     let translator = SharedPostTranslator(source: StubTranslator())
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: ReplyBarHostView(
         query: query, account: owner, reader: reader, preferences: prefs,
         pool: InlinePlaybackPool(), clearance: BottomBarClearance(), translator: translator))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     func controller() -> TimelineCollectionViewController? {
       controllers(in: host).first { $0.currentInput?.query == query }
     }
@@ -346,13 +289,8 @@ struct ReplyBarInsetTests {
 
   @Test func historyReusesAnExactTranslationAfterRestart() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    defer { removeCacheRoot(root) }
+    let prefs = try await makeTestPreferences()
     let entry = ReadingHistoryEntry(
       id: PostIdentity(postID: "saved"), lastObservedAt: .now, observationOrder: 1,
       content: .init(text: "Saved post", authorName: nil, authorHandle: nil, kinds: [.text]),
@@ -376,36 +314,24 @@ struct ReplyBarInsetTests {
   @Test(.timeLimit(.minutes(1)))
   func theLastReplyScrollsClearOfTheReplyBar() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer {
-      RoostCacheDatabase.close(root: root)
-      try? FileManager.default.removeItem(at: root)
-    }
+    defer { removeCacheRoot(root) }
     let focal = "reply-bar-focal"
     let query = QueryIdentity(account: owner.id, timeline: .post, owner: focal)
     let (entries, delta) = makeConversation(query: query, focal: focal, replies: 14)
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
-      source: ReplyBarScriptedSource(query, entries, delta))
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+      source: ScriptedTimelineSource([query: (entries, delta)]))
+    let prefs = try await makeTestPreferences()
     let clearance = BottomBarClearance()
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView: ReplyBarHostView(
         query: query, account: owner, reader: reader, preferences: prefs,
         pool: InlinePlaybackPool(), clearance: clearance))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     func controller() -> TimelineCollectionViewController? {
       controllers(in: host).first { $0.currentInput?.query == query }

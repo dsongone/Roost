@@ -490,6 +490,9 @@ extension PersistenceActor {
     try commitPublication()
   }
 
+  /// Clears an unconfirmed publication receipt (`stored.post == nil`), bumping the draft revision.
+  /// Used both after explicit user verification of an uncertain attempt and when abandoning an
+  /// attempt that provably never reached transport.
   func acknowledgeDraftPublication(_ id: UUID, attempt: UUID, owner: AccountRef) throws -> Draft {
     try validateDraftOwner(owner)
     let row = try publicationRow(id, owner: owner)
@@ -509,31 +512,6 @@ extension PersistenceActor {
       attachments: body.attachments, poll: body.poll,
       updatedAt: row.updatedAt, revision: row.revision, options: body.effectiveOptions,
       videoSource: body.videoSource, unsent: body.unsent)
-  }
-
-  /// Drops a pending attempt that provably never reached transport. Only called when the
-  /// coordinator recorded no dispatch and no post, so no write can exist on X. It never
-  /// applies to a dispatched attempt.
-  func abandonDraftPublication(
-    _ id: UUID, attempt: UUID, owner: AccountRef
-  ) throws -> Draft {
-    try validateDraftOwner(owner)
-    let row = try publicationRow(id, owner: owner)
-    var body = try draftPayload(row)
-    guard body.threadID == nil else { throw ThreadDraftError.linkedItem }
-    guard let stored = body.publication, stored.attempt == attempt, stored.post == nil,
-      !stored.verificationPending || stored.post == nil
-    else { throw DraftError.changed }
-    body.publication = nil
-    row.payload = try JSONEncoder().encode(body)
-    row.revision = UUID()
-    row.updatedAt = Date()
-    try commitPublication()
-    return Draft(
-      id: row.draftID, owner: owner.id, target: body.target, text: body.text,
-      attachments: body.attachments, poll: body.poll, updatedAt: row.updatedAt,
-      revision: row.revision, options: body.effectiveOptions, videoSource: body.videoSource,
-      unsent: body.unsent)
   }
 
   /// The author saw their reply on the service. Never manufacture a remote post ID.
@@ -580,7 +558,8 @@ extension PersistenceActor {
   private func removePublishedDraft(_ row: DraftRecord, body: DraftPayload, owner: AccountRef)
     throws -> [DraftAttachment]
   {
-    let unreferenced = try unreferencedAttachments(of: row)
+    let unreferenced = try unreferencedAttachments(
+      of: row, previousAttachments: body.allAttachments)
     let files = body.allAttachments.filter { unreferenced.contains($0.id) }
     do {
       try deleteUploadRows(forDraftAttachments: unreferenced, owner: owner)

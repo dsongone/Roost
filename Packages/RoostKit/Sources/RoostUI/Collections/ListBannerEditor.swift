@@ -256,25 +256,6 @@ nonisolated enum ListBannerEditorWork {
   }
 
   @discardableResult
-  func selectBytes(
-    _ bytes: Data, fileExtension: String, files: (any ListBannerFileStoring)?, owner: AccountRef,
-    onCleanupFailure: @escaping @MainActor () -> Void
-  ) -> Task<Void, Never>? {
-    guard !saving else { return nil }
-    guard let files else {
-      failUnavailableFiles()
-      return nil
-    }
-    return beginWork { [weak self] token in
-      let stagedFile = await ListBannerEditorWork.stageBytes(
-        bytes, fileExtension: fileExtension, owner: owner, files: files)
-      await Self.finishStagedFile(
-        stagedFile, session: self, token: token, owner: owner, files: files,
-        onCleanupFailure: onCleanupFailure)
-    }
-  }
-
-  @discardableResult
   func selectPickedPhoto(
     files: (any ListBannerFileStoring)?, owner: AccountRef,
     onCleanupFailure: @escaping @MainActor () -> Void,
@@ -409,33 +390,28 @@ nonisolated enum ListBannerEditorWork {
     files: any ListBannerFileStoring,
     onCleanupFailure: @escaping @MainActor () -> Void
   ) async {
+    func reportCleanupFailure() {
+      session?.cleanupFailed = true
+      onCleanupFailure()
+    }
     let staged: ListBannerEditorWork.StagedFile
     switch stagedFile {
     case .staged(let value):
       staged = value
     case .failed(let cleanupFailed):
-      if cleanupFailed {
-        session?.cleanupFailed = true
-        onCleanupFailure()
-      }
+      if cleanupFailed { reportCleanupFailure() }
       if let session, !session.isClosed, session.generation == token, !Task.isCancelled {
         session.failed = true
       }
       return
     case .cancelled(let cleanupFailed):
-      if cleanupFailed {
-        session?.cleanupFailed = true
-        onCleanupFailure()
-      }
+      if cleanupFailed { reportCleanupFailure() }
       return
     }
 
     guard let session, !session.isClosed, session.generation == token, !Task.isCancelled else {
       let discarded = await ListBannerEditorWork.discard(staged.id, owner: owner, files: files)
-      if !discarded {
-        session?.cleanupFailed = true
-        onCleanupFailure()
-      }
+      if !discarded { reportCleanupFailure() }
       return
     }
 
@@ -444,26 +420,17 @@ nonisolated enum ListBannerEditorWork {
     case .ready(let ready):
       guard !session.isClosed, session.generation == token, !Task.isCancelled else {
         let discarded = await ListBannerEditorWork.discard(ready.id, owner: owner, files: files)
-        if !discarded {
-          session.cleanupFailed = true
-          onCleanupFailure()
-        }
+        if !discarded { reportCleanupFailure() }
         return
       }
       session.install(ready, owner: owner, files: files, onCleanupFailure: onCleanupFailure)
     case .failed(let cleanupFailed):
-      if cleanupFailed {
-        session.cleanupFailed = true
-        onCleanupFailure()
-      }
+      if cleanupFailed { reportCleanupFailure() }
       if !session.isClosed, session.generation == token, !Task.isCancelled {
         session.failed = true
       }
     case .cancelled(let cleanupFailed):
-      if cleanupFailed {
-        session.cleanupFailed = true
-        onCleanupFailure()
-      }
+      if cleanupFailed { reportCleanupFailure() }
     }
   }
 
@@ -518,22 +485,6 @@ nonisolated enum ListBannerEditorWork {
   /// Choosing and cropping stays local. Only this sheet's explicit Save uploads an image.
   struct ListBannerEditor: View {
     @Environment(\.dismiss) private var dismiss
-    #if DEBUG
-      @Environment(\.readingDiagnostics.syntheticListBannerPhoto) private var syntheticPhoto
-
-      @ViewBuilder private var localTestPhotoButton: some View {
-        if let syntheticPhoto {
-          Button("Choose photo") {
-            let model = model
-            session.selectBytes(
-              syntheticPhoto, fileExtension: "png", files: model.files, owner: owner,
-              onCleanupFailure: { model.fileCleanupFailed = true })
-          }.accessibilityIdentifier("list-banner-synthetic-photo")
-        }
-      }
-    #else
-      @ViewBuilder private var localTestPhotoButton: some View { EmptyView() }
-    #endif
     let listID: String
     let owner: AccountRef
     let model: ListAppearanceModel
@@ -547,7 +498,6 @@ nonisolated enum ListBannerEditorWork {
       NavigationStack {
         ReadingForm {
           Section {
-            localTestPhotoButton
             PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
               Label("Choose photo", systemImage: "photo")
             }.accessibilityIdentifier("list-banner-photo-library")

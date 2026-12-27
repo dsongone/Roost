@@ -40,14 +40,7 @@
       let web = WKWebView(frame: .zero, configuration: configuration)
       web.customUserAgent = profile.userAgent
       web.navigationDelegate = self
-      web.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(web)
-      NSLayoutConstraint.activate([
-        web.topAnchor.constraint(equalTo: view.topAnchor),
-        web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-        web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      ])
+      view.installFullscreen(web)
       webView = web
       var request = URLRequest(url: page.url)
       request.setValue(profile.acceptLanguage, forHTTPHeaderField: "Accept-Language")
@@ -138,6 +131,19 @@
       guard active else { return }
       state.failed = true
       state.loading = false
+    }
+  }
+
+  extension UIView {
+    func installFullscreen(_ subview: UIView) {
+      subview.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(subview)
+      NSLayoutConstraint.activate([
+        subview.topAnchor.constraint(equalTo: topAnchor),
+        subview.bottomAnchor.constraint(equalTo: bottomAnchor),
+        subview.leadingAnchor.constraint(equalTo: leadingAnchor),
+        subview.trailingAnchor.constraint(equalTo: trailingAnchor),
+      ])
     }
   }
 #endif

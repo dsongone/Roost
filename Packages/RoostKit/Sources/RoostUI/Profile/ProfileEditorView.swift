@@ -271,11 +271,6 @@ struct ProfileEditorView: View {
           StatusRow(
             tone: .failure, Text("Saved on X. The local profile cache could not be updated."))
         }
-      case .changed:
-        StatusRow(
-          tone: .unknown,
-          Text("Your profile changed while you were editing. Reload it before saving."),
-          retry: reload)
       case .unavailable:
         StatusRow(
           tone: .failure,

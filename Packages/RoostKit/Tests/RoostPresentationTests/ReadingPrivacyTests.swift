@@ -20,41 +20,43 @@ actor PrivacyPreferencesStore: PreferenceStoring {
   }
 }
 
+actor Searches: SearchHistoryStoring {
+  var entries = [RecentSearch(id: UUID(), term: "saved", filter: .top, lastUsedAt: Date())]
+  var writes = 0
+  var reads = 0
+  init(_ entries: [RecentSearch]? = nil) { if let entries { self.entries = entries } }
+  func synchronize(_ owner: AccountRef) async {}
+  func read(owner: AccountRef) async throws -> [RecentSearch] {
+    reads += 1
+    return entries
+  }
+  func record(_ term: String, filter: SearchResultFilter, owner: AccountRef) async throws
+    -> [RecentSearch]
+  {
+    writes += 1
+    entries.insert(
+      RecentSearch(id: UUID(), term: term, filter: filter, lastUsedAt: Date()), at: 0)
+    return entries
+  }
+  func clear(owner: AccountRef) async throws { entries = [] }
+  func remove(_ id: UUID, owner: AccountRef) async throws -> [RecentSearch] {
+    entries.removeAll { $0.id == id }
+    return entries
+  }
+}
+
+@MainActor
+func waitFor(attempts: Int = 200, _ condition: () -> Bool) async throws {
+  for _ in 0..<attempts {
+    if condition() { return }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  try #require(condition())
+}
+
 @MainActor
 struct ReadingPrivacyTests {
   private let owner = AccountRef(id: AccountID(userID: "me"), sessionGeneration: 1)
-
-  private actor Searches: SearchHistoryStoring {
-    var entries = [RecentSearch(id: UUID(), term: "saved", filter: .top, lastUsedAt: Date())]
-    var writes = 0
-    var reads = 0
-    func synchronize(_ owner: AccountRef) async {}
-    func read(owner: AccountRef) async throws -> [RecentSearch] {
-      reads += 1
-      return entries
-    }
-    func record(_ term: String, filter: SearchResultFilter, owner: AccountRef) async throws
-      -> [RecentSearch]
-    {
-      writes += 1
-      entries.insert(
-        RecentSearch(id: UUID(), term: term, filter: filter, lastUsedAt: Date()), at: 0)
-      return entries
-    }
-    func clear(owner: AccountRef) async throws { entries = [] }
-    func remove(_ id: UUID, owner: AccountRef) async throws -> [RecentSearch] {
-      entries.removeAll { $0.id == id }
-      return entries
-    }
-  }
-
-  private func waitFor(_ condition: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
 
   @Test func searchPrivacyGatesReadsWritesAndSuggestionsAcrossReloads() async throws {
     let store = PrivacyPreferencesStore()

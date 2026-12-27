@@ -260,11 +260,7 @@ private struct GalleryVideoCover: View {
   /// Connects `ImagePresentation` and network-path retry to the native zooming `UIScrollView`
   /// without duplicating loading policy or breaking `RemoteImage`'s bucketed request pipeline.
   private struct GalleryPhotoSurface: View {
-    private struct TaskKey: Hashable {
-      let request: ImageRequest.Identity
-      let loader: ObjectIdentifier
-      let retry: UInt64
-    }
+    private typealias TaskKey = RemoteImage.TaskKey
 
     let resource: RoostMedia.ImageResource
     let owner: AccountRef

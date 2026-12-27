@@ -200,42 +200,25 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
         return .init(outcome: .confirmed(.ack), dispatched: false, value: original)
       }
       guard original.canAllow == true, original.displaySensitiveMedia != nil,
-        original.adult != nil, original.other != nil, original.violent != nil,
-        let browser = await sender.service.browserProfile(for: owner),
-        let record = EndpointRegistry.bundled.reviewed(.xRest01Web3),
-        let url = record.baseURL
+        original.adult != nil, original.other != nil, original.violent != nil
       else { throw AccountSettingsError.unconfigured }
       let lease = try await sender.service.beginRequest(owner: owner, scope: .background)
       captured = lease
-      let endpoint = try record.writeEndpoint(
-        url: url, browser: browser, graphQL: false,
-        maximumBytes: 1024 * 1024, timeout: "sensitive-media-change")
-      let values = try record.variables(adding: [
-        "display_sensitive_media": .string(enabled ? "true" : "false")
-      ])
-      let body = FormEncoder.encode(
-        try values.sorted { $0.key < $1.key }.map {
-          guard let value = $0.value.stringValue else { throw AccountSettingsError.unconfigured }
-          return FormField($0.key, value)
-        })
-      try await sender.send(
-        endpoint, bearer: .webClient, transactionIDs: record.transactionID == .required,
-        owner: owner, browser: browser, scope: .background,
-        challengePolicy: .stopWithoutReplay,
+      try await sender.sendFormWrite(
+        .xRest01Web3,
+        values: ["display_sensitive_media": .string(enabled ? "true" : "false")],
+        owner: owner, lease: lease,
+        timeout: "sensitive-media-change", reportAction: "write",
         beforeSend: {
-          try await sender.service.validateRequest(lease)
           try await journal.begin(attempt)
           claimed.withLock { $0 = true }
           cache.advanceFence(for: owner)
-          try await sender.service.validateRequest(lease)
         },
-        wasDispatched: { dispatched.mark() },
-        record: { self.record("write", contract: "X-REST-01", failure: $0, status: $1) },
-        build: { .post(url, body: body, contentType: "application/x-www-form-urlencoded") },
-        decode: { envelope in
-          guard envelope.error.transportStatus == 200, let data = envelope.data,
-            try SensitiveMediaSettings.account(data) == enabled
-          else { throw PostActionDecodeError.incomplete }
+        dispatched: { dispatched.mark() },
+        decode: { data in
+          guard try SensitiveMediaSettings.account(data) == enabled else {
+            throw PostActionDecodeError.incomplete
+          }
         })
       acknowledged = true
       try await sender.service.validateRequest(lease)

@@ -5,6 +5,23 @@ import Testing
 
 @testable import RoostDomain
 
+func commit(
+  _ store: TimelineStore, _ ticket: TimelineLoadTicket, _ instructions: [TimelineInstruction],
+  cursors: [CursorPosition: FieldInput<TimelineCursor>] = [:],
+  entities: EntityDelta = EntityDelta(), issues: [DecodeIssue] = [], now: Date = Date()
+) async throws {
+  let lease = RequestLease(
+    credential: CredentialRef(
+      account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
+    queryGeneration: ticket.generation)
+  try await store.commit(
+    NormalizedBatch(
+      entities: entities,
+      patch: TimelinePatch(
+        query: ticket.binding.query, direction: ticket.direction, instructions: instructions,
+        cursors: cursors), issues: issues), ticket: ticket, lease: lease, now: now)
+}
+
 struct TimelineTests {
   @Test func homeWindowBoundsRefreshAndPaginationWithoutReusingDiscardedCursors() throws {
     var state = TimelineState(query: query)
@@ -104,16 +121,7 @@ struct TimelineTests {
     let refresh = try await store.begin(.refresh, binding: page, showLatest: true)
     #expect(refresh.cursor == nil && refresh.showLatest)
     #expect(try await store.snapshot(page).state.viewport?.offset == 25)
-    let lease = RequestLease(
-      credential: CredentialRef(account: account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: refresh.generation)
-    try await store.commit(
-      NormalizedBatch(
-        entities: EntityDelta(),
-        patch: TimelinePatch(
-          query: query, direction: .refresh,
-          instructions: [.add([entry("new"), entry("old")])], cursors: [:]), issues: []),
-      ticket: refresh, lease: lease)
+    try await commit(store, refresh, [.add([entry("new"), entry("old")])])
     let updated = try await store.snapshot(page).state
     #expect(updated.viewport == nil && updated.effect == .fallback(nil))
     #expect(updated.lastRefresh?.showLatest == true)
@@ -247,22 +255,15 @@ struct TimelineTests {
     old.name = .value("Old")
     var entities = EntityDelta()
     entities.users = [old]
-    try await store.commit(
-      NormalizedBatch(
-        entities: entities,
-        patch: TimelinePatch(
-          query: query, direction: .refresh,
-          instructions: [
-            .add([
-              TimelineEntry(
-                id: EntryIdentity(query: query, entryID: "own-user"), sortIndex: "1",
-                content: .item(.user(fresh.id)))
-            ])
-          ], cursors: [:]),
-        issues: []), ticket: pending,
-      lease: RequestLease(
-        credential: CredentialRef(account: account, audience: .xWeb, mode: .cookie, revision: 1),
-        queryGeneration: pending.generation))
+    try await commit(
+      store, pending,
+      [
+        .add([
+          TimelineEntry(
+            id: EntryIdentity(query: query, entryID: "own-user"), sortIndex: "1",
+            content: .item(.user(fresh.id)))
+        ])
+      ], entities: entities)
     #expect(try await store.snapshot(page).users[fresh.id]?.name == "Confirmed")
     let other = UserPatch(id: UserIdentity(userID: "another"), fetchedAt: Date())
     await #expect(throws: OwnershipError.superseded) {
@@ -405,22 +406,6 @@ struct TimelineTests {
     -> TimelineBinding
   {
     try await store.bind(slotID: UUID(), query: query ?? self.query, account: account)
-  }
-  private func commit(
-    _ store: TimelineStore, _ ticket: TimelineLoadTicket, _ instructions: [TimelineInstruction],
-    cursors: [CursorPosition: FieldInput<TimelineCursor>] = [:],
-    entities: EntityDelta = EntityDelta(), issues: [DecodeIssue] = [], now: Date = Date()
-  ) async throws {
-    let lease = RequestLease(
-      credential: CredentialRef(
-        account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-      queryGeneration: ticket.generation)
-    try await store.commit(
-      NormalizedBatch(
-        entities: entities,
-        patch: TimelinePatch(
-          query: ticket.binding.query, direction: ticket.direction, instructions: instructions,
-          cursors: cursors), issues: issues), ticket: ticket, lease: lease, now: now)
   }
   private func seed(_ store: TimelineStore, _ binding: TimelineBinding) async throws {
     let ticket = try await store.begin(.refresh, binding: binding)
@@ -693,8 +678,7 @@ struct TimelineTests {
       TimelinePatch(query: query, direction: .prepend, instructions: [.remove(["a"])]), to: state)
     #expect(removedAbove.effect == .preserve(anchor))
     // A page at its top shows a header pinned above it; away from the top it keeps its place.
-    var header = entry("header")
-    header.pinned = true
+    let header = entry("header")
     var top = state
     top.viewport = ViewportAnchor(entryID: "a", offset: 0)
     let shown = try TimelineReducer.apply(
@@ -748,37 +732,15 @@ struct TimelineTests {
     let focalPost = PostPatch(id: PostIdentity(postID: "focal-reply"))
     var seedDelta = EntityDelta()
     seedDelta.posts = [focalPost]
-    try await store.commit(
-      NormalizedBatch(
-        entities: seedDelta,
-        patch: TimelinePatch(
-          query: query, direction: .refresh,
-          instructions: [
-            .add([
-              TimelineEntry(
-                id: EntryIdentity(query: query, entryID: "home-reply"), sortIndex: "10",
-                content: .item(.post(.present(PostIdentity(postID: "focal-reply")), repost: nil)))
-            ])
-          ]), issues: []),
-      ticket: seedTicket,
-      lease: RequestLease(
-        credential: CredentialRef(account: account, audience: .xWeb, mode: .cookie, revision: 1),
-        queryGeneration: seedTicket.generation))
+    try await commit(
+      store, seedTicket, [.add([entry("home-reply", sort: "10", post: "focal-reply")])],
+      entities: seedDelta)
     let detailBinding = try await store.bind(slotID: UUID(), query: detailQuery, account: account)
     #expect(try await store.seedEntityPage(detailBinding))
     try await store.setViewport(
       ViewportAnchor(entryID: "local-detail", offset: 72), binding: detailBinding, observation: 1)
     let refreshTicket = try await store.begin(.refresh, binding: detailBinding)
-    try await store.commit(
-      NormalizedBatch(
-        entities: EntityDelta(),
-        patch: TimelinePatch(
-          query: detailQuery, direction: .refresh,
-          instructions: [.add([ancestor1, ancestor2, focal, reply])]), issues: []),
-      ticket: refreshTicket,
-      lease: RequestLease(
-        credential: CredentialRef(account: account, audience: .xWeb, mode: .cookie, revision: 1),
-        queryGeneration: refreshTicket.generation))
+    try await commit(store, refreshTicket, [.add([ancestor1, ancestor2, focal, reply])])
     let committed = try await store.snapshot(detailBinding).state
     #expect(
       committed.entries.map(\.id.entryID) == [

@@ -5,15 +5,12 @@ import RoostIdentity
 
 /// One rendered placement, rather than a post shared by several timeline entries.
 nonisolated struct ReadingZoomIdentity: Hashable, Sendable {
-  nonisolated enum Content: Hashable, Sendable {
-    case media(MediaIdentity)
-  }
   let page: UUID
   let owner: AccountRef
   let entry: EntryIdentity
   let child: String
   let post: PostIdentity
-  let content: Content
+  let media: MediaIdentity
 }
 
 /// The page owns this lifetime. The gallery's zoom keeps only a weak reference, so a discarded

@@ -6,7 +6,6 @@ import RoostNetworking
 import RoostPlatform
 import RoostProtocol
 
-public enum NotificationSettingWriteError: Error, Sendable { case unconfirmed }
 public actor LiveNotificationSettings: NotificationSettingsChanging {
   let reader: LiveNotificationFilterReads
   private enum Group: Hashable, Sendable { case quality, advanced }
@@ -25,16 +24,22 @@ public actor LiveNotificationSettings: NotificationSettingsChanging {
   public func quality(owner: AccountRef, fresh: Bool = true) async throws -> NotificationFilterRead<
     Bool
   > {
-    let result = try await read(.quality, owner: owner, fresh: fresh)
-    guard case .quality(let value) = result.value else { throw NotificationFilterError.incomplete }
-    return .init(value: value, observation: result.observation)
+    let result = try await reader.quality(owner: owner, fresh: fresh)
+    if fresh {
+      mutations.clearUnknownBarrierIfNewer(
+        key: Key(owner: owner, group: .quality), observation: result.observation)
+    }
+    return result
   }
   public func advanced(owner: AccountRef, fresh: Bool = true) async throws
     -> NotificationFilterRead<AdvancedNotificationFilters>
   {
-    let result = try await read(.advanced, owner: owner, fresh: fresh)
-    guard case .advanced(let value) = result.value else { throw NotificationFilterError.incomplete }
-    return .init(value: value, observation: result.observation)
+    let result = try await reader.advanced(owner: owner, fresh: fresh)
+    if fresh {
+      mutations.clearUnknownBarrierIfNewer(
+        key: Key(owner: owner, group: .advanced), observation: result.observation)
+    }
+    return result
   }
   public func joined(owner: AccountRef) async throws -> [JoinedCommunity] {
     try await reader.joined(owner: owner).value
@@ -60,24 +65,6 @@ public actor LiveNotificationSettings: NotificationSettingsChanging {
     return .init(
       attempt: result.attempt, outcome: result.outcome, dispatched: result.dispatched,
       value: current, observation: result.observation)
-  }
-  private func read(_ group: Group, owner: AccountRef, fresh: Bool) async throws
-    -> NotificationFilterRead<Value>
-  {
-    let result: NotificationFilterRead<Value>
-    switch group {
-    case .quality:
-      let read = try await reader.quality(owner: owner, fresh: fresh)
-      result = .init(value: .quality(read.value), observation: read.observation)
-    case .advanced:
-      let read = try await reader.advanced(owner: owner, fresh: fresh)
-      result = .init(value: .advanced(read.value), observation: read.observation)
-    }
-    let key = Key(owner: owner, group: group)
-    if fresh {
-      mutations.clearUnknownBarrierIfNewer(key: key, observation: result.observation)
-    }
-    return result
   }
   private func change(
     _ group: Group, field: AdvancedNotificationFilter?, to value: Bool, owner: AccountRef

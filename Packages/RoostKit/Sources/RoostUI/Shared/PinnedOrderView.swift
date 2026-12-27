@@ -10,12 +10,6 @@
 
     @State private var dismissed = false
 
-    private var readFailed: Bool {
-      if page.phase == .failed || model.readFailure != nil { return true }
-      if case .failed = page.state?.loads[.refresh] { return true }
-      return false
-    }
-
     var body: some View {
       ReadingList {
         Section {
@@ -89,20 +83,8 @@
       LocalRequestCooldownNotice(cooldown: model.cooldown)
       if model.busy {
         StatusRow(working: Text("Saving order…"))
-      } else if !model.current {
-        if readFailed {
-          StatusRow(
-            tone: .failure,
-            Text("Couldn't read the latest pinned timelines. Your changes are kept here."),
-            retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
-        } else {
-          StatusRow(working: Text("Reading pinned timelines…"))
-        }
-      } else if !model.complete {
-        StatusRow(
-          tone: .unknown,
-          Text("Some pinned timelines could not be read. Refresh before changing their order."),
-          retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
+      } else if !model.current || !model.complete {
+        PinnedReadStatus(model: model, page: page)
       } else if let confirmed = draft.confirmed, confirmed != model.targets {
         StatusRow(
           tone: .unknown,
@@ -135,6 +117,36 @@
       if draft.base == nil { draft.load(model) }
       // X's acknowledgement of the order is the confirmation; no read has to follow it.
       if draft.confirmed != nil { dismissOnce() }
+    }
+  }
+
+  /// Shared status rows when the pinned timelines snapshot is still loading, failed, or partial.
+  struct PinnedReadStatus: View {
+    let model: PinningModel
+    let page: TimelinePageModel
+
+    private var readFailed: Bool {
+      if page.phase == .failed || model.readFailure != nil { return true }
+      if case .failed = page.state?.loads[.refresh] { return true }
+      return false
+    }
+
+    var body: some View {
+      if !model.current {
+        if readFailed {
+          StatusRow(
+            tone: .failure,
+            Text("Couldn't read the latest pinned timelines. Your changes are kept here."),
+            retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
+        } else {
+          StatusRow(working: Text("Reading pinned timelines…"))
+        }
+      } else if !model.complete {
+        StatusRow(
+          tone: .unknown,
+          Text("Some pinned timelines could not be read. Refresh before changing their order."),
+          retry: RetryAction(disabled: model.cooldown.waiting) { model.requestFresh() })
+      }
     }
   }
 #endif

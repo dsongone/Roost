@@ -20,7 +20,7 @@ public import RoostIdentity
   public private(set) var dispatched = false
   @ObservationIgnored private let source: (any NotificationSettingsChanging)?
   @ObservationIgnored private var generation = UUID()
-  @ObservationIgnored private var automaticRead: (id: UUID, task: Task<Void, Never>)?
+  @ObservationIgnored private let automaticRead = AutomaticReadCoalescer()
   @ObservationIgnored private var observations: [String: RequestObservation] = [:]
   @ObservationIgnored private var confirmedQuality: Bool?
   @ObservationIgnored private var confirmedAdvanced: AdvancedNotificationFilters?
@@ -44,15 +44,13 @@ public import RoostIdentity
   public var advancedWritable: Bool {
     !isInvalidated && confirmedAdvanced != nil && !loading && !advancedFailed && !advancedUnknown
   }
-  public var writable: Bool { qualityWritable && advancedWritable }
   public func isPending(_ field: AdvancedNotificationFilter) -> Bool {
     pendingAdvancedFields.contains(field)
   }
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    automaticRead?.task.cancel()
-    automaticRead = nil
+    automaticRead.cancel()
     qualityWrites.stop()
     advancedWrites.stop()
     generation = UUID()
@@ -73,27 +71,15 @@ public import RoostIdentity
     dispatched = false
     observations = [:]
   }
-  public func stop() { invalidate() }
   /// Display reads survive view reconstruction; explicit reloads remain fresh.
   public func loadIfNeeded() async {
-    guard !Task.isCancelled, !isInvalidated, owner != nil else { return }
-    if let read = automaticRead {
-      await read.task.value
-      return
-    }
-    guard !loading, !busy, !(confirmedQuality != nil && confirmedAdvanced != nil && !failed) else {
-      return
-    }
-    let id = UUID()
-    let task = Task {
-      guard !Task.isCancelled, !isInvalidated, automaticRead?.id == id, !loading, !busy else {
-        return
-      }
-      await load()
-    }
-    automaticRead = (id, task)
-    await task.value
-    if automaticRead?.id == id { automaticRead = nil }
+    guard !isInvalidated, owner != nil else { return }
+    await automaticRead.run(
+      shouldStart: {
+        !loading && !busy && !(confirmedQuality != nil && confirmedAdvanced != nil && !failed)
+      },
+      canExecute: { !self.isInvalidated && !self.loading && !self.busy },
+      load: { await self.load() })
   }
   /// Reads both settings again. The shown values stay until each answer arrives, and each
   /// endpoint stands alone: one failing keeps the other's toggles.
@@ -225,7 +211,6 @@ public import RoostIdentity
     self.source = source
     self.owner = owner
   }
-  public var available: Bool { source != nil }
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
@@ -241,7 +226,6 @@ public import RoostIdentity
     loading = false
     failed = false
   }
-  public func stop() { invalidate() }
   public func loadIfNeeded(_ id: String? = nil) async {
     guard !Task.isCancelled, !isInvalidated, let owner else { return }
     if let read = automaticRead {

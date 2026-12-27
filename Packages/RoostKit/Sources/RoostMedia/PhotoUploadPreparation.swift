@@ -58,26 +58,15 @@ public enum PhotoUploadPreparation {
         ] as CFDictionary)
     else { throw PhotoPreparationError.unreadableImage }
     try Task.checkCancellation()
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    } catch { throw PhotoPreparationError.storageFailed }
-    let output = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")
-    var completed = false
-    defer { if !completed { try? FileManager.default.removeItem(at: output) } }
-    guard
-      let destination = CGImageDestinationCreateWithURL(
-        output as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
-    else { throw PhotoPreparationError.storageFailed }
-    // Add decoded pixels, not the source's EXIF/GPS or auxiliary images. Orientation has already
-    // been applied by ImageIO, so the output needs no rotation tag.
-    CGImageDestinationAddImage(
-      destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-      throw PhotoPreparationError.storageFailed
+    return try writeOutput(in: directory, png: false, requireFileURL: false) { destination in
+      // Add decoded pixels, not the source's EXIF/GPS or auxiliary images. Orientation has already
+      // been applied by ImageIO, so the output needs no rotation tag.
+      CGImageDestinationAddImage(
+        destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+      guard CGImageDestinationFinalize(destination) else {
+        throw PhotoPreparationError.storageFailed
+      }
     }
-    try Task.checkCancellation()
-    completed = true
-    return PreparedPhotoUpload(file: output, mediaType: "image/jpeg")
   }
 
   private static func prepareStaticImage(_ file: URL, mediaType: String, directory: URL) throws
@@ -103,7 +92,68 @@ public enum PhotoUploadPreparation {
     let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
     guard (1...8).contains(orientation) else { throw PhotoPreparationError.unreadableImage }
     try Task.checkCancellation()
-    guard directory.isFileURL else { throw PhotoPreparationError.storageFailed }
+    return try writeOutput(in: directory, png: png, sizeKeys: [.fileSizeKey]) { destination in
+      if png {
+        // CopyImageSource's metadata replacement can retain PNG eXIf capture tags even when it
+        // returns true. Encode pixels with only an orientation tag; keep their color and alpha.
+        let image: CGImage?
+        if max(width, height) <= maximumPixelSize {
+          image = CGImageSourceCreateImageAtIndex(source, index, nil)
+        } else {
+          image = CGImageSourceCreateThumbnailAtIndex(
+            source, index,
+            [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: false,
+              kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
+            ] as CFDictionary)
+        }
+        guard let image else { throw PhotoPreparationError.unreadableImage }
+        CGImageDestinationAddImage(
+          destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+          throw PhotoPreparationError.storageFailed
+        }
+      } else if CGImageSourceGetCount(source) > 1 {
+        // A multi-picture JPEG (for example one with a depth or gain-map image) cannot be copied
+        // image by image; encode only its primary picture, with just the orientation tag.
+        guard let image = CGImageSourceCreateImageAtIndex(source, index, nil) else {
+          throw PhotoPreparationError.unreadableImage
+        }
+        CGImageDestinationAddImage(
+          destination, image,
+          [
+            kCGImagePropertyOrientation: orientation,
+            kCGImageDestinationLossyCompressionQuality: 0.95,
+          ] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+          throw PhotoPreparationError.storageFailed
+        }
+      } else {
+        // Replaces EXIF/IPTC/XMP instead of merging or excluding GPS alone (which leaves MakerNote
+        // and custom XMP). Keep just the orientation tag without recompressing the JPEG pixels.
+        let metadata = CGImageMetadataCreateMutable()
+        guard
+          CGImageMetadataRegisterNamespaceForPrefix(
+            metadata, kCGImageMetadataNamespaceTIFF, "tiff" as CFString, nil),
+          CGImageMetadataSetValueWithPath(
+            metadata, nil, "tiff:Orientation" as CFString, NSNumber(value: orientation))
+        else { throw PhotoPreparationError.storageFailed }
+        guard
+          CGImageDestinationCopyImageSource(
+            destination, source, [kCGImageDestinationMetadata: metadata] as CFDictionary, nil)
+        else { throw PhotoPreparationError.storageFailed }
+        // CopyImageSource completes the destination; Finalize must not follow it.
+      }
+    }
+  }
+
+  static func writeOutput(
+    in directory: URL, png: Bool, requireFileURL: Bool = true,
+    sizeKeys: Set<URLResourceKey>? = nil,
+    write: (CGImageDestination) throws -> Void
+  ) throws -> PreparedPhotoUpload {
+    if requireFileURL, !directory.isFileURL { throw PhotoPreparationError.storageFailed }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     } catch { throw PhotoPreparationError.storageFailed }
@@ -113,66 +163,17 @@ public enum PhotoUploadPreparation {
     defer { if !completed { try? FileManager.default.removeItem(at: output) } }
     guard
       let destination = CGImageDestinationCreateWithURL(
-        output as CFURL, type.identifier as CFString, 1, nil)
+        output as CFURL, (png ? UTType.png : .jpeg).identifier as CFString, 1, nil)
     else { throw PhotoPreparationError.storageFailed }
-    if png {
-      // CopyImageSource's metadata replacement can retain PNG eXIf capture tags even when it
-      // returns true. Encode pixels with only an orientation tag; keep their color and alpha.
-      let image: CGImage?
-      if max(width, height) <= maximumPixelSize {
-        image = CGImageSourceCreateImageAtIndex(source, index, nil)
-      } else {
-        image = CGImageSourceCreateThumbnailAtIndex(
-          source, index,
-          [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: false,
-            kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
-          ] as CFDictionary)
-      }
-      guard let image else { throw PhotoPreparationError.unreadableImage }
-      CGImageDestinationAddImage(
-        destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
-      guard CGImageDestinationFinalize(destination) else {
-        throw PhotoPreparationError.storageFailed
-      }
-    } else if CGImageSourceGetCount(source) > 1 {
-      // A multi-picture JPEG (for example one with a depth or gain-map image) cannot be copied
-      // image by image; encode only its primary picture, with just the orientation tag.
-      guard let image = CGImageSourceCreateImageAtIndex(source, index, nil) else {
-        throw PhotoPreparationError.unreadableImage
-      }
-      CGImageDestinationAddImage(
-        destination, image,
-        [
-          kCGImagePropertyOrientation: orientation,
-          kCGImageDestinationLossyCompressionQuality: 0.95,
-        ] as CFDictionary)
-      guard CGImageDestinationFinalize(destination) else {
-        throw PhotoPreparationError.storageFailed
-      }
-    } else {
-      // Replaces EXIF/IPTC/XMP instead of merging or excluding GPS alone (which leaves MakerNote
-      // and custom XMP). Keep just the orientation tag without recompressing the JPEG pixels.
-      let metadata = CGImageMetadataCreateMutable()
-      guard
-        CGImageMetadataRegisterNamespaceForPrefix(
-          metadata, kCGImageMetadataNamespaceTIFF, "tiff" as CFString, nil),
-        CGImageMetadataSetValueWithPath(
-          metadata, nil, "tiff:Orientation" as CFString, NSNumber(value: orientation))
+    try write(destination)
+    if let sizeKeys {
+      guard let size = try output.resourceValues(forKeys: sizeKeys).fileSize,
+        (1...maximumSourceBytes).contains(size)
       else { throw PhotoPreparationError.storageFailed }
-      guard
-        CGImageDestinationCopyImageSource(
-          destination, source, [kCGImageDestinationMetadata: metadata] as CFDictionary, nil)
-      else { throw PhotoPreparationError.storageFailed }
-      // CopyImageSource completes the destination; Finalize must not follow it.
     }
-    guard let outputSize = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-      (1...maximumSourceBytes).contains(outputSize)
-    else { throw PhotoPreparationError.storageFailed }
     try Task.checkCancellation()
     completed = true
-    return PreparedPhotoUpload(file: output, mediaType: mediaType)
+    return PreparedPhotoUpload(file: output, mediaType: png ? "image/png" : "image/jpeg")
   }
 
   /// The picture a viewer shows: a multi-image or spatial HEIC/JPEG container is accepted and

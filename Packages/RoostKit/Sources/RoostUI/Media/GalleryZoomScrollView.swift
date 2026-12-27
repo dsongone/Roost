@@ -418,9 +418,6 @@
     func makeUIView(context: Context) -> GalleryZoomingScrollView {
       let scrollView = GalleryZoomingScrollView()
       scrollView.delegate = context.coordinator
-      scrollView.doubleTapRecognizer.delegate = context.coordinator
-      scrollView.singleTapRecognizer.delegate = context.coordinator
-      context.coordinator.scrollView = scrollView
       updateCallbacks(on: scrollView)
       scrollView.configure(
         image: image,
@@ -435,7 +432,6 @@
     }
 
     func updateUIView(_ scrollView: GalleryZoomingScrollView, context: Context) {
-      context.coordinator.scrollView = scrollView
       updateCallbacks(on: scrollView)
       scrollView.configure(
         image: image,
@@ -453,10 +449,7 @@
       scrollView.onSingleTap = onSingleTap
     }
 
-    @MainActor final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate
-    {
-      weak var scrollView: GalleryZoomingScrollView?
-
+    @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
       func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         guard let zoomView = scrollView as? GalleryZoomingScrollView, zoomView.isImageLoaded else {
           return nil
@@ -489,15 +482,6 @@
 
       func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         (scrollView as? GalleryZoomingScrollView)?.handleDidEndDragging()
-      }
-
-      func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
-      ) -> Bool {
-        guard let zoomView = scrollView else { return false }
-        return gestureRecognizer === zoomView.singleTapRecognizer
-          && otherGestureRecognizer === zoomView.doubleTapRecognizer
       }
     }
   }

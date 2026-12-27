@@ -1,6 +1,6 @@
 import Foundation
-public import RoostDomain
-public import RoostIdentity
+import RoostDomain
+import RoostIdentity
 
 /// A response's `feedbackActions`, parsed once and shared by every entry that refers to them.
 struct TimelineFeedbackTable: Sendable {
@@ -33,10 +33,6 @@ struct TimelineFeedbackTable: Sendable {
 }
 
 extension TimelineFeedback {
-  public static func decode(keys: JSONValue?, actions raw: JSONValue?) -> Self? {
-    decode(keys: keys, table: TimelineFeedbackTable(raw))
-  }
-
   static func decode(keys: JSONValue?, table: TimelineFeedbackTable) -> Self? {
     guard let roots = keys?.arrayValue?.compactMap(\.stringValue), !roots.isEmpty,
       roots.count == keys?.arrayValue?.count, roots.count <= 16,

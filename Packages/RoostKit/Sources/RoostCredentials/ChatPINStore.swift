@@ -308,25 +308,9 @@ public actor ChatPINStore: ChatPINStoring {
   /// session from ever deleting a newer session's PIN.
   public func clear(for owner: AccountRef, ifMatching expectedPIN: String) async throws {
     let validated = try Self.validate(expectedPIN)
-    guard store.supportsAtomicCommitBarrier else {
-      throw SecretStoreError.atomicCommitUnsupported
-    }
-    try validateOwner(owner)
-    try await withAccountLock(owner.id) {
-      try validateOwner(owner)
-      let key = secretKey(owner.id)
-      guard let current = try await store.read(key) else { return }
-      guard let slot = try? decodeSlot(current),
-        activePIN(from: slot, for: owner.id) == validated
-      else { return }
-      try validateOwner(owner)
-      do {
-        try await store.replace(key, expected: current, value: nil) { perform in
-          try self.withAuthorizedCommit(owner, perform)
-        }
-      } catch SecretStoreError.changed {
-        return
-      }
+    try await clearIf(for: owner) { current in
+      guard let slot = try? decodeSlot(current) else { return false }
+      return activePIN(from: slot, for: owner.id) == validated
     }
   }
 
@@ -347,6 +331,10 @@ public actor ChatPINStore: ChatPINStoring {
   /// Generation-gated corrupt clear: requires `supportsAtomicCommitBarrier` so ownership
   /// validation and physical deletion execute atomically under `gate`.
   public func clearIfCorrupt(for owner: AccountRef) async throws {
+    try await clearIf(for: owner) { (try? decodeSlot($0)) == nil }
+  }
+
+  private func clearIf(for owner: AccountRef, shouldClear: (Data) -> Bool) async throws {
     guard store.supportsAtomicCommitBarrier else {
       throw SecretStoreError.atomicCommitUnsupported
     }
@@ -354,11 +342,10 @@ public actor ChatPINStore: ChatPINStoring {
     try await withAccountLock(owner.id) {
       try validateOwner(owner)
       let key = secretKey(owner.id)
-      guard let existing = try await store.read(key) else { return }
-      if (try? decodeSlot(existing)) != nil { return }
+      guard let current = try await store.read(key), shouldClear(current) else { return }
       try validateOwner(owner)
       do {
-        try await store.replace(key, expected: existing, value: nil) { perform in
+        try await store.replace(key, expected: current, value: nil) { perform in
           try self.withAuthorizedCommit(owner, perform)
         }
       } catch SecretStoreError.changed {

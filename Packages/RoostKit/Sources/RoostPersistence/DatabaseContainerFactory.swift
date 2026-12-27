@@ -8,11 +8,8 @@ actor DatabaseContainerFactory {
   static let defaultURL = URL.applicationSupportDirectory.appendingPathComponent(
     "Roost/roost.store")
 
-  func make(url: URL?, inMemory: Bool, onMake: (@Sendable () -> Void)? = nil) throws
-    -> ModelContainer
-  {
+  func make(url: URL?, inMemory: Bool) throws -> ModelContainer {
     try Task.checkCancellation()
-    onMake?()
     let schema = Schema(RoostSchema.models)
     let configuration: ModelConfiguration
     if inMemory {

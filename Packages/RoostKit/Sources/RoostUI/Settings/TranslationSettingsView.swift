@@ -244,18 +244,8 @@ struct TranslationSettingsView: View {
 
   private var displayAndLanguageSection: some View {
     Section {
-      Picker(
-        preferenceTitle(.translationDisplayMode),
-        selection: Binding(
-          get: { preferences.translationDisplayMode },
-          set: { preferences.set(.translationDisplayMode, value: $0.rawValue) })
-      ) {
-        ForEach(TranslationDisplayMode.allCases, id: \.self) { mode in
-          Text(preferenceValue(.translationDisplayMode, mode.rawValue)).tag(mode)
-        }
-      }
-      .disabled(!preferences.canWrite(.translationDisplayMode))
-      .accessibilityIdentifier("setting-translationDisplayMode")
+      PreferencePicker(
+        key: .translationDisplayMode, value: \.translationDisplayMode, preferences: preferences)
 
       Picker(
         preferenceTitle(.translationTargetLanguage),

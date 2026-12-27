@@ -92,10 +92,6 @@ public final class TranslationSettingsModel {
     configuration.effectiveProviderKey
   }
 
-  public var activeConfigurationFingerprint: String {
-    configuration.effectiveConfigurationFingerprint
-  }
-
   public var activeProviderDisplayName: String {
     selectedService?.displayName ?? (configuration.automatic == .strato ? "X · Strato" : "X · Grok")
   }

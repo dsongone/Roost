@@ -156,7 +156,6 @@
       var parent: ComposerTextEditor
       let sizer = ComposerTextSizer()
       var applying = false
-      var styleAnalyzer: (@Sendable (String) async throws -> ComposerTextStylePlan)?
       private var applyingStyleAttributes = false
       private var isTornDown = false
       private var focusedOnce = false
@@ -599,12 +598,10 @@
         let generation = stylingGeneration
         pendingSnapshotText = snapshotText
         observedView = view
-        let analyzer = styleAnalyzer ?? ComposerTextStyling.defaultAnalyze
         stylingTask = Task { @MainActor [weak self] in
           let plan: ComposerTextStylePlan
           do {
-            plan = try await ComposerTextStyling.prepareInBackground(
-              text: snapshotText, using: analyzer)
+            plan = try await ComposerTextStyling.prepareInBackground(text: snapshotText)
           } catch {
             if let self, self.stylingGeneration == generation {
               self.stylingTask = nil

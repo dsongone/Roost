@@ -3,18 +3,11 @@ public import RoostDomain
 public import RoostIdentity
 
 public enum SnoozeCatalogError: Error, Sendable, Equatable {
-  case malformed, serviceFailed, duplicateValue, oversized
+  case malformed, duplicateValue, oversized
 }
 
 /// The observed SnoozeTagsSheetQuery response. Unknown groups are outside Topic scope.
 public enum SnoozeTopicCatalog {
-  /// A captured GraphQL envelope, before ResponseDecoder extracts its data field.
-  public static func parse(_ response: JSONValue) throws(SnoozeCatalogError) -> [SnoozeTopic] {
-    if let errors = response.at(["errors"])?.arrayValue, !errors.isEmpty { throw .serviceFailed }
-    guard let data = response.at(["data"]) else { throw .malformed }
-    return try parseData(data)
-  }
-
   /// The data root provided by Roost's request pipeline after GraphQL error validation.
   public static func parseData(_ data: JSONValue) throws(SnoozeCatalogError) -> [SnoozeTopic] {
     guard let groups = data.at(["viewer_v2", "timeline_filters"])?.arrayValue else {

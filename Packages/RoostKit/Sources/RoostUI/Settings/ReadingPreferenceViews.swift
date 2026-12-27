@@ -30,6 +30,30 @@ struct PreferenceToggle: View {
   }
 }
 
+struct PreferencePicker<
+  Value: RawRepresentable & CaseIterable & Hashable
+>: View where Value.RawValue == String, Value.AllCases: RandomAccessCollection {
+  let key: RoostDomain.PreferenceKey
+  let value: KeyPath<PreferencesModel, Value>
+  let preferences: PreferencesModel
+  var identifier: String? = nil
+
+  var body: some View {
+    Picker(
+      preferenceTitle(key),
+      selection: Binding(
+        get: { preferences[keyPath: value] },
+        set: { preferences.set(key, value: $0.rawValue) })
+    ) {
+      ForEach(Value.allCases, id: \.self) { option in
+        Text(preferenceValue(key, option.rawValue)).tag(option)
+      }
+    }
+    .disabled(!preferences.canWrite(key))
+    .accessibilityIdentifier(identifier ?? ("setting-" + key.rawValue))
+  }
+}
+
 struct SearchHistorySettingsSection: View {
   let preferences: PreferencesModel
   let owner: AccountRef
@@ -103,48 +127,13 @@ struct PostDisplaySettingsView: View {
   var body: some View {
     AppearanceSettingsForm(preferences: preferences) {
       Section {
-        Picker(
-          preferenceTitle(.textSize),
-          selection: Binding(
-            get: { preferences.textSize }, set: { preferences.set(.textSize, value: $0.rawValue) })
-        ) {
-          ForEach(ReadingTextSize.allCases, id: \.self) { size in
-            Text(preferenceValue(.textSize, size.rawValue)).tag(size)
-          }
-        }.disabled(!preferences.canWrite(.textSize)).accessibilityIdentifier("setting-text-size")
-        Picker(
-          preferenceTitle(.readingDensity),
-          selection: Binding(
-            get: { preferences.readingDensity },
-            set: { preferences.set(.readingDensity, value: $0.rawValue) })
-        ) {
-          ForEach(ReadingDensity.allCases, id: \.self) { density in
-            Text(preferenceValue(.readingDensity, density.rawValue)).tag(density)
-          }
-        }.disabled(!preferences.canWrite(.readingDensity))
-          .accessibilityIdentifier("setting-readingDensity")
-        Picker(
-          preferenceTitle(.lineHeight),
-          selection: Binding(
-            get: { preferences.lineHeight },
-            set: { preferences.set(.lineHeight, value: $0.rawValue) })
-        ) {
-          ForEach(ReadingLineHeight.allCases, id: \.self) { height in
-            Text(preferenceValue(.lineHeight, height.rawValue)).tag(height)
-          }
-        }.disabled(!preferences.canWrite(.lineHeight))
-          .accessibilityIdentifier("setting-lineHeight")
-        Picker(
-          preferenceTitle(.mediaSize),
-          selection: Binding(
-            get: { preferences.mediaSize },
-            set: { preferences.set(.mediaSize, value: $0.rawValue) })
-        ) {
-          ForEach(MediaSize.allCases, id: \.self) { size in
-            Text(preferenceValue(.mediaSize, size.rawValue)).tag(size)
-          }
-        }.disabled(!preferences.canWrite(.mediaSize))
-          .accessibilityIdentifier("setting-mediaSize")
+        PreferencePicker(
+          key: .textSize, value: \.textSize, preferences: preferences,
+          identifier: "setting-text-size")
+        PreferencePicker(
+          key: .readingDensity, value: \.readingDensity, preferences: preferences)
+        PreferencePicker(key: .lineHeight, value: \.lineHeight, preferences: preferences)
+        PreferencePicker(key: .mediaSize, value: \.mediaSize, preferences: preferences)
         readingPreferenceToggle(key: .collapseLongPosts, preferences: preferences)
         if preferences.collapseLongPosts {
           Stepper(
@@ -161,17 +150,7 @@ struct PostDisplaySettingsView: View {
         Text("Long posts can be expanded in the feed. Post details always show the full text.")
       }
       Section {
-        Picker(
-          preferenceTitle(.countDisplay),
-          selection: Binding(
-            get: { preferences.countDisplay },
-            set: { preferences.set(.countDisplay, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.countDisplay, CountDisplay.compact.rawValue)).tag(
-            CountDisplay.compact)
-          Text(preferenceValue(.countDisplay, CountDisplay.full.rawValue)).tag(CountDisplay.full)
-        }.disabled(!preferences.canWrite(.countDisplay)).accessibilityIdentifier(
-          "setting-countDisplay")
+        PreferencePicker(key: .countDisplay, value: \.countDisplay, preferences: preferences)
         NavigationLink(value: AppRoute.setting(.postActions)) {
           LabeledContent("Post action bar") {
             Text(verbatim: "\(preferences.effectiveTimelineActionArrangement.visibleActions.count)")
@@ -294,21 +273,6 @@ struct PostActionBarSettingsView: View {
 /// Home again does and which bars give way to reading.
 struct BrowsingSettingsView: View {
   let preferences: PreferencesModel
-  private func positionPicker(_ key: RoostDomain.PreferenceKey, _ position: RefreshPosition)
-    -> some View
-  {
-    Picker(
-      preferenceTitle(key),
-      selection: Binding(
-        get: { position }, set: { preferences.set(key, value: $0.rawValue) })
-    ) {
-      ForEach(RefreshPosition.allCases, id: \.self) { value in
-        Text(preferenceValue(key, value.rawValue)).tag(value)
-      }
-    }
-    .disabled(!preferences.canWrite(key))
-    .accessibilityIdentifier("setting-\(key.rawValue)")
-  }
 
   var body: some View {
     ReadingForm {
@@ -335,8 +299,10 @@ struct BrowsingSettingsView: View {
         )
       }
       Section {
-        positionPicker(.followingRefreshPosition, preferences.followingPosition)
-        positionPicker(.otherRefreshPosition, preferences.otherPosition)
+        PreferencePicker(
+          key: .followingRefreshPosition, value: \.followingPosition, preferences: preferences)
+        PreferencePicker(
+          key: .otherRefreshPosition, value: \.otherPosition, preferences: preferences)
       } footer: {
         SettingsFooterLines {
           Text(
@@ -346,31 +312,9 @@ struct BrowsingSettingsView: View {
         }
       }
       Section {
-        Picker(
-          preferenceTitle(.homeReselection),
-          selection: Binding(
-            get: { preferences.homeReselection },
-            set: { preferences.set(.homeReselection, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.homeReselection, HomeReselection.topThenRefresh.rawValue)).tag(
-            HomeReselection.topThenRefresh)
-          Text(preferenceValue(.homeReselection, HomeReselection.topAndRefresh.rawValue)).tag(
-            HomeReselection.topAndRefresh)
-          Text(preferenceValue(.homeReselection, HomeReselection.topThenReturn.rawValue)).tag(
-            HomeReselection.topThenReturn)
-        }.disabled(!preferences.canWrite(.homeReselection)).accessibilityIdentifier(
-          "setting-homeReselection")
-        Picker(
-          preferenceTitle(.homeChrome),
-          selection: Binding(
-            get: { preferences.homeChrome },
-            set: { preferences.set(.homeChrome, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.homeChrome, HomeChrome.never.rawValue)).tag(HomeChrome.never)
-          Text(preferenceValue(.homeChrome, HomeChrome.title.rawValue)).tag(HomeChrome.title)
-          Text(preferenceValue(.homeChrome, HomeChrome.titleAndTabs.rawValue)).tag(
-            HomeChrome.titleAndTabs)
-        }.disabled(!preferences.canWrite(.homeChrome)).accessibilityIdentifier("setting-homeChrome")
+        PreferencePicker(
+          key: .homeReselection, value: \.homeReselection, preferences: preferences)
+        PreferencePicker(key: .homeChrome, value: \.homeChrome, preferences: preferences)
         readingPreferenceToggle(key: .hideHomeComposer, preferences: preferences)
       } footer: {
         // The menus keep their choices short; what the chosen ones do is said here in full.
@@ -412,17 +356,7 @@ struct PostingSettingsView: View {
         readingPreferenceToggle(key: .confirmLike, preferences: preferences)
         readingPreferenceToggle(key: .confirmFollow, preferences: preferences)
         readingPreferenceToggle(key: .confirmPost, preferences: preferences)
-        Picker(
-          preferenceTitle(.postSendDelay),
-          selection: Binding(
-            get: { preferences.postSendDelay },
-            set: { preferences.set(.postSendDelay, value: $0.rawValue) })
-        ) {
-          ForEach(PostSendDelay.allCases, id: \.self) { delay in
-            Text(preferenceValue(.postSendDelay, delay.rawValue)).tag(delay)
-          }
-        }.disabled(!preferences.canWrite(.postSendDelay)).accessibilityIdentifier(
-          "setting-postSendDelay")
+        PreferencePicker(key: .postSendDelay, value: \.postSendDelay, preferences: preferences)
       } header: {
         Text("Confirm before acting")
       } footer: {
@@ -452,50 +386,11 @@ struct PlaybackSettingsView: View {
   var body: some View {
     ReadingForm {
       Section {
-        Picker(
-          preferenceTitle(.mediaAutoplay),
-          selection: Binding(
-            get: { preferences.mediaAutoplay },
-            set: { preferences.set(.mediaAutoplay, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.mediaAutoplay, MediaAutoplay.wifi.rawValue)).tag(MediaAutoplay.wifi)
-          Text(preferenceValue(.mediaAutoplay, MediaAutoplay.always.rawValue)).tag(
-            MediaAutoplay.always)
-          Text(preferenceValue(.mediaAutoplay, MediaAutoplay.never.rawValue)).tag(
-            MediaAutoplay.never)
-        }.disabled(!preferences.canWrite(.mediaAutoplay)).accessibilityIdentifier(
-          "setting-mediaAutoplay")
-        Picker(
-          preferenceTitle(.videoQuality),
-          selection: Binding(
-            get: { preferences.videoQuality },
-            set: { preferences.set(.videoQuality, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.videoQuality, VideoQuality.auto.rawValue)).tag(VideoQuality.auto)
-          Text(preferenceValue(.videoQuality, VideoQuality.high.rawValue)).tag(VideoQuality.high)
-          Text(preferenceValue(.videoQuality, VideoQuality.standard.rawValue)).tag(
-            VideoQuality.standard)
-          Text(preferenceValue(.videoQuality, VideoQuality.low.rawValue)).tag(VideoQuality.low)
-        }.disabled(!preferences.canWrite(.videoQuality)).accessibilityIdentifier(
-          "setting-videoQuality")
-        Picker(
-          preferenceTitle(.imageQuality),
-          selection: Binding(
-            get: { preferences.imageQuality },
-            set: { preferences.set(.imageQuality, value: $0.rawValue) })
-        ) {
-          Text(preferenceValue(.imageQuality, SavedImageQuality.auto.rawValue)).tag(
-            SavedImageQuality.auto)
-          Text(preferenceValue(.imageQuality, SavedImageQuality.small.rawValue)).tag(
-            SavedImageQuality.small)
-          Text(preferenceValue(.imageQuality, SavedImageQuality.medium.rawValue)).tag(
-            SavedImageQuality.medium)
-          Text(preferenceValue(.imageQuality, SavedImageQuality.large.rawValue)).tag(
-            SavedImageQuality.large)
-          Text(preferenceValue(.imageQuality, SavedImageQuality.original.rawValue)).tag(
-            SavedImageQuality.original)
-        }.disabled(!preferences.canWrite(.imageQuality)).accessibilityIdentifier(
-          "setting-image-quality")
+        PreferencePicker(key: .mediaAutoplay, value: \.mediaAutoplay, preferences: preferences)
+        PreferencePicker(key: .videoQuality, value: \.videoQuality, preferences: preferences)
+        PreferencePicker(
+          key: .imageQuality, value: \.imageQuality, preferences: preferences,
+          identifier: "setting-image-quality")
       } footer: {
         SettingsFooterLines {
           Text("Videos start muted. Autoplay pauses in Low Power and Low Data Mode.")

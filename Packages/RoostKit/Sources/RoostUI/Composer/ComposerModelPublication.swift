@@ -116,21 +116,7 @@ extension ComposerModel {
     }
   }
 
-  public func attachmentUploadState(for attachment: DraftAttachment)
-    -> ComposerAttachmentUploadState
-  {
-    attachmentUploadState(for: attachment, canPost: canPost)
-  }
-
   func displayAttachmentUploadState(for attachment: DraftAttachment)
-    -> ComposerAttachmentUploadState
-  {
-    attachmentUploadState(for: attachment, canPost: displayCanPost)
-  }
-
-  private func attachmentUploadState(
-    for attachment: DraftAttachment, canPost: @autoclosure () -> Bool
-  )
     -> ComposerAttachmentUploadState
   {
     let state = ComposerAttachmentUploadState.resolve(
@@ -143,7 +129,7 @@ extension ComposerModel {
       canRetry: false,
       sendDelayActive: sendDelay.isWaiting || sendDelay.phase == .paused)
     guard case .failed = state else { return state }
-    return .failed(canRetry: canPost() && !sendDelay.locksEditing)
+    return .failed(canRetry: displayCanPost && !sendDelay.locksEditing)
   }
 
   public func cancelPost() async {

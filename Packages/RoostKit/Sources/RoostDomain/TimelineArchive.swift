@@ -253,11 +253,6 @@ public struct TimelineArchive: Sendable, Codable, Equatable {
     return true
   }
 
-  /// Replace only explicitly known relationship fields, without extending page freshness.
-  public func replacingRelationship(_ value: UserRelationship) throws -> TimelineArchive {
-    try replacingRelationships([value])
-  }
-
   /// Replace only explicitly known relationship fields for a batch of users in one pass.
   package func replacingRelationships(_ values: [UserRelationship]) throws -> TimelineArchive {
     guard values.allSatisfy({ $0.account == query.account }) else {
@@ -363,19 +358,6 @@ public struct TimelineArchive: Sendable, Codable, Equatable {
     return original
   }
 
-  public func ownReposts(of removal: ConfirmedRepostRemoval) -> Set<PostIdentity> {
-    var result: Set<PostIdentity> = []
-    collectEntryOwnReposts(
-      matching: { $0 == removal.original ? removal : nil }, into: &result)
-    let actor = UserIdentity(provider: query.account.provider, userID: query.account.userID)
-    for projection in posts {
-      if Self.ownRepostOriginal(in: projection, actor: actor) == removal.original {
-        result.insert(projection.post.id)
-      }
-    }
-    return result
-  }
-
   public func retiringReposts(_ identities: Set<PostIdentity>) -> TimelineArchive {
     let retired = Self.merging(identities, with: removedReposts)
     var copy = self
@@ -417,11 +399,6 @@ public struct TimelineArchive: Sendable, Codable, Equatable {
     post.counts[.reposts] = removal.repostCount
     return PostProjection(
       post: post, viewer: viewer, version: removal.version ?? projection.version)
-  }
-
-  /// Preserve content, cursors, viewport and freshness; update only the confirmed interaction.
-  public func applyingRepostRemoval(_ removal: ConfirmedRepostRemoval) -> TimelineArchive {
-    applyingRepostRemovals([removal])
   }
 
   /// Preserve content, cursors, viewport and freshness; apply a batch of confirmed removals in one

@@ -106,12 +106,4 @@ struct FollowingOrderTests {
     try await waitFor { prefs.accountState == .ready }
     #expect(prefs.followingOrder(for: owner) == .popular)
   }
-
-  private func waitFor(_ condition: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(condition())
-  }
 }

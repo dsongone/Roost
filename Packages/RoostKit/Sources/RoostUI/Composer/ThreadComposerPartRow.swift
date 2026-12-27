@@ -304,7 +304,7 @@
           text: Binding(
             get: { model.text(for: itemID) },
             set: {
-              model[partText: itemID] = $0
+              model.setText($0, for: itemID)
               let actual = model.text(for: itemID)
               if actual == $0 {
                 editorText.value = actual
@@ -382,7 +382,7 @@
       }
       guard let edit else { return }
       editorText.value = edit.text
-      model[partText: itemID] = edit.text
+      model.setText(edit.text, for: itemID)
       selection = edit.selection
       replacement = ComposerEditorReplacement(
         text: edit.text, selection: edit.selection, restoreFocus: true)

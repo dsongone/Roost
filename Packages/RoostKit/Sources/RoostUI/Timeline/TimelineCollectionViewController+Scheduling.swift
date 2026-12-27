@@ -161,7 +161,6 @@
     // MARK: - Inline Playback Coordination
 
     func syncInlinePlaybackState(for input: TimelineCollectionInput) {
-      inlinePlaybackCoordinator.pool = input.environment.readingServices.inlinePlaybackPool
       let visible = input.isPageVisible && collectionView.superview === view
       let playbackSuspended =
         !input.environment.inlinePlaybackEnabled || input.environment.scenePhase != .active

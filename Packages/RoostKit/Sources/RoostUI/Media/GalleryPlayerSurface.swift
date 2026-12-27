@@ -20,35 +20,6 @@
       controller.player = model.player
       controller.allowsPictureInPicturePlayback = model.allowsPictureInPicture
       context.coordinator.observe(controller)
-      #if DEBUG
-        if model.debugProbeSink.gallery != nil {
-          Task { @MainActor [weak controller] in
-            let token = model.generation
-            for sample in 1...15 {
-              do { try await Task.sleep(for: .seconds(1)) } catch { return }
-              guard let controller, model.generation == token,
-                controller.player != nil, controller.player === model.player,
-                controller.viewIfLoaded?.window != nil
-              else { return }
-              model.runtimeEvidence(
-                "surface-sample",
-                fields: [
-                  "sample": String(sample),
-                  "samePlayer": String(controller.player === model.player),
-                  "ready": String(controller.isReadyForDisplay),
-                  "attached": String(controller.viewIfLoaded?.window != nil),
-                  "bounds": String(describing: controller.view.bounds),
-                  "windowFrame": String(
-                    describing:
-                      controller.view.convert(controller.view.bounds, to: controller.view.window)),
-                  "videoBounds": String(describing: controller.videoBounds),
-                  "publicPiPSupported": String(
-                    AVPictureInPictureController.isPictureInPictureSupported()),
-                ])
-            }
-          }
-        }
-      #endif
       return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {

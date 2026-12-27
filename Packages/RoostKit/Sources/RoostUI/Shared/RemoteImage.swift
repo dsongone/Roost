@@ -3,7 +3,7 @@ public import RoostMedia
 public import SwiftUI
 
 public struct RemoteImage: View {
-  private struct TaskKey: Hashable {
+  struct TaskKey: Hashable {
     let request: ImageRequest.Identity
     let loader: ObjectIdentifier
     let retry: UInt64

@@ -39,14 +39,6 @@ import UIKit
 @Suite(.serialized)
 @MainActor
 struct ComposerEditorDisableTests {
-  private func textView(in view: UIView) -> UITextView? {
-    if let textView = view as? UITextView { return textView }
-    for subview in view.subviews {
-      if let found = textView(in: subview) { return found }
-    }
-    return nil
-  }
-
   /// Sending after a wait disables the focused editor. Resigning inside SwiftUI's update
   /// re-entered the view graph (an AttributeGraph cycle; in the reply sheet the main thread spun
   /// for good and the reply was lost), so the editor only refuses edits during the update and
@@ -54,18 +46,11 @@ struct ComposerEditorDisableTests {
   @Test(.timeLimit(.minutes(1)))
   func disablingFocusedEditorResignsAfterTheUpdateAndKeepsText() async throws {
     let box = EditorDisableBox()
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(rootView: EditorDisableHost(box: box))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
 
     try await waitForNativeFrame { textView(in: window)?.window != nil }
     let editor = try #require(textView(in: window))

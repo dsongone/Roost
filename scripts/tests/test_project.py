@@ -1,15 +1,13 @@
 import copy
-import importlib.util
 import json
 import plistlib
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('check_project', SCRIPTS / 'check-project.py')
-project = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(project)
+from script_loader import SCRIPTS, load_script
+
+project = load_script('check-project')
 
 
 class ProjectChecksTests(unittest.TestCase):

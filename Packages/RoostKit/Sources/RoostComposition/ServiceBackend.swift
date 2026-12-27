@@ -132,7 +132,6 @@ public import RoostPlatform
   public let mutations: any PostMutationPerforming
   public let pollVotes: any PollVotePerforming
   public let deletionFactory: @Sendable () -> any PostDeleting
-  public let managementVerifier: any ThreadPostVerifying
   public let profileRelationships: (any ProfileRelationshipChanging)?
   public let profileDetails: (any ProfileDetailsReading)?
   public let profileEditor: (any OwnProfileEditing)?
@@ -151,7 +150,6 @@ public import RoostPlatform
     mutations: any PostMutationPerforming,
     pollVotes: any PollVotePerforming,
     deletionFactory: @escaping @Sendable () -> any PostDeleting,
-    managementVerifier: any ThreadPostVerifying,
     profileRelationships: (any ProfileRelationshipChanging)? = nil,
     profileDetails: (any ProfileDetailsReading)? = nil,
     profileEditor: (any OwnProfileEditing)? = nil,
@@ -169,7 +167,6 @@ public import RoostPlatform
     self.mutations = mutations
     self.pollVotes = pollVotes
     self.deletionFactory = deletionFactory
-    self.managementVerifier = managementVerifier
     self.profileRelationships = profileRelationships
     self.profileDetails = profileDetails
     self.profileEditor = profileEditor
@@ -321,7 +318,7 @@ public import RoostPlatform
   }
 }
 
-/// Complete, pure backend implementation for a single mode (`.live`, `.local`, or `#if DEBUG .synthetic`).
+/// Complete, pure backend implementation for a single mode (`.live` or `.local`).
 @MainActor public protocol ServiceBackend {
   var mode: BackendMode { get }
   var capabilities: ServiceCapabilities { get }
@@ -350,5 +347,12 @@ extension ServiceBackend {
 
   public func makePipeline(transport: any HTTPTransport) throws -> RequestPipeline {
     RequestPipeline(transport: transport, scheduler: try RequestScheduler())
+  }
+
+  public func makeMediaSavingAdapters(context: ServiceBackendContext) -> MediaSavingBackendAdapters
+  {
+    MediaSavingBackendAdapters(
+      files: DeferredFileDownloader { try URLSessionFileDownloader() },
+      photos: SystemPhotoLibrary())
   }
 }

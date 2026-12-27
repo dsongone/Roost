@@ -5841,22 +5841,6 @@
         }
       }
     },
-    "Could not check this video's download permission. Try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not check this video’s download permission. Try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法核对这个视频的下载许可，请重试。"
-          }
-        }
-      }
-    },
     "Could not clear search history.": {
       "localizations": {
         "en": {
@@ -32370,22 +32354,6 @@
         }
       }
     },
-    "X did not provide this video's download permission.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "X did not provide this video’s download permission."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "X 没有提供这个视频的下载许可。"
-          }
-        }
-      }
-    },
     "X didn't answer. Checking only reads X; nothing is sent again.": {
       "localizations": {
         "en": {
@@ -32462,22 +32430,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "X 未确认这次转帖，结果未知，不会自动重新发送。"
-          }
-        }
-      }
-    },
-    "X does not allow downloading this video.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "X does not allow downloading this video."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "X 不允许下载这个视频。"
           }
         }
       }
@@ -33566,22 +33518,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你的名字"
-          }
-        }
-      }
-    },
-    "Your profile changed while you were editing. Reload it before saving.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your profile changed while you were editing. Reload it before saving."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑期间资料已在其他地方更新。请重新读取后再保存。"
           }
         }
       }

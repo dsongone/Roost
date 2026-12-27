@@ -180,19 +180,7 @@
         resolveAnchorForCurrentViewport(for: $0, syncCarousel: false, alignCarouselToLeading: false)
       }
 
-      let style = GalleryTransitionPolicy.presentationStyle(
-        originIdentity: initialTarget,
-        scopeMatchesOwner: scopeMatchesOwner,
-        scopeValid: scopeValid,
-        reduceMotion: reduceMotion,
-        anchorAvailable: initialAnchor != nil)
-
-      let usesZoom: Bool
-      if case .zoom = style {
-        usesZoom = true
-      } else {
-        usesZoom = false
-      }
+      let usesZoom = !reduceMotion && scopeMatchesOwner && scopeValid && initialAnchor != nil
       if item.initialCover == nil {
         item.initialCover = initialAnchor.flatMap(Self.displayedPicture(in:))
       }
@@ -345,7 +333,6 @@
       guard isViewLoaded, collectionView.superview === view, !view.isHidden,
         let input = currentInput
       else {
-        if isDismissing { lastResolvedDismissZoom = .fallback }
         return nil
       }
 
@@ -360,33 +347,11 @@
         synchronizeCarouselSelectionIfNeeded(for: item, selectedID: selectedID)
       }
 
-      let anchor: UIView?
-      if let target, !reduceMotion, scopeMatchesOwner, scopeValid {
-        anchor = resolveAnchorForCurrentViewport(
-          for: target,
-          syncCarousel: isDismissing,
-          alignCarouselToLeading: isDismissing && selectedID != item.initialID)
-      } else {
-        anchor = nil
-      }
-
-      let resolution = GalleryTransitionPolicy.dismissSource(
-        currentTarget: target,
-        scopeMatchesOwner: scopeMatchesOwner,
-        scopeValid: scopeValid,
-        reduceMotion: reduceMotion,
-        anchorVisibleOnScreen: anchor != nil)
-
-      if isDismissing {
-        lastResolvedDismissZoom = resolution
-      }
-
-      switch resolution {
-      case .zoomTo:
-        return anchor
-      case .fallback:
-        return nil
-      }
+      guard let target, !reduceMotion, scopeMatchesOwner, scopeValid else { return nil }
+      return resolveAnchorForCurrentViewport(
+        for: target,
+        syncCarousel: isDismissing,
+        alignCarouselToLeading: isDismissing && selectedID != item.initialID)
     }
 
     private func resolveAnchorForCurrentViewport(

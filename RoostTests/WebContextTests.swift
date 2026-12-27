@@ -154,7 +154,7 @@ import WebKit
     #expect(host.usesIsolatedNamespace)
     #expect(host.storageNamespacePathComponent == "Roost-UI-Tests/\(namespaceID.uuidString)")
     if let reading = host.reading {
-      #expect(reading.tabCustomizationKey.contains("Roost-UI-Tests/\(namespaceID.uuidString)"))
+      #expect(reading.cacheRoot.path.contains("Roost-UI-Tests/\(namespaceID.uuidString)"))
     }
     let testConfig = RoostApp.launchConfiguration(environment: ["ROOST_TEST_MODE": "1"])
     #expect(testConfig.namespaceID != nil)

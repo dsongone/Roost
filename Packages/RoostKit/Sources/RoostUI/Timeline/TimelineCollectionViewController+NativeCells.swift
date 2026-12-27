@@ -8,9 +8,6 @@
   import UIKit
 
   extension TimelineCollectionViewController {
-    /// Current native post cell capability gate: `.full` enables text, media, quote, and link cards.
-    static let activeNativeCapabilities: TimelineNativeRowCapabilities = .full
-
     func cellKind(for itemID: TimelineListItemID, input: TimelineCollectionInput)
       -> TimelineCellKind
     {
@@ -35,16 +32,13 @@
         revealedPosts: payload.revealedPosts,
         isAccessibilitySize: isAccessibility,
         editHistoryAvailable: input.environment.postActions.editHistoryAvailable,
-        hasActiveFeedbackControls: hasActiveFeedbackControls,
-        capabilities: Self.activeNativeCapabilities
-      ).kind
+        hasActiveFeedbackControls: hasActiveFeedbackControls)
     }
 
     func configureNativePostCell(_ cell: TimelineNativePostCell, itemID: TimelineListItemID) {
       guard let input = currentInput,
         case .row(let payload) = appliedContents[itemID]
       else { return }
-      recordCellConfiguration()
       if let previousItemID = cell.boundItemID, previousItemID != itemID {
         inlinePlaybackCoordinator.endDisplay(for: previousItemID)
       }
@@ -147,33 +141,22 @@
         {
           configureHostedCell(hosted, itemID: itemID)
         }
-        guard pageVisible else {
-          hosted.hostedVisibility?.endDisplay()
-          if let itemID = hosted.hostedItemID {
-            inlinePlaybackCoordinator.endDisplay(for: itemID)
-          }
-          return
-        }
-        hosted.hostedVisibility?.update(displayed: true, fraction: visibleFraction(for: cell.frame))
-        inlinePlaybackCoordinator.requestDeferredEvaluation()
       } else if let native = cell as? TimelineNativePostCell {
         if native.configuredEnvironmentGeneration != environmentGeneration,
           let itemID = dataSource.itemIdentifier(for: indexPath)
         {
           configureNativePostCell(native, itemID: itemID)
         }
-        guard pageVisible else {
-          native.endDisplay()
-          if let itemID = native.boundItemID {
-            inlinePlaybackCoordinator.endDisplay(for: itemID)
-          }
-          return
-        }
-        native.updateDisplayVisibility(
-          displayed: true, fraction: visibleFraction(for: cell.frame),
-          exposureEnabled: exposureEnabled)
-        inlinePlaybackCoordinator.requestDeferredEvaluation()
+      } else {
+        return
       }
+      guard pageVisible else {
+        handleDidEndDisplayingCell(cell)
+        return
+      }
+      updateCellVisibility(
+        cell, fraction: visibleFraction(for: cell.frame), exposureEnabled: exposureEnabled)
+      inlinePlaybackCoordinator.requestDeferredEvaluation()
     }
 
     func handleDidEndDisplayingCell(_ cell: UICollectionViewCell) {
@@ -198,15 +181,18 @@
       }
     }
 
-    func updateCellVisibility(_ cell: UICollectionViewCell?, fraction: CGFloat) {
+    func updateCellVisibility(
+      _ cell: UICollectionViewCell?, fraction: CGFloat, exposureEnabled: Bool? = nil
+    ) {
       if let hosted = cell as? TimelineHostedCollectionCell {
-        hosted.hostedVisibility?.update(displayed: true, fraction: fraction)
+        hosted.hostedVisibility?.update(fraction: fraction)
       } else if let native = cell as? TimelineNativePostCell {
-        let exposureEnabled =
-          currentInput?.isPageVisible == true
-          && currentInput?.environment.timelineOverlayPresented != true
+        let activeExposure =
+          exposureEnabled
+          ?? (currentInput?.isPageVisible == true
+            && currentInput?.environment.timelineOverlayPresented != true)
         native.updateDisplayVisibility(
-          displayed: true, fraction: fraction, exposureEnabled: exposureEnabled)
+          displayed: true, fraction: fraction, exposureEnabled: activeExposure)
       }
     }
 

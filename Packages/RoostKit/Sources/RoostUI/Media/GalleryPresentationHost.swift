@@ -392,7 +392,6 @@ final class GalleryPresentationBridge {
   final class GalleryHostingController: UIViewController, UIGestureRecognizerDelegate {
     let item: GalleryItem
     let bridge: GalleryPresentationBridge
-    let environmentBox: GalleryHostedEnvironmentBox
     let usesZoomTransition: Bool
     let hostingController: UIHostingController<GalleryHostedRootView>
     var onWillDismiss: ((UUID, Bool) -> Void)?
@@ -414,7 +413,6 @@ final class GalleryPresentationBridge {
     ) {
       self.item = item
       self.bridge = bridge
-      self.environmentBox = environmentBox
       self.usesZoomTransition = usesZoomTransition
       let root = GalleryHostedRootView(
         item: item,

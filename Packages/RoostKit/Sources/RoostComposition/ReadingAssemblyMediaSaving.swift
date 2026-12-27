@@ -72,7 +72,6 @@ extension ReadingAssemblyCore {
           try await service.validateImageAccess(owner)
         },
         startupCleanup: cleanup)
-      constructed(.mediaSaving)
       return mediaSaver
     }
   }

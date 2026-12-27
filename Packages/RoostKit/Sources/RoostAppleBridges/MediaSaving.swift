@@ -2,9 +2,9 @@ public import Foundation
 import ImageIO
 import Photos
 public import RoostDomain
-public import RoostIdentity
+package import RoostIdentity
 public import RoostMedia
-public import RoostNetworking
+package import RoostNetworking
 import Synchronization
 
 /// Add-only access to Photos. Roost never reads the library, so it never asks to.
@@ -63,7 +63,6 @@ public nonisolated enum MediaSaveFailure: Error, Sendable, Equatable {
   case saveFailed
   case hlsLiveStream, hlsEncrypted, hlsUnsupported, hlsExportFailed
   case contentRestricted
-  case downloadNotAllowed, downloadPermissionMissing, downloadPermissionReadFailed
   case visibilityUnknown, visibilityReadFailed
   public init(visibility: PostVisibilityReadError) {
     switch visibility {
@@ -117,42 +116,11 @@ public nonisolated struct MediaSaver: Sendable {
   private let startupCleanup: Task<Void, Never>?
   private let validateOwner: (@Sendable (AccountRef) async throws -> Void)?
   private let validateMedia: (@Sendable (Media, PostAppearance?, AccountRef) async throws -> Void)?
-  private let checkDownloadPermission:
-    (@Sendable (Media, PostAppearance?, AccountRef) async throws -> Void)?
-  public init(
-    downloader: any FileDownloading, library: any PhotoLibrarySaving, directory: URL,
-    validateMedia: @escaping @Sendable (Media, PostIdentity?, AccountRef) async throws -> Void,
-    validateOwner: (@Sendable (AccountRef) async throws -> Void)? = nil,
-    checkDownloadPermission: (@Sendable (Media, PostIdentity?, AccountRef) async throws -> Void)? =
-      nil,
-    hls: any HLSFilePreparing = HLSFilePreparer(),
-    startupCleanup: Task<Void, Never>? = nil
-  ) {
-    self.downloader = downloader
-    self.hls = hls
-    self.library = library
-    self.directory = directory
-    self.startupCleanup = startupCleanup
-    self.validateOwner = validateOwner
-    self.validateMedia = { media, appearance, owner in
-      try await validateMedia(media, appearance?.original ?? appearance?.post, owner)
-    }
-    if let check = checkDownloadPermission {
-      self.checkDownloadPermission = { media, appearance, owner in
-        try await check(media, appearance?.original ?? appearance?.post, owner)
-      }
-    } else {
-      self.checkDownloadPermission = nil
-    }
-  }
-  public init(
+  package init(
     downloader: any FileDownloading, library: any PhotoLibrarySaving, directory: URL,
     validateAppearance:
       @escaping @Sendable (Media, PostAppearance?, AccountRef) async throws -> Void,
     validateOwner: (@Sendable (AccountRef) async throws -> Void)? = nil,
-    checkAppearancePermission: (
-      @Sendable (Media, PostAppearance?, AccountRef) async throws -> Void
-    )? = nil,
     hls: any HLSFilePreparing = HLSFilePreparer(),
     startupCleanup: Task<Void, Never>? = nil
   ) {
@@ -163,22 +131,6 @@ public nonisolated struct MediaSaver: Sendable {
     self.startupCleanup = startupCleanup
     self.validateOwner = validateOwner
     self.validateMedia = validateAppearance
-    self.checkDownloadPermission = checkAppearancePermission
-  }
-  public init(
-    downloader: any FileDownloading, library: any PhotoLibrarySaving, directory: URL,
-    validateOwner: (@Sendable (AccountRef) async throws -> Void)? = nil,
-    hls: any HLSFilePreparing = HLSFilePreparer(),
-    startupCleanup: Task<Void, Never>? = nil
-  ) {
-    self.downloader = downloader
-    self.hls = hls
-    self.library = library
-    self.directory = directory
-    self.startupCleanup = startupCleanup
-    self.validateOwner = validateOwner
-    validateMedia = nil
-    checkDownloadPermission = nil
   }
   private func validate(_ owner: AccountRef?) async throws {
     try Task.checkCancellation()
@@ -196,8 +148,6 @@ public nonisolated struct MediaSaver: Sendable {
         throw OwnershipError.superseded
       } catch is CancellationError {
         throw CancellationError()
-      } catch let error as MediaDownloadPermissionError {
-        throw Self.permissionFailure(error)
       } catch let error as PostVisibilityReadError {
         throw MediaSaveFailure(visibility: error)
       } catch {
@@ -206,28 +156,12 @@ public nonisolated struct MediaSaver: Sendable {
     }
     try Task.checkCancellation()
   }
-  private func checkPermission(
-    _ media: Media, owner: AccountRef?, post: PostIdentity?, appearance: PostAppearance?
-  ) async throws {
-    try await validate(owner)
-    if let owner, let checkDownloadPermission {
-      do {
-        try await checkDownloadPermission(
-          media, appearance ?? post.map { PostAppearance(post: $0) }, owner)
-      } catch let error as MediaDownloadPermissionError {
-        throw Self.permissionFailure(error)
-      } catch let error as PostVisibilityReadError {
-        throw MediaSaveFailure(visibility: error)
-      }
-    }
-  }
   /// Access and visibility are checked before the download and once more before the file is
   /// handed out, not around each downloaded piece.
-  @concurrent public func prepare(
+  @concurrent package func prepare(
     _ media: Media, owner: AccountRef? = nil, post: PostIdentity? = nil,
     appearance: PostAppearance? = nil, selection: MediaDownloadSelection = .best
   ) async throws -> PreparedMediaFile {
-    try await checkPermission(media, owner: owner, post: post, appearance: appearance)
     try await validate(media, owner: owner, post: post, appearance: appearance)
     return try await download(
       media, owner: owner, post: post, appearance: appearance, selection: selection,
@@ -295,19 +229,11 @@ public nonisolated struct MediaSaver: Sendable {
       throw error
     }
   }
-  private static func permissionFailure(_ error: MediaDownloadPermissionError) -> MediaSaveFailure {
-    switch error {
-    case .denied: .downloadNotAllowed
-    case .missing: .downloadPermissionMissing
-    case .readFailed: .downloadPermissionReadFailed
-    }
-  }
-  @concurrent public func save(
+  @concurrent package func save(
     _ media: Media, owner: AccountRef? = nil, post: PostIdentity? = nil,
     appearance: PostAppearance? = nil, selection: MediaDownloadSelection = .best,
     stage: (@Sendable (MediaSaveStage) async -> Void)? = nil
   ) async throws -> MediaSaveResult {
-    try await checkPermission(media, owner: owner, post: post, appearance: appearance)
     try await validate(media, owner: owner, post: post, appearance: appearance)
     switch MediaSavePlanner.plan(media, selection: selection) {
     case .success: break
@@ -340,7 +266,7 @@ public nonisolated struct MediaSaver: Sendable {
 
   /// A generated PNG has its own lease for each activity. Saving and sharing never delete
   /// one another's file, and preparing a share does not request Photos authorization.
-  @concurrent public func preparePNG(
+  @concurrent package func preparePNG(
     _ bytes: Data, owner: AccountRef? = nil,
     validateSources: (@Sendable () async throws -> Void)? = nil
   ) async throws
@@ -399,7 +325,7 @@ public nonisolated struct MediaSaver: Sendable {
       throw MediaSaveFailure.saveFailed
     }
   }
-  @concurrent public func savePNG(
+  @concurrent package func savePNG(
     _ bytes: Data, owner: AccountRef? = nil,
     validateSources: (@Sendable () async throws -> Void)? = nil
   ) async throws -> MediaSaveResult {

@@ -13,7 +13,4 @@ public enum ListAppearanceAcknowledgment {
     else { throw NormalizationError.malformedInstructions }
     return value
   }
-  public static func emptySafetyACK(status: Int, body: String?) throws {
-    guard status == 200, body == "" else { throw NormalizationError.malformedInstructions }
-  }
 }

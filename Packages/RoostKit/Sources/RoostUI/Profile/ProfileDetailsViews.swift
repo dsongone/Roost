@@ -116,9 +116,7 @@ struct ProfileFollowingContextView: View {
   @Environment(\.socialActions.profileFollowingContexts) private var contexts
   @Environment(\.openRoute) private var openRoute
   private var target: FollowTarget { FollowTarget(owner: owner, user: user) }
-  private var page: FollowingContextPage? {
-    contexts?.failed.contains(target) == false ? contexts?.pages[target] : nil
-  }
+  private var page: FollowingContextPage? { contexts?.pages[target] }
   /// Up to three names, listed the way the language joins them. Followed by "and others", the
   /// list stays a plain series so the sentence does not say "and" twice.
   private func names(closing: Bool) -> String {

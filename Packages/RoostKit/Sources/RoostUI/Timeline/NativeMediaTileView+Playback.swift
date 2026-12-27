@@ -110,45 +110,15 @@
       }
       registeredPlaybackCoordinator = coordinator
       registeredPlaybackID = model.id
-
-      model.onPoolEvicted = { [weak coordinator, weak model] in
-        guard let model else { return }
-        model.clearManualRequest()
-        coordinator?.tileWasEvictedByPool(id: model.id)
-      }
-
-      let record = TimelineInlinePlaybackCoordinator.TileRecord(
-        id: model.id,
+      coordinator.register(
+        model: model,
         itemID: itemID,
         allowsAutoplay: autoplayAllowed,
         isCarouselCurrent: isCarouselCurrent,
-        isLooping: cfg.media.kind == .animatedGIF,
-        isManual: model.isManualRequest,
-        manualSequence: 0,
-        isPaused: model.isPausedByUser,
-        frameProvider: { [weak self] in
-          self?.playbackGeometry()
-        },
-        hasLiveSession: { [weak model] in
-          model?.hasActiveSession == true
-        },
-        applyVisibility: { [weak model] visible in
-          model?.setVisibleInViewport(visible)
-        },
-        applySelected: { [weak model] selected in
-          model?.setControllerSelected(selected)
-        },
-        applySuspended: { [weak model] suspended in
-          model?.setPlaybackSuspended(suspended)
-          if suspended { model?.suspend() }
-        },
-        applyOffscreen: { [weak model] in
-          model?.resetTileForOffscreen()
-        },
-        clearManualState: { [weak model] in
-          model?.clearManualRequest()
-        })
-      coordinator.register(record)
+        isLooping: cfg.media.kind == .animatedGIF
+      ) { [weak self] in
+        self?.playbackGeometry()
+      }
     }
 
     func updatePlaybackCoordinatorMetadata() {

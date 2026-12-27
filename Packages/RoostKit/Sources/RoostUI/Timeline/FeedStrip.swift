@@ -60,7 +60,7 @@ struct FeedStrip<ID: Hashable>: View {
     let scrolls = inBar ? natural > 0 && leadingMargin + natural > available + 0.5 : extra == 0
     ScrollViewReader { proxy in
       ScrollView(.horizontal) {
-        FloatingGlassGroup(spacing: ReadingStyle.columnSpacing) {
+        GlassEffectContainer(spacing: ReadingStyle.columnSpacing) {
           HStack(spacing: spacing) {
             // The VStack keeps ForEach on SwiftUI's fast path; a bare button row did not.
             ForEach(items) { item in VStack { button(item, padding: padding + extra / 2) } }

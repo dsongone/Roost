@@ -17,8 +17,8 @@ public enum SessionRestoreFailure: String, Sendable, Codable {
   case vaultVersionMismatch
   /// The payload did not decode, or describes another account or revision.
   case payloadUnreadable, payloadMismatch
-  /// The saved `auth_token` or `ct0` Cookie is past its expiry.
-  case authTokenExpired, csrfTokenExpired
+  /// The saved `auth_token` Cookie is past its expiry.
+  case authTokenExpired
   /// The saved Cookies lack a usable `auth_token` or `ct0`.
   case signInCookiesMissing
   /// The keychain could not be read, for example before the device's first unlock.
@@ -33,7 +33,6 @@ public enum SessionRestoreFailure: String, Sendable, Codable {
     case .payloadUnreadable: .payloadUnreadable
     case .payloadMismatch: .payloadMismatch
     case .authTokenExpired: .authTokenExpired
-    case .csrfTokenExpired: .csrfTokenExpired
     case .signInCookiesMissing: .signInCookiesMissing
     case .keychainUnavailable: .keychainUnavailable
     }
@@ -82,9 +81,6 @@ public final class AccountService {
   @ObservationIgnored private var registeredCacheRoots: Set<URL> = []
   @ObservationIgnored var observation: Task<Void, Never>?
   @ObservationIgnored private(set) var started = false
-  /// Invoked synchronously on `@MainActor` (and awaited before `select`/`completeLogin`/`remove`
-  /// returns) when the main window switches away from an account or removes one.
-  @ObservationIgnored public var onMainAccountDeparted: (@MainActor (AccountID) async -> Void)?
   @ObservationIgnored private var mainAccountDepartureObservers:
     [UUID: @MainActor (AccountID) async -> Void] = [:]
   @ObservationIgnored private var accountRemovalCleanups:
@@ -117,7 +113,6 @@ public final class AccountService {
   }
 
   func notifyMainAccountDeparted(_ account: AccountID) async {
-    await onMainAccountDeparted?(account)
     for observer in Array(mainAccountDepartureObservers.values) {
       await observer(account)
     }

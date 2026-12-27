@@ -46,17 +46,6 @@ public protocol ConversationMuting: Sendable {
   func muteState(_ conversation: PostIdentity, owner: AccountRef) async -> PostActionResult<Bool>?
 }
 
-extension ConversationMuting {
-  public func retry(
-    _ muted: Bool, post: PostIdentity, conversation: PostIdentity, owner: AccountRef
-  ) async -> PostActionResult<Bool> {
-    await change(muted, post: post, conversation: conversation, owner: owner)
-  }
-  public func muteState(_ conversation: PostIdentity, owner: AccountRef) async -> PostActionResult<
-    Bool
-  >? { nil }
-}
-
 public protocol PostAnalyticsReading: Sendable {
   /// `createdAt` is the post's known creation time, which bounds the analytics window; without
   /// it the post is read once to find it.
@@ -73,12 +62,9 @@ public struct ProfileRelationshipRead: Sendable, Equatable {
   }
 }
 
-public protocol ProfileRelationshipReading: Sendable {
+public protocol ProfileRelationshipChanging: Sendable {
   func relationship(_ target: UserIdentity, owner: AccountRef, fresh: Bool) async throws
     -> ProfileRelationshipRead
-}
-
-public protocol ProfileRelationshipChanging: ProfileRelationshipReading {
   func changeReposts(_ enabled: Bool, target: UserIdentity, owner: AccountRef) async
     -> PostActionResult<ProfileRelationshipRead>
 }
@@ -137,11 +123,6 @@ extension TimelineFeedbackServing {
 
 public nonisolated protocol PostReportPreparing: Sendable {
   func prepare(_ target: PostManagementTarget) async throws -> PostReportPage
-}
-
-/// Narrow execution-refresh port used by feedback adapters without depending on `RoostApplication`.
-public nonisolated protocol TimelineExecutionRefreshing: Sendable {
-  func refreshForExecution(_ binding: TimelineBinding) async throws
 }
 
 /// Narrow relationship-read port used by user-action adapters without depending on `RoostApplication`.

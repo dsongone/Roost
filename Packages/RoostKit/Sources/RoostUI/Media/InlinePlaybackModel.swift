@@ -20,28 +20,6 @@ import RoostMedia
       MediaPlayerSession(plan)
     }
   #endif
-  /// Currently selected inline tile ID for the active scene. `InlineMediaTile.body` intentionally
-  /// does not observe this property; per-tile selection is pushed directly to affected tiles by
-  /// `TimelineInlinePlaybackCoordinator` so sibling tiles do not re-evaluate.
-  private(set) var selected: UUID?
-  @ObservationIgnored private var activeOwnerID: UUID?
-
-  func setSelected(_ id: UUID?, owner ownerID: UUID) {
-    if id != nil {
-      activeOwnerID = ownerID
-      if selected != id { selected = id }
-    } else if activeOwnerID == ownerID {
-      activeOwnerID = nil
-      if selected != nil { selected = nil }
-    }
-  }
-
-  func clearOwner(_ ownerID: UUID) {
-    if activeOwnerID == ownerID {
-      activeOwnerID = nil
-      if selected != nil { selected = nil }
-    }
-  }
 
   enum Claim {
     /// The gallery or a Space: stops everything else.

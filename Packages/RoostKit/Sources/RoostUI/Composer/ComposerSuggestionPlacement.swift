@@ -3,8 +3,7 @@ import Foundation
 
 /// Where composer completion suggestions appear relative to the active editing line.
 public nonisolated enum ComposerSuggestionPlacement: Sendable, Equatable {
-  public nonisolated enum Edge: Sendable, Equatable { case belowCaret, aboveCaret }
-  case anchored(frame: CGRect, edge: Edge)
+  case anchored(frame: CGRect)
   case inlineFallback
 }
 
@@ -64,16 +63,12 @@ public nonisolated enum ComposerSuggestionLayout {
     if spaceBelow >= minimumUsableHeight {
       let height = min(maxAllowedHeight, spaceBelow)
       let originY = visibleCaret.maxY + verticalGap
-      return .anchored(
-        frame: CGRect(x: originX, y: originY, width: width, height: height),
-        edge: .belowCaret)
+      return .anchored(frame: CGRect(x: originX, y: originY, width: width, height: height))
     }
     if spaceAbove >= minimumUsableHeight {
       let height = min(maxAllowedHeight, spaceAbove)
       let originY = visibleCaret.minY - verticalGap - height
-      return .anchored(
-        frame: CGRect(x: originX, y: originY, width: width, height: height),
-        edge: .aboveCaret)
+      return .anchored(frame: CGRect(x: originX, y: originY, width: width, height: height))
     }
     return .inlineFallback
   }

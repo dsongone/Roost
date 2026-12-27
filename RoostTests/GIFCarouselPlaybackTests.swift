@@ -12,42 +12,6 @@ import UIKit
 
 @testable import RoostUI
 
-private actor GIFCarouselSource: TimelineDataSource {
-  private let entries: [TimelineEntry]
-  private let delta: EntityDelta
-
-  init(entries: [TimelineEntry], delta: EntityDelta) {
-    self.entries = entries
-    self.delta = delta
-  }
-
-  func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
-    TimelineReadDelivery(
-      batch: NormalizedBatch(
-        entities: delta,
-        patch: TimelinePatch(
-          query: ticket.binding.query, direction: ticket.direction,
-          instructions: [.clear, .add(entries)]),
-        issues: []),
-      lease: RequestLease(
-        credential: CredentialRef(
-          account: ticket.binding.account, audience: .xWeb, mode: .cookie, revision: 1),
-        queryGeneration: ticket.generation),
-      receivedAt: Date())
-  }
-
-  func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
-}
-
-private actor NoImageLoader: ImageLoading {
-  func validateAccess(_ access: ImageAccess) {}
-  func preview(_ request: ImageRequest) -> LoadedImage? { nil }
-  func load(_ request: ImageRequest) async throws -> LoadedImage {
-    throw ImageLoadError.unavailable
-  }
-}
-
 /// A post of six square GIFs, which its carousel shows as portrait tiles narrower than the column.
 @Suite(.serialized) @MainActor struct GIFCarouselPlaybackTests {
   private let owner = AccountRef(id: AccountID(userID: "gif-reader"), sessionGeneration: 1)
@@ -97,11 +61,9 @@ private actor NoImageLoader: ImageLoading {
     let (entries, delta) = fixture(query: query)
     let reader = TimelineReader(
       store: TimelineStore(), cache: try TimelineFileCache(root: root),
-      source: GIFCarouselSource(entries: entries, delta: delta))
+      source: SequencedTimelineSource([(entries, delta)]))
     let model = TimelinePageModel()
-    let persistence = try await PersistenceActor.open(inMemory: true)
-    let prefs = PreferencesModel(store: PreferenceStore(persistence: persistence))
-    await prefs.loadDevice()
+    let prefs = try await makeTestPreferences()
     let pool = InlinePlaybackPool()
     pool.debugProbeSink = DebugProbeSink(playbackURL: { url in
       root.appendingPathComponent(url.lastPathComponent)
@@ -109,10 +71,7 @@ private actor NoImageLoader: ImageLoading {
     let env = MediaEnvironment(
       isExpensive: false, isConstrained: false, isLowPower: false, connection: .wifi)
 
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     window.rootViewController = UIHostingController(
       rootView: NavigationStack {
         TimelinePageView(
@@ -123,20 +82,13 @@ private actor NoImageLoader: ImageLoading {
         $0.preferences = prefs
         $0.inlinePlaybackPool = pool
       }
-      .environment(
-        \.timelineFilters,
-        TimelineFilters(account: owner.id, revision: 1, rules: .empty, settled: true)
-      )
-      .environment(\.networkPath, NetworkPathState(generation: 1, isSatisfied: true))
-      .environment(\.scenePhase, .active)
+      .timelineTestEnvironment(account: owner.id)
       .environment(\.timelinePageVisible, true)
       .environment(\.timelineOverlayPresented, false))
     window.makeKeyAndVisible()
     defer {
       model.stop()
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
+      restoreTestWindow(window, previous: previous)
     }
 
     try await waitForNativeFrame {

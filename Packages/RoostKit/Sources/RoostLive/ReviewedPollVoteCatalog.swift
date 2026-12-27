@@ -13,17 +13,13 @@ public struct PollVoteRequestProfile: Sendable {
 }
 
 public struct ReviewedPollVoteCatalog: Sendable {
-  private let records: [String: ReviewedEndpoint]
-  public init() {
-    records = Dictionary(
-      uniqueKeysWithValues: EndpointRegistry.bundled.reviewed.map { ($0.id, $0) })
-  }
+  public init() {}
   public func profile(browser: BrowserProfile, poll: PostPoll? = nil) throws
     -> PollVoteRequestProfile?
   {
     let imagePoll = poll?.isChoiceImagePoll == true
     let recordID: EndpointID = imagePoll ? .xCard01Web2 : .xCard01Web1
-    guard let record = records[recordID.rawValue],
+    guard let record = EndpointRegistry.bundled.reviewed(recordID),
       record.encoding == .form, record.method == "POST", record.response == .json,
       record.bearer == .webClient, record.transactionID == .omitted,
       let url = record.baseURL,

@@ -7,7 +7,6 @@ import Synchronization
 
 public enum ReceiptStoreError: Error, Sendable, Equatable {
   case corrupt
-  case exceedsBudget
 }
 
 /// Process-wide serialized persistence for additional durable receipt root and cache root manifests.
@@ -62,21 +61,6 @@ package enum AdditionalRootManifest {
     try lock.withLock { _ in
       try loadReceiptRootsLocked(
         manifestURL: manifestURL, allowTemporaryForTesting: allowTemporaryForTesting)
-    }
-  }
-
-  package static func register(
-    _ extraRoot: ApplicationSupportRoot, manifestURL: URL, allowTemporaryForTesting: Bool
-  ) throws -> Set<ApplicationSupportRoot> {
-    try lock.withLock { _ in
-      let validated = try validateReceiptRoot(
-        extraRoot.url, allowTemporaryForTesting: allowTemporaryForTesting)
-      var merged = try loadReceiptRootsLocked(
-        manifestURL: manifestURL, allowTemporaryForTesting: allowTemporaryForTesting)
-      if merged.insert(validated).inserted {
-        try writeJSON(merged.map(\.url.path).sorted(), to: manifestURL)
-      }
-      return merged
     }
   }
 
@@ -422,18 +406,15 @@ struct AccountReceiptStorage {
   /// Encodes and verifies `data.count <= maximumBytes` BEFORE touching disk via atomic rename.
   /// Participates in the shared `DurableAccountReceipts` write fence when attached (unless the
   /// caller is already executing inside `fence.withWrite`).
-  /// An exclusive claim returns the locked file to its sender and cannot replace an existing one.
   func write(
-    _ record: some Encodable, to url: URL, owner: AccountRef? = nil, maximumBytes: Int,
-    tooLarge: any Error, fenced: Bool = true, onExclusiveClaim: ((FileHandle) -> Void)? = nil
+    _ record: some Encodable, to url: URL, owner: AccountRef, maximumBytes: Int,
+    tooLarge: any Error, fenced: Bool = true
   ) throws {
     let data = try JSONEncoder().encode(record)
     guard data.count <= maximumBytes else { throw tooLarge }
-    let save = { try AtomicCacheFile().write(data, to: url, onExclusiveClaim: onExclusiveClaim) }
-    if fenced, let fence, let owner {
+    let save = { try AtomicCacheFile().write(data, to: url) }
+    if fenced, let fence {
       try fence.withWrite(owner: owner, save)
-    } else if fenced, let fence {
-      try fence.withWrite(accountFromPath: url, save)
     } else {
       try save()
     }
@@ -445,6 +426,52 @@ struct AccountReceiptStorage {
       throw OwnershipError.superseded
     }
     return root.appendingPathComponent(try AccountDigest.of(owner.id))
+  }
+}
+
+/// Shared session-generation admission and removal-fence state manipulated under each store's lock.
+/// Keeps per-store admission policy (`hasSynchronized` vs `gated`) and in-flight tracking separate.
+struct AccountSessionFence: Sendable {
+  var lastRevision: UInt64 = 0
+  var admitted: [AccountID: UInt64] = [:]
+  var lastKnownGenerations: [AccountID: UInt64] = [:]
+  var retiredGenerations: [AccountID: UInt64] = [:]
+  var removing: Set<AccountID> = []
+
+  /// Applies a monotonically ordered session snapshot. Returns `false` when `revision` is stale.
+  @discardableResult
+  mutating func synchronize(_ owners: Set<AccountRef>, revision: UInt64) -> Bool {
+    if revision > 0 {
+      guard revision >= lastRevision else { return false }
+      lastRevision = revision
+    }
+    var next: [AccountID: UInt64] = [:]
+    for ref in owners {
+      let retired = retiredGenerations[ref.id] ?? 0
+      // A retired or currently-removing generation can never re-open admission; only a
+      // strictly newer session generation after removal completes may admit writes again.
+      guard ref.sessionGeneration > retired else { continue }
+      if let existing = next[ref.id] {
+        next[ref.id] = max(existing, ref.sessionGeneration)
+      } else {
+        next[ref.id] = ref.sessionGeneration
+      }
+      lastKnownGenerations[ref.id] = max(
+        lastKnownGenerations[ref.id] ?? 0, ref.sessionGeneration)
+      removing.remove(ref.id)
+    }
+    admitted = next
+    return true
+  }
+
+  mutating func beginRemoval(_ owner: AccountID) {
+    removing.insert(owner)
+    let current = admitted.removeValue(forKey: owner) ?? 0
+    let lastKnown = lastKnownGenerations[owner] ?? 0
+    let ceiling = max(current, lastKnown)
+    if ceiling > 0 {
+      retiredGenerations[owner] = max(retiredGenerations[owner] ?? 0, ceiling)
+    }
   }
 }
 
@@ -463,17 +490,22 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
 
   private struct FenceState: Sendable {
     var hasSynchronized = false
-    var lastRevision: UInt64 = 0
-    var admitted: [AccountID: UInt64] = [:]
-    var lastKnownGenerations: [AccountID: UInt64] = [:]
-    var retiredGenerations: [AccountID: UInt64] = [:]
-    var removing: Set<AccountID> = []
+    var sessions = AccountSessionFence()
     var inFlight: [AccountID: Int] = [:]
-    var inFlightByDigest: [String: Int] = [:]
     var drainWaiters: [AccountID: [CheckedContinuation<Void, Never>]] = [:]
-    var drainDigestWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     var removers: [UUID: @Sendable (AccountID) async throws -> Void] = [:]
     var additionalRoots: Set<ApplicationSupportRoot> = []
+
+    func isAdmitted(_ owner: AccountRef) -> Bool {
+      guard !sessions.removing.contains(owner.id) else { return false }
+      guard owner.sessionGeneration > (sessions.retiredGenerations[owner.id] ?? 0) else {
+        return false
+      }
+      if hasSynchronized {
+        return sessions.admitted[owner.id] == owner.sessionGeneration
+      }
+      return true
+    }
   }
 
   private static let ledgers: [Ledger] = [
@@ -497,13 +529,15 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
     loadPersistedAdditionalRoots()
   }
 
-  package init(
-    root: ApplicationSupportRoot, onBeforeWrite: (@Sendable (AccountID) -> Void)? = nil
-  ) {
-    self.root = root
-    self.onBeforeWrite = onBeforeWrite
-    loadPersistedAdditionalRoots()
-  }
+  #if DEBUG
+    package init(
+      root: ApplicationSupportRoot, onBeforeWrite: (@Sendable (AccountID) -> Void)? = nil
+    ) {
+      self.root = root
+      self.onBeforeWrite = onBeforeWrite
+      loadPersistedAdditionalRoots()
+    }
+  #endif
 
   private static let additionalRootsFilename = "additional-roots-v1.json"
 
@@ -530,19 +564,6 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
     }
   }
 
-  /// Registers and durably persists an additional receipt root using a process-wide serialized
-  /// read-merge-write so concurrent instances sharing `root` never overwrite each other's roots,
-  /// storage write failures never poison in-memory state (allowing retries), and corrupt manifests
-  /// fail closed.
-  public func registerAdditionalRoot(_ extraRoot: ApplicationSupportRoot) throws {
-    guard extraRoot != root else { return }
-    let merged = try AdditionalRootManifest.register(
-      extraRoot, manifestURL: additionalRootsManifestURL,
-      allowTemporaryForTesting: root.allowsTemporaryForTesting)
-    let filtered = merged.filter { $0 != root }
-    state.withLock { $0.additionalRoots.formUnion(filtered) }
-  }
-
   @discardableResult
   public func registerRemover(_ remover: @escaping @Sendable (AccountID) async throws -> Void)
     -> UUID
@@ -558,108 +579,32 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
 
   public func synchronize(_ owners: Set<AccountRef>, revision: UInt64) {
     state.withLock { s in
-      if revision > 0 {
-        guard revision >= s.lastRevision else { return }
-        s.lastRevision = revision
+      if s.sessions.synchronize(owners, revision: revision) {
+        s.hasSynchronized = true
       }
-      s.hasSynchronized = true
-      var next: [AccountID: UInt64] = [:]
-      for ref in owners {
-        let retired = s.retiredGenerations[ref.id] ?? 0
-        guard ref.sessionGeneration > retired else { continue }
-        if let existing = next[ref.id] {
-          next[ref.id] = max(existing, ref.sessionGeneration)
-        } else {
-          next[ref.id] = ref.sessionGeneration
-        }
-        s.lastKnownGenerations[ref.id] = max(
-          s.lastKnownGenerations[ref.id] ?? 0, ref.sessionGeneration)
-        s.removing.remove(ref.id)
-      }
-      s.admitted = next
     }
   }
 
   public func beginRemoval(_ owner: AccountID) {
     state.withLock { s in
-      s.removing.insert(owner)
-      let current = s.admitted.removeValue(forKey: owner) ?? 0
-      let lastKnown = s.lastKnownGenerations[owner] ?? 0
-      let ceiling = max(current, lastKnown)
-      if ceiling > 0 {
-        s.retiredGenerations[owner] = max(s.retiredGenerations[owner] ?? 0, ceiling)
-      }
+      s.sessions.beginRemoval(owner)
     }
   }
 
   package func isAdmitted(owner: AccountRef) -> Bool {
-    state.withLock { s in
-      guard !s.removing.contains(owner.id) else { return false }
-      guard owner.sessionGeneration > (s.retiredGenerations[owner.id] ?? 0) else { return false }
-      if s.hasSynchronized {
-        return s.admitted[owner.id] == owner.sessionGeneration
-      }
-      return true
-    }
+    state.withLock { $0.isAdmitted(owner) }
   }
 
   package func withWrite<Value>(owner: AccountRef, _ operation: () throws -> Value) throws -> Value
   {
     try state.withLock { s in
-      guard !s.removing.contains(owner.id),
-        owner.sessionGeneration > (s.retiredGenerations[owner.id] ?? 0)
-      else { throw OwnershipError.superseded }
-      if s.hasSynchronized {
-        guard s.admitted[owner.id] == owner.sessionGeneration else {
-          throw OwnershipError.superseded
-        }
-      }
+      guard s.isAdmitted(owner) else { throw OwnershipError.superseded }
       s.inFlight[owner.id, default: 0] += 1
     }
     defer { leaveWrite(account: owner.id) }
     onBeforeWrite?(owner.id)
     guard isAdmitted(owner: owner) else { throw OwnershipError.superseded }
     return try operation()
-  }
-
-  fileprivate func withWrite<Value>(accountFromPath url: URL, _ operation: () throws -> Value)
-    throws -> Value
-  {
-    let digest = Self.accountDigest(from: url)
-    try state.withLock { s in
-      for removed in s.removing {
-        if (try? AccountDigest.of(removed)) == digest {
-          throw OwnershipError.superseded
-        }
-      }
-      s.inFlightByDigest[digest, default: 0] += 1
-    }
-    defer { leaveDigestWrite(digest) }
-    if let hook = onBeforeWrite {
-      let matched = state.withLock { s -> AccountID? in
-        s.admitted.keys.first { (try? AccountDigest.of($0)) == digest }
-          ?? s.removing.first { (try? AccountDigest.of($0)) == digest }
-      }
-      if let matched { hook(matched) }
-    }
-    let stillRemoving = state.withLock { s in
-      s.removing.contains { (try? AccountDigest.of($0)) == digest }
-    }
-    guard !stillRemoving else { throw OwnershipError.superseded }
-    return try operation()
-  }
-
-  private static func accountDigest(from url: URL) -> String {
-    let last = url.lastPathComponent
-    if last.hasSuffix(".json") {
-      let stem = String(last.dropLast(5))
-      let parent = url.deletingLastPathComponent().lastPathComponent
-      if ledgers.contains(where: { $0.name == parent }) {
-        return stem
-      }
-      return parent
-    }
-    return last
   }
 
   private func leaveWrite(account: AccountID) {
@@ -675,21 +620,7 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
     for waiter in waiters { waiter.resume() }
   }
 
-  private func leaveDigestWrite(_ digest: String) {
-    let waiters: [CheckedContinuation<Void, Never>] = state.withLock { s in
-      let remaining = max(0, (s.inFlightByDigest[digest] ?? 1) - 1)
-      if remaining == 0 {
-        s.inFlightByDigest.removeValue(forKey: digest)
-        return s.drainDigestWaiters.removeValue(forKey: digest) ?? []
-      }
-      s.inFlightByDigest[digest] = remaining
-      return []
-    }
-    for waiter in waiters { waiter.resume() }
-  }
-
   private func drainWrites(for owner: AccountID) async {
-    let digest = (try? AccountDigest.of(owner)) ?? ""
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       let ready = state.withLock { s -> Bool in
         if (s.inFlight[owner] ?? 0) == 0 { return true }
@@ -697,16 +628,6 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
         return false
       }
       if ready { continuation.resume() }
-    }
-    if !digest.isEmpty {
-      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        let ready = state.withLock { s -> Bool in
-          if (s.inFlightByDigest[digest] ?? 0) == 0 { return true }
-          s.drainDigestWaiters[digest, default: []].append(continuation)
-          return false
-        }
-        if ready { continuation.resume() }
-      }
     }
   }
 
@@ -767,8 +688,7 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
   }
 }
 
-/// An account's storage digest, computed once per process. The fence compares digests under its
-/// lock; hashing every admitted account there on each write held the lock for a SHA-256 each.
+/// An account's storage digest, computed once per process for receipt file paths.
 enum AccountDigest {
   private static let known = Mutex<[AccountID: String]>([:])
   static func of(_ account: AccountID) throws -> String {

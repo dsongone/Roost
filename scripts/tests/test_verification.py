@@ -1,32 +1,22 @@
-import importlib.util
 import contextlib
 import io
 import json
 import shutil
-import tempfile
-from unittest.mock import patch
 import sys
+import tempfile
 import unittest
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
+from script_loader import load_script
 
-
-def module(name):
-    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), SCRIPTS / (name + '.py'))
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded
-
-
-coverage = module('acceptance-coverage')
-redactor = module('fixtures-redact')
-ios_tests = module('run-ios-tests')
+coverage = load_script('acceptance-coverage')
+redactor = load_script('fixtures-redact')
+ios_tests = load_script('run-ios-tests')
 import verification
 from verification import test_cases
-host_tests = module('run-host-tests')
+host_tests = load_script('run-host-tests')
 
 
 class VerificationTests(unittest.TestCase):

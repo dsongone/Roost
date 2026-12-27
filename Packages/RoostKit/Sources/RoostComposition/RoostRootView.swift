@@ -137,7 +137,7 @@
             if let scope = reading.scope(ifPresentFor: account.reference) {
               ReadingShell(
                 account: account.reference, service: service, features: scope,
-                navigation: navigation, synthetic: model.usesSyntheticLogin,
+                navigation: navigation,
                 managingAccounts: $managingAccounts,
                 sessionRecovery: isPostWindow
                   ? nil : sessionRecoveryPrompt(for: account, service: service),
@@ -179,7 +179,6 @@
         // other main windows never take one.
         $0.appOpeningRequests = takesOpeningRequests ? openingRequests : nil
       }
-      .modifier(RootObservationModifier(model: model))
       .task { await model.start() }
       // A new appearance, accent or account crossfades the window instead of cutting to it.
       .background {
@@ -366,8 +365,8 @@
       Task {
         do {
           let lease = try await service.beginLogin(target: target)
-          directLogin = RootObservationModifier.makeLoginPresentation(
-            model: model, service: service, lease: lease, targetLabel: label)
+          directLogin = makeLoginPresentation(
+            service: service, lease: lease, targetLabel: label)
         } catch AccountServiceError.busy {
           directLoginError = String(
             localized: "Another account change is being saved. Please try again.")
@@ -412,52 +411,32 @@
         canUseChat: canUseChat, canListenSpaces: canListenSpaces)
     }
 
-    private func makeAccountManagementView(
-      service: AccountService, reading: ReadingServices? = nil
-    ) -> AccountManagementView {
-      RootObservationModifier.accountManagementView(
-        model: model, service: service, reading: reading)
-    }
-  }
-
-  private struct RootObservationModifier: ViewModifier {
-    let model: ApplicationModel
     #if DEBUG
-      func body(content: Content) -> some View {
-        content.transformEnvironment(\.readingDiagnostics) {
-          $0.debugProbeSink = model.debugProbeSink
-        }
-      }
-
-      static func accountManagementView(
-        model: ApplicationModel, service: AccountService, reading: ReadingServices?
+      private func makeAccountManagementView(
+        service: AccountService, reading: ReadingServices? = nil
       ) -> AccountManagementView {
         AccountManagementView(
           service: service, synthetic: model.usesSyntheticLogin, reading: reading,
           debugLogin: model.debugLogin)
       }
 
-      static func makeLoginPresentation(
-        model: ApplicationModel, service: AccountService, lease: LoginLease,
-        targetLabel: String? = nil
+      private func makeLoginPresentation(
+        service: AccountService, lease: LoginLease, targetLabel: String? = nil
       ) -> LoginPresentation {
         LoginPresentation(
           lease: lease, service: service, synthetic: model.usesSyntheticLogin,
           targetLabel: targetLabel, debugLogin: model.debugLogin)
       }
     #else
-      func body(content: Content) -> some View { content }
-
-      static func accountManagementView(
-        model: ApplicationModel, service: AccountService, reading: ReadingServices?
+      private func makeAccountManagementView(
+        service: AccountService, reading: ReadingServices? = nil
       ) -> AccountManagementView {
         AccountManagementView(
           service: service, synthetic: model.usesSyntheticLogin, reading: reading)
       }
 
-      static func makeLoginPresentation(
-        model: ApplicationModel, service: AccountService, lease: LoginLease,
-        targetLabel: String? = nil
+      private func makeLoginPresentation(
+        service: AccountService, lease: LoginLease, targetLabel: String? = nil
       ) -> LoginPresentation {
         LoginPresentation(
           lease: lease, service: service, synthetic: model.usesSyntheticLogin,
@@ -861,7 +840,7 @@
         String(localized: "This device no longer has this account's sign-in. Sign in again.")
       case .vaultCorrupt, .vaultVersionMismatch, .payloadUnreadable, .payloadMismatch:
         String(localized: "The saved sign-in is damaged. Sign in again.")
-      case .authTokenExpired, .csrfTokenExpired:
+      case .authTokenExpired:
         String(localized: "The sign-in has expired. Sign in again.")
       case .signInCookiesMissing:
         String(localized: "The saved sign-in is incomplete. Sign in again.")

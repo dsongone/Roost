@@ -17,7 +17,6 @@ struct CommunityHeaderView: View {
   let environment: MediaEnvironment
   @Environment(\.postActions.compose) private var compose
   @Environment(\.socialActions.memberships) private var memberships
-  @Environment(\.openRoute) private var openRoute
   @Environment(\.readingDisplay.typography) private var typography
   @Environment(\.readingServices.preferences) private var preferences
   @State private var confirmingLeave = false
@@ -140,7 +139,7 @@ struct CommunityHeaderView: View {
         }
         if let created = community.createdAt {
           if let creator = community.creatorUsername {
-            routeLink(.user(.username(creator))) {
+            RouteLink(.user(.username(creator))) {
               Label {
                 Text("Created \(ReadingDateFormat.absolute(created)) by @\(creator)")
               } icon: {
@@ -274,16 +273,6 @@ struct CommunityHeaderView: View {
     Task {
       _ = await memberships.setMember(
         desired, community: community, owner: owner, readStartedAt: readStartedAt)
-    }
-  }
-
-  @ViewBuilder private func routeLink<Label: View>(
-    _ route: AppRoute, @ViewBuilder label: () -> Label
-  ) -> some View {
-    if let openRoute {
-      Button(action: { openRoute.open(route) }, label: label)
-    } else {
-      NavigationLink(value: route, label: label)
     }
   }
 }

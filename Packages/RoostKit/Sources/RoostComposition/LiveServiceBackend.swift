@@ -98,7 +98,6 @@ import RoostPlatform
       deletionFactory: {
         LivePostPublisher(context: requests, catalog: ReviewedPublishingCatalog())
       },
-      managementVerifier: managementVerifier,
       profileRelationships: LiveProfileRelationships(context: requests),
       profileDetails: LiveProfileDetails(context: requests),
       profileEditor: profileEditor,
@@ -181,12 +180,5 @@ import RoostPlatform
       sourceGifs: LiveSourceGifUploads(
         context: context.plainRequests, catalog: ReviewedSourceGIFUploadCatalog()),
       unsent: LiveUnsentPosts(context: context.requests))
-  }
-
-  public func makeMediaSavingAdapters(context: ServiceBackendContext) -> MediaSavingBackendAdapters
-  {
-    MediaSavingBackendAdapters(
-      files: DeferredFileDownloader { try URLSessionFileDownloader() },
-      photos: SystemPhotoLibrary())
   }
 }

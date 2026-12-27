@@ -60,13 +60,6 @@ public enum ListHeaderNormalizer {
       patch: PageHeader.pinned(.list(list), id: headerEntryID, context: context),
       issues: state.issues)
   }
-
-  /// The list's posts with its header above them.
-  public static func combining(_ header: NormalizedBatch, with timeline: NormalizedBatch) throws
-    -> NormalizedBatch
-  {
-    try PageHeader.combining(header, with: timeline)
-  }
 }
 
 /// A community's own page: the community read by ID (RWEB-015) is the page's header, for

@@ -14,16 +14,6 @@ public struct SettingsRequestProfile: Sendable {
   public let bearer: TimelineBearer
   public let transactionIDs: Bool
 
-  public init(
-    read: PipelineEndpoint, readQuery: [URLQueryItem],
-    bearer: TimelineBearer, transactionIDs: Bool = false
-  ) {
-    self.read = read
-    self.readQuery = readQuery
-    self.bearer = bearer
-    self.transactionIDs = transactionIDs
-  }
-
   /// A read profile built only from the record: its key, digest, URL, query items, fixed
   /// headers and whether it needs transaction IDs.
   static func reviewed(_ record: ReviewedEndpoint?, browser: BrowserProfile) throws

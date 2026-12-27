@@ -10,7 +10,6 @@ public import RoostIdentity
 /// account's scope, enabling simultaneous iPad post windows across different accounts.
 @MainActor @Observable public final class AccountScope: ReadingFeaturesProviding {
   public let owner: AccountRef?
-  public let tabCustomizationKey: String
   public let availability: ServiceCapabilities
   public let reading: ReadingServices
   public let settings: SettingsServices
@@ -40,7 +39,6 @@ public import RoostIdentity
 
   package init(
     owner: AccountRef?,
-    tabCustomizationKey: String,
     availability: ServiceCapabilities,
     reading: ReadingServices,
     settings: SettingsServices,
@@ -54,7 +52,6 @@ public import RoostIdentity
     maintainCaches: @escaping @MainActor () async -> Void
   ) {
     self.owner = owner
-    self.tabCustomizationKey = tabCustomizationKey
     self.availability = availability
     self.reading = reading
     self.settings = settings

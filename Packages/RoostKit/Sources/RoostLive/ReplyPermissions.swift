@@ -57,33 +57,45 @@ public struct LiveReplyPermissions: ReplyPermissionManaging {
   public func change(_ desired: ReplyPermission, target: PostManagementTarget) async throws
     -> ReplyPermissionSnapshot
   {
-    guard let browser = await sender.service.browserProfile(for: target.owner),
-      let record = EndpointRegistry.bundled.reviewed(
-        desired == .everyone ? .rweb035Web1 : .rweb034Web2),
+    var values: [String: JSONValue] = ["tweet_id": .string(target.post.postID)]
+    if let mode = desired.creationMode { values["mode"] = .string(mode) }
+    try await Self.sendDoneWrite(
+      desired == .everyone ? .rweb035Web1 : .rweb034Web2,
+      values: values,
+      root: desired == .everyone
+        ? "tweet_conversation_control_delete" : "tweet_conversation_control_put",
+      timeout: "reply-permission-change",
+      action: desired.rawValue,
+      owner: target.owner, sender: sender)
+    return ReplyPermissionSnapshot(target: target, control: desired.control, canChange: true)
+  }
+
+  static func sendDoneWrite(
+    _ recordID: EndpointID, values: [String: JSONValue], root: String,
+    timeout: String, action: String, owner: AccountRef, sender: LiveRequestSender
+  ) async throws {
+    guard let browser = await sender.service.browserProfile(for: owner),
+      let record = EndpointRegistry.bundled.reviewed(recordID),
       let url = URL(string: record.url)
     else { throw PostManagementError.unavailable }
     let endpoint = try record.writeEndpoint(
       url: url, browser: browser, graphQL: true, maximumBytes: 1024 * 1024,
-      timeout: "reply-permission-change")
+      timeout: timeout)
     let bearer: TimelineBearer = record.bearer == .webClient ? .webClient : .none
     let transactionIDs = record.transactionID == .required
     guard sender.permits(endpoint, bearer: bearer, transactionIDs: transactionIDs) else {
       throw PostManagementError.unavailable
     }
-    var values: [String: JSONValue] = ["tweet_id": .string(target.post.postID)]
-    if let mode = desired.creationMode { values["mode"] = .string(mode) }
     let payload = try record.graphQLPayload(adding: values)
-    let root =
-      desired == .everyone
-      ? "tweet_conversation_control_delete" : "tweet_conversation_control_put"
     let dispatched = Mutex(false)
     do {
       try await sender.send(
-        endpoint, bearer: bearer, transactionIDs: transactionIDs, owner: target.owner,
+        endpoint, bearer: bearer, transactionIDs: transactionIDs, owner: owner,
         browser: browser,
         challengePolicy: .stopWithoutReplay, wasDispatched: { dispatched.withLock { $0 = true } },
         record: {
-          self.record(desired.rawValue, contract: record.contractID, failure: $0, status: $1)
+          sender.recordPostManagement(
+            contractID: record.contractID, action: action, failure: $0, status: $1)
         },
         build: { try .graphQL(endpoint, payload: payload, headers: record.contentTypeHeader) },
         decode: { envelope in
@@ -92,9 +104,8 @@ public struct LiveReplyPermissions: ReplyPermissionManaging {
           else { throw PostManagementError.unconfirmed }
         })
     } catch {
-      throw Self.preAck(error, wasDispatched: dispatched.withLock { $0 })
+      throw preAck(error, wasDispatched: dispatched.withLock { $0 })
     }
-    return ReplyPermissionSnapshot(target: target, control: desired.control, canChange: true)
   }
 
   private func ownRoot(_ target: PostManagementTarget) async throws -> ThreadPostDetail {

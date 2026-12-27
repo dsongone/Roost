@@ -34,13 +34,6 @@ public enum ComposerCandidate: Sendable, Equatable, Identifiable {
     case .topic(let topic): "topic-" + topic
     }
   }
-  public var isPerson: Bool { if case .person = self { true } else { false } }
-  public var personUsername: String? {
-    if case .person(let candidate) = self { candidate.username } else { nil }
-  }
-  public var topicName: String? {
-    if case .topic(let topic) = self { topic } else { nil }
-  }
 }
 
 /// Debounced completion that keeps the local cache usable when the server read fails. Results
@@ -50,9 +43,6 @@ public final class ComposerMentionsModel {
   public private(set) var candidates: [ComposerCandidate] = []
   public private(set) var query: MentionQuery?
   public private(set) var hashtag: HashtagQuery?
-  /// True while the server answer for the current query is outstanding. The list already shows
-  /// the local results, so the editor is never blocked.
-  public private(set) var loadingRemote = false
   @ObservationIgnored private let source: (any MentionSuggesting)?
   @ObservationIgnored private let typeahead: (any TypeaheadSearching)?
   @ObservationIgnored private let owner: AccountRef
@@ -120,8 +110,6 @@ public final class ComposerMentionsModel {
         else { return }
         self.candidates = people.map(ComposerCandidate.person)
         guard let remote else { return }
-        self.loadingRemote = true
-        defer { if self.token == captured { self.loadingRemote = false } }
         let results: TypeaheadResults
         do {
           results = try await remote.typeahead(
@@ -167,7 +155,6 @@ public final class ComposerMentionsModel {
     hashtag = nil
     completion = nil
     completedQuery = nil
-    loadingRemote = false
   }
 
   /// A completed handle or topic before punctuation is still syntactically a query. Keep it

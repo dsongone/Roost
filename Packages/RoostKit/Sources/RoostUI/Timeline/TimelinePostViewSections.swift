@@ -35,27 +35,17 @@ extension TimelinePostView {
       .padding(.trailing, -PostRowMetrics.headerMenuOverhang)
       .accessibilityIdentifier(expanded ? "post-more-actions" : "feedback-menu")
   }
-  @ViewBuilder func editHistoryButton(inline: Bool = false) -> some View {
-    if editHistoryAvailable, !post.readOnlyHistory,
-      let latest = post.editHistory?.versions.last, post.available
-    {
-      if inline {
-        ReadingActionButton(
-          title: String(localized: "Edit history"), image: "clock.arrow.circlepath",
-          identifier: "post-edit-history", titleSize: typography.metadataSize
-        ) { openRoute?.open(.editHistory(latest)) }
-      } else {
-        Button("Edit history", systemImage: "clock.arrow.circlepath") {
-          openRoute?.open(.editHistory(latest))
-        }.accessibilityIdentifier("post-edit-history")
-      }
-    }
+  func editHistoryButton(_ latest: PostIdentity) -> some View {
+    ReadingActionButton(
+      title: String(localized: "Edit history"), image: "clock.arrow.circlepath",
+      identifier: "post-edit-history", titleSize: typography.metadataSize
+    ) { openRoute?.open(.editHistory(latest)) }
   }
   func mediaZoomIdentity(_ media: Media) -> ReadingZoomIdentity? {
     guard let zoomScope, let entry, let child, let id = post.id else { return nil }
     return ReadingZoomIdentity(
       page: zoomScope.id, owner: post.owner, entry: entry, child: child, post: id,
-      content: .media(media.id))
+      media: media.id)
   }
 
   /// The time and the quotes, then the same bar as a timeline row spread across the width: every
@@ -94,7 +84,7 @@ extension TimelinePostView {
     }
   }
   private var quotesAction: (() -> Void)? {
-    guard let id = post.id, postInteractionDirectories.contains(.quotes) else { return nil }
+    guard let id = post.id, actions.interactionDirectories.contains(.quotes) else { return nil }
     return { openRoute?.open(.postInteractions(id, .quotes)) }
   }
 
@@ -168,17 +158,6 @@ extension TimelinePostView {
     return translationLine(translationSnapshot).font(typography.metadata)
       .frame(minHeight: PostRowMetrics.translationMinHeight, alignment: .leading)
       .padding(.vertical, -overlap)
-  }
-  /// Opening the edit history sits in one quiet row under the text; copying a translation sits
-  /// on the translation's own line instead.
-  @ViewBuilder var readingActions: some View {
-    if canOpenEditHistory {
-      editHistoryButton(inline: true).buttonStyle(.plain)
-    }
-  }
-  var canOpenEditHistory: Bool {
-    editHistoryAvailable && !post.readOnlyHistory && post.available
-      && post.editHistory?.versions.last != nil
   }
 
   /// A shown translation names its source beside the link back to the original.
@@ -292,13 +271,6 @@ extension TimelinePostView {
     return "Translated by \(provider)"
   }
 
-  /// Plain localized string equivalent of `translatedBy(_:locale:)` for native UIKit labels.
-  nonisolated static func translatedByString(_ result: RoostDomain.Translation, locale: Locale)
-    -> String
-  {
-    String(localized: translatedBy(result, locale: locale))
-  }
-
   func articleMedia(_ media: Media) -> some View {
     PostMediaCell(
       media: media, post: post, images: images, environment: environment, columnWidth: width,
@@ -310,7 +282,7 @@ extension TimelinePostView {
   /// A landscape phone has about 440 pt of height; media keeps the post's text in view there.
   /// Compact media keeps more of a timeline in view; a focused post shows media full size.
   var compactMedia: Bool {
-    PostMediaGeometry.isCompactMedia(mediaSize: mediaSize, expanded: expanded)
+    PostMediaGeometry.isCompactMedia(mediaSize: display.mediaSize, expanded: expanded)
   }
   var carouselHeight: CGFloat {
     PostMediaGeometry.carouselHeight(
@@ -321,7 +293,7 @@ extension TimelinePostView {
       verticalSizeClassCompact: verticalSizeClass == .compact, compactMedia: compactMedia)
   }
   func resolvedMediaRatio(_ media: Media) -> CGFloat? {
-    PostMediaCell.aspectRatio(of: media, owner: post.owner, mediaLayout: mediaLayout)
+    PostMediaCell.aspectRatio(of: media, owner: post.owner, mediaLayout: services.mediaLayout)
   }
 
   func carouselWidth(ratio: CGFloat) -> CGFloat {

@@ -8,42 +8,6 @@ nonisolated enum TimelineCellKind: Equatable, Sendable {
   case hosted
 }
 
-/// Feature gates describing which post attachments the native cell currently renders.
-nonisolated struct TimelineNativeRowCapabilities: Equatable, Sendable {
-  let supportsMedia: Bool
-  let supportsQuote: Bool
-  let supportsLinkCard: Bool
-
-  static let textOnly = Self(supportsMedia: false, supportsQuote: false, supportsLinkCard: false)
-  static let full = Self(supportsMedia: true, supportsQuote: true, supportsLinkCard: true)
-}
-
-/// Reason why a timeline row was routed to the native post cell or kept on the hosted SwiftUI cell.
-nonisolated enum TimelineNativeEligibilityReason: Equatable, Sendable {
-  case eligible
-  case accessibilityDynamicType
-  case nonFullSection
-  case mediaGrid
-  case multipleChildren
-  case moduleHeaderOrFooter
-  case windowGap
-  case nonPostChild
-  case unavailablePost
-  case readOnlyHistory
-  case detailFocalPost
-  case filteredCollapsed
-  case article
-  case disclosure
-  case editHistoryAction
-  case recommendationFeedbackControls
-  case pollCard
-  case unsupportedCard
-  case mediaUnsupported
-  case mediaAttribution
-  case quoteUnsupported
-  case linkCardUnsupported
-}
-
 /// UIKit-free classifier deciding whether a `TimelineEntryRow` uses the native `UICollectionViewCell`
 /// or stays on `UIHostingConfiguration`.
 ///
@@ -61,78 +25,33 @@ nonisolated enum TimelineNativeRowEligibility {
     revealedPosts: Set<String> = [],
     isAccessibilitySize: Bool = false,
     editHistoryAvailable: Bool = false,
-    hasActiveFeedbackControls: Bool = false,
-    capabilities: TimelineNativeRowCapabilities = .full
-  ) -> (kind: TimelineCellKind, reason: TimelineNativeEligibilityReason) {
-    if isAccessibilitySize {
-      return (.hosted, .accessibilityDynamicType)
-    }
-    if section != .full {
-      return (.hosted, .nonFullSection)
-    }
-    if mediaGrid {
-      return (.hosted, .mediaGrid)
-    }
-    guard row.children.count == 1, let child = row.children.first else {
-      return (.hosted, .multipleChildren)
-    }
+    hasActiveFeedbackControls: Bool = false
+  ) -> TimelineCellKind {
+    if isAccessibilitySize { return .hosted }
+    if section != .full { return .hosted }
+    if mediaGrid { return .hosted }
+    guard row.children.count == 1, let child = row.children.first else { return .hosted }
     if row.moduleTitle != nil || (row.connectsPeople == true && query.timeline != .connectPeople) {
-      return (.hosted, .moduleHeaderOrFooter)
+      return .hosted
     }
-    if showsWindowGaps && !row.windowGaps.isEmpty {
-      return (.hosted, .windowGap)
-    }
-    guard case .post(let post) = child.content else {
-      return (.hosted, .nonPostChild)
-    }
-    if !post.available {
-      return (.hosted, .unavailablePost)
-    }
-    if post.readOnlyHistory {
-      return (.hosted, .readOnlyHistory)
-    }
-    if query.timeline == .post && post.id?.postID == query.owner {
-      return (.hosted, .detailFocalPost)
-    }
+    if showsWindowGaps && !row.windowGaps.isEmpty { return .hosted }
+    guard case .post(let post) = child.content else { return .hosted }
+    if !post.available || post.readOnlyHistory { return .hosted }
+    if query.timeline == .post && post.id?.postID == query.owner { return .hosted }
     if post.filtered != nil, let id = post.id, !revealedPosts.contains(id.postID) {
-      return (.hosted, .filteredCollapsed)
+      return .hosted
     }
-    if post.article != nil {
-      return (.hosted, .article)
+    if post.article != nil || post.disclosure != nil { return .hosted }
+    if editHistoryAvailable && post.editHistory?.versions.last != nil { return .hosted }
+    if hasActiveFeedbackControls { return .hosted }
+    if let card = post.card,
+      card.kind == .poll || card.kind == .audioSpace || card.kind == .broadcast
+    {
+      return .hosted
     }
-    if post.disclosure != nil {
-      return (.hosted, .disclosure)
+    if post.media.contains(where: { ($0.taggedUsers?.isEmpty == false) || $0.sourceVideo != nil }) {
+      return .hosted
     }
-    if editHistoryAvailable && post.editHistory?.versions.last != nil {
-      return (.hosted, .editHistoryAction)
-    }
-    if hasActiveFeedbackControls {
-      return (.hosted, .recommendationFeedbackControls)
-    }
-    if let card = post.card {
-      if card.kind == .poll {
-        return (.hosted, .pollCard)
-      }
-      if !capabilities.supportsLinkCard {
-        return (.hosted, .linkCardUnsupported)
-      }
-      if card.kind == .audioSpace || card.kind == .broadcast {
-        return (.hosted, .unsupportedCard)
-      }
-    }
-    if !post.media.isEmpty {
-      if !capabilities.supportsMedia {
-        return (.hosted, .mediaUnsupported)
-      }
-      if post.media.contains(where: { ($0.taggedUsers?.isEmpty == false) || $0.sourceVideo != nil })
-      {
-        return (.hosted, .mediaAttribution)
-      }
-    }
-    if post.quote != nil && !capabilities.supportsQuote {
-      return (.hosted, .quoteUnsupported)
-    }
-    return (.nativePost, .eligible)
+    return .nativePost
   }
-
 }

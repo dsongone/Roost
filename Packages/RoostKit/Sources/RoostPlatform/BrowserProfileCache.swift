@@ -60,9 +60,4 @@ public final class BrowserProfileCache {
     values[contextID] = profile
     return ProfileResolution(profile: profile, source: source)
   }
-
-  public func invalidate(contextID: UUID) {
-    values.removeValue(forKey: contextID)
-    attempts.removeValue(forKey: contextID)
-  }
 }

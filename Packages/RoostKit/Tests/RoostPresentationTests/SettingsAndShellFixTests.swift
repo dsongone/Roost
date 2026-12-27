@@ -516,6 +516,7 @@ struct SettingsAndShellFixTests {
     ) async throws {
       keywords[scope] = list
     }
+    func saveHardLabor(_ list: HardLaborFilterList, owner: AccountRef) async throws {}
   }
 
   private actor FilterListFetcherDouble: FilterRuleListFetching {

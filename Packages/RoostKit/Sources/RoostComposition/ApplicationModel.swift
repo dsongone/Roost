@@ -31,7 +31,6 @@
     }
     #if DEBUG
       var debugLogin: CompositionDebugLoginConfiguration { configuration.debugLogin }
-      var debugProbeSink: DebugProbeSink { configuration.debugProbeSink }
     #endif
     @ObservationIgnored private let testRunID: UUID?
     @ObservationIgnored private let configuration: ApplicationConfiguration
@@ -61,8 +60,7 @@
       let archive = MetricArchive(directory: metricDirectory)
       metricArchive = archive
       metricSubscriber = MetricSubscriber(archive: archive)
-      let authorization: any DiagnosticExportAuthorizing =
-        configuration.diagnosticAuthorization ?? DiagnosticExportAuthorization()
+      let authorization = DiagnosticExportAuthorization()
       let os = ProcessInfo.processInfo.operatingSystemVersion
       let family: DiagnosticSystemInfo.DeviceFamily
       switch UIDevice.current.userInterfaceIdiom {
@@ -177,11 +175,8 @@
           defaultCacheRoot: cacheRoot)
         try await service.start()
         try Task.checkCancellation()
-        let assembly =
-          try configuration.reading?(
-            service, cacheRoot, database?.deletingLastPathComponent()) ?? .production
         let requestAssembly = try ReadingAssemblyRequests(
-          service: service, configuration: assembly, cacheRoot: cacheRoot)
+          service: service, configuration: .production, cacheRoot: cacheRoot)
         do {
           if let snapshot = service.current { await requestAssembly.synchronize(snapshot) }
           try Task.checkCancellation()
@@ -202,7 +197,7 @@
             options: ReadingAssemblyOptions(
               dataRoot: dataRoot,
               shareInbox: shareInbox, shareItemIDs: nativeShareID.map { Set([$0]) },
-              configuration: assembly, sharedChatPINStore: sharedChatPINStore,
+              configuration: .production, sharedChatPINStore: sharedChatPINStore,
               sharedAttachmentStore: sharedAttachmentStore,
               sharedDurableReceipts: durableReceipts,
               sharedTranslationKeyStore: sharedTranslationKeyStore),

@@ -766,28 +766,4 @@ extension ComposerModel {
     scheduleDate = nil
     edited = false
   }
-
-  /// Deletes the draft (if it was saved) and every attachment file it or the editor holds.
-  public func discard() async {
-    guard postState != .posting, !handedOffToThread else { return }
-    cancelAttachmentImport()
-    cancelMediaEdit()
-    // Only files no other draft still references are removed: the store decides that.
-    var files = attachments + (poll?.choices.compactMap(\.image) ?? [])
-    if let revision = draft.revision {
-      do {
-        let stored = try await drafts.delete(draft.id, revision: revision, owner: owner)
-        files += stored
-      } catch {
-        saveState = .failed
-        return
-      }
-    }
-    attachmentURLCache.removeAll()
-    attachments = []
-    poll = nil
-    videoSource = nil
-    edited = false
-    await ComposerAttachmentIO.removeFiles(files, owner: owner.id, from: store)
-  }
 }

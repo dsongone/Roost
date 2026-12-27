@@ -38,7 +38,6 @@ public enum WebTimelineSnifferPreset: String, CaseIterable, Sendable, Identifiab
     public fileprivate(set) var failure: WebNavigationFailure?
     public fileprivate(set) var currentHost = "x.com"
     public fileprivate(set) var candidates: [SniffedTimelineCandidate] = []
-    public fileprivate(set) var rejectedCount = 0
 
     public init() {}
 
@@ -46,12 +45,7 @@ public enum WebTimelineSnifferPreset: String, CaseIterable, Sendable, Identifiab
       guard
         let candidate = try? CustomTimelineSourceValidator.parseCandidate(
           method: method, url: url)
-      else {
-        if url.path.hasPrefix("/i/api/graphql/") {
-          rejectedCount += 1
-        }
-        return
-      }
+      else { return }
       if let index = candidates.firstIndex(where: { $0.fingerprint == candidate.fingerprint }) {
         candidates.remove(at: index)
       }
@@ -63,7 +57,6 @@ public enum WebTimelineSnifferPreset: String, CaseIterable, Sendable, Identifiab
 
     public func clearCandidates() {
       candidates.removeAll()
-      rejectedCount = 0
     }
   }
 
@@ -183,14 +176,7 @@ public enum WebTimelineSnifferPreset: String, CaseIterable, Sendable, Identifiab
       #if DEBUG
         web.isInspectable = true
       #endif
-      web.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(web)
-      NSLayoutConstraint.activate([
-        web.topAnchor.constraint(equalTo: view.topAnchor),
-        web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-        web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      ])
+      view.installFullscreen(web)
       webView = web
       load(currentURL)
     }

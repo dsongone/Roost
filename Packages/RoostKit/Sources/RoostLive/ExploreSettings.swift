@@ -26,7 +26,7 @@ public actor LiveExploreSettings: ExploreSettingsChanging {
       }
     }
   }
-  private enum WriteStage: String { case prepare, baseline, target, dispatch, readBack, ownership }
+  private enum WriteStage: String { case prepare, baseline, target, dispatch, ownership }
   /// One intent owns both its baseline and its confirmed result. A lost response must never
   /// make a later edit borrow an earlier edit's baseline or discard the complete raw array.
   private struct PlaceWrite {

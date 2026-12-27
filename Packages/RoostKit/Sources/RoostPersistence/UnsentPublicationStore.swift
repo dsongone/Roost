@@ -181,7 +181,8 @@ extension PersistenceActor {
       throw DraftPublicationError.unconfirmed
     }
     if stored.cleanupFiles == nil {
-      let removed = try unreferencedAttachments(of: row)
+      let removed = try unreferencedAttachments(
+        of: row, previousAttachments: body.allAttachments)
       stored.cleanupFiles = body.allAttachments.filter { removed.contains($0.id) }
       try deleteUploadRows(forDraftAttachments: removed, owner: owner)
       // This durable cleanup record survives a failed file removal or manifest update.

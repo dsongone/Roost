@@ -1,5 +1,6 @@
 public import Foundation
 public import RoostIdentity
+import RoostLinks
 public import RoostText
 
 /// Reference to a post that preserves visibility and recursion states (`unavailable`, `tombstone`,
@@ -109,11 +110,7 @@ public struct MediaTaggedUser: Sendable, Equatable, Codable, Identifiable {
   public let name: String?
   public let username: String
   public init?(user: UserIdentity, name: String?, username: String) {
-    guard !user.userID.isEmpty, !username.isEmpty, username.count <= 15,
-      username.utf8.allSatisfy({
-        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
-      })
-    else { return nil }
+    guard !user.userID.isEmpty, LinkGrammar.validUsername(username) else { return nil }
     self.user = user
     self.name = name
     self.username = username

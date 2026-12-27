@@ -180,6 +180,12 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
   public init?(_ query: QueryIdentity) {
     guard query.version == 1, query.topic == nil else { return nil }
     let nonEmptyOwner = query.owner.flatMap { $0.isEmpty ? nil : $0 }
+    func standardOwner() -> String? {
+      guard let owner = nonEmptyOwner, query.child == nil, query.sort == "latest",
+        query.filter.isEmpty
+      else { return nil }
+      return owner
+    }
     if !query.excludedTopicIDs.isEmpty {
       guard query.timeline == .home, query.owner == nil, query.child == nil, query.filter.isEmpty,
         let sort = HomeTimelineSort(rawValue: query.sort), sort == .ranked
@@ -274,29 +280,19 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       else { return nil }
       self = .lists(account: query.account, owner: nonEmptyOwner)
     case .list:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .list(account: query.account, id: id)
     case .listMembers:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .listMembers(account: query.account, id: id)
     case .listFollowers:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .listFollowers(account: query.account, id: id)
     case .listSuggestions:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .listSuggestions(account: query.account, id: id)
     case .listDiscovery:
-      guard let owner = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let owner = standardOwner() else { return nil }
       self = .listDiscovery(account: query.account, owner: owner)
     case .userLists:
       guard let userID = nonEmptyOwner, let raw = query.child,
@@ -309,14 +305,10 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       else { return nil }
       self = .community(account: query.account, id: id, sort: sort)
     case .communities:
-      guard let owner = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let owner = standardOwner() else { return nil }
       self = .communities(account: query.account, owner: owner)
     case .communityMedia:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .communityMedia(account: query.account, id: id)
     case .communityMembers:
       guard let id = nonEmptyOwner, query.filter.isEmpty, query.sort == "latest",
@@ -340,14 +332,10 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       }
       self = .communitiesExplore(account: query.account, owner: owner, topic: query.child)
     case .communityDiscovery:
-      guard let owner = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let owner = standardOwner() else { return nil }
       self = .communityDiscovery(account: query.account, owner: owner)
     case .communityTopics:
-      guard let owner = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let owner = standardOwner() else { return nil }
       self = .communityTopics(account: query.account, owner: owner)
     case .pinned:
       guard query.owner == nil, query.child == nil, query.sort == "latest", query.filter.isEmpty
@@ -358,9 +346,7 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       else { return nil }
       self = .pinnable(account: query.account)
     case .topic:
-      guard let id = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let id = standardOwner() else { return nil }
       self = .topic(account: query.account, id: id)
     case .search:
       guard query.owner == nil, query.sort == "latest" else { return nil }
@@ -373,9 +359,7 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       }
       self = .search(account: query.account, filter: query.filter, child: child)
     case .likes:
-      guard let userID = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let userID = standardOwner() else { return nil }
       self = .likes(account: query.account, userID: userID)
     case .relationshipDirectory:
       guard let owner = nonEmptyOwner, query.filter.isEmpty, query.sort == "latest",
@@ -389,14 +373,10 @@ public nonisolated enum TimelineQuery: Hashable, Sendable {
       else { return nil }
       self = .postInteractions(account: query.account, postID: postID, section: section)
     case .editHistory:
-      guard let postID = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let postID = standardOwner() else { return nil }
       self = .editHistory(account: query.account, postID: postID)
     case .hiddenReplies:
-      guard let postID = nonEmptyOwner, query.child == nil, query.sort == "latest",
-        query.filter.isEmpty
-      else { return nil }
+      guard let postID = standardOwner() else { return nil }
       self = .hiddenReplies(account: query.account, postID: postID)
     case .explore:
       guard query.owner == nil, query.child == nil, query.sort == "latest", query.filter.isEmpty

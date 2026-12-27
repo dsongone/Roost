@@ -1,5 +1,5 @@
-public import RoostDomain
-public import RoostIdentity
+import RoostDomain
+import RoostIdentity
 
 /// A response's `feedbackActions` read as trend choices, parsed once per response.
 struct TrendFeedbackTable: Sendable {
@@ -41,10 +41,6 @@ struct TrendFeedbackTable: Sendable {
 }
 
 extension TrendFeedbackMenu {
-  public static func decode(info: JSONValue?, actions: JSONValue?) -> Self? {
-    decode(info: info, table: TrendFeedbackTable(actions))
-  }
-
   static func decode(info: JSONValue?, table: TrendFeedbackTable) -> Self? {
     guard let info, let keys = info.at(["feedbackKeys"])?.arrayValue,
       !keys.isEmpty, keys.count <= 16, keys.allSatisfy({ $0.stringValue != nil }),

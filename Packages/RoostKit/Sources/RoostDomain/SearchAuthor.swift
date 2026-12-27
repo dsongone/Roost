@@ -1,4 +1,5 @@
 public import Foundation
+import RoostLinks
 
 /// The account a post search is limited to, as a removable scope beside the search field. The
 /// name and picture only help the person see who it is; the query uses the username alone, so
@@ -33,13 +34,8 @@ public nonisolated struct SearchAuthor: Sendable, Hashable, Codable {
   /// The username in `token`, without the @ people write before it, when it is one X search
   /// accepts after `from:`, `to:` or `@`: 1 to 15 ASCII letters, digits or underscores.
   public static func username(_ token: String) -> String? {
-    let value = token.hasPrefix("@") ? token.dropFirst() : Substring(token)
-    guard (1...15).contains(value.utf8.count),
-      value.utf8.allSatisfy({
-        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
-      })
-    else { return nil }
-    return String(value)
+    let value = token.hasPrefix("@") ? String(token.dropFirst()) : token
+    return LinkGrammar.validUsername(value) ? value : nil
   }
 
   /// The search operator this scope adds.

@@ -25,7 +25,6 @@ struct UserRow<Detail: View, Trailing: View>: View {
   var identifier = "user-row"
   @ViewBuilder let detail: Detail
   @ViewBuilder let trailing: Trailing
-  @Environment(\.openRoute) private var openRoute
   @Environment(\.readingDisplay.typography) private var typography
   @Environment(\.dynamicTypeSize) private var dynamicType
 
@@ -36,25 +35,15 @@ struct UserRow<Detail: View, Trailing: View>: View {
       : AnyLayout(HStackLayout(alignment: .top, spacing: ReadingStyle.columnSpacing))
     layout {
       if let route {
-        link(route)
+        RouteLink(route) { identity }
+          .buttonStyle(.plain).pointerHighlight()
+          .accessibilityIdentifier(identifier)
       } else {
         identity
       }
       // The action centres on the avatar, level with the name and handle beside it.
       trailing.frame(minHeight: ReadingStyle.avatar)
     }
-  }
-
-  @ViewBuilder private func link(_ route: AppRoute) -> some View {
-    Group {
-      if let openRoute {
-        Button(action: { openRoute.open(route) }) { identity }
-      } else {
-        NavigationLink(value: route) { identity }
-      }
-    }
-    .buttonStyle(.plain).pointerHighlight()
-    .accessibilityIdentifier(identifier)
   }
 
   private var identity: some View {

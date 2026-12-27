@@ -1,7 +1,6 @@
 import Foundation
 import RoostAppleBridges
 import RoostApplication
-import RoostDiagnostics
 import RoostDomain
 import RoostIdentity
 import RoostMedia
@@ -19,29 +18,6 @@ struct MediaGalleryView: View {
   @Environment(\.timelineExposureEnabled) private var exposureEnabled
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
-  #if DEBUG
-    @Environment(\.readingDiagnostics.debugProbeSink) private var debugProbeSink
-
-    private func attachGalleryObservation() {
-      playback.debugProbeSink = debugProbeSink
-    }
-
-    private func recordDelayedGalleryState() async {
-      guard debugProbeSink.gallery != nil else { return }
-      do {
-        try await Task.sleep(for: .seconds(1))
-        playback.runtimeEvidence("gallery-after-one-second")
-      } catch is CancellationError {
-        return
-      } catch {
-        Diagnostics(category: .ui).record(
-          .runtimeEvidenceFailed, cause: FailureCategory.classify(error))
-      }
-    }
-  #else
-    private func attachGalleryObservation() {}
-    private func recordDelayedGalleryState() async {}
-  #endif
   private var preferences: PreferencesModel? { readingServices.preferences }
   private var saver: MediaSaver? { readingServices.mediaSaver }
   private var operations: MediaOperations? { readingServices.mediaOperations }
@@ -206,12 +182,10 @@ struct MediaGalleryView: View {
             owner: item.owner, media: item.collection, post: item.post, appearance: item.appearance)
       }
       playback.sceneChanged(scenePhase)
-      attachGalleryObservation()
       if [.video, .animatedGIF].contains(item.media.kind) {
         await playback.start(
           media: item.media, owner: item.owner, images: images, pool: playbackPool,
           quality: playbackQuality, environment: environment, context: item.playbackContext)
-        await recordDelayedGalleryState()
       } else {
         playback.leavePage()
       }
@@ -326,10 +300,10 @@ struct MediaGalleryView: View {
       }
     }
   }
-  /// Sharing tries again only after a check of the media's permission or visibility failed.
+  /// Sharing tries again only after a check of the post's visibility failed.
   private func shareRetry(after failure: MediaSaveFailure) -> FeedbackBanner.Action? {
     guard
-      [.downloadPermissionReadFailed, .visibilityReadFailed, .visibilityUnknown].contains(failure),
+      [.visibilityReadFailed, .visibilityUnknown].contains(failure),
       let saver, canSave
     else { return nil }
     return FeedbackBanner.Action(title: "Retry") {
@@ -417,7 +391,7 @@ struct MediaGalleryView: View {
       .animation(ReadingStyle.motion(reduced: reduceMotion), value: noticeKind)
     }
     private var galleryBottomBar: some View {
-      FloatingGlassGroup {
+      GlassEffectContainer {
         HStack(spacing: ReadingStyle.cardInset) {
           if hasLeadingBottomControls {
             galleryCapsule { leadingBottomControls }

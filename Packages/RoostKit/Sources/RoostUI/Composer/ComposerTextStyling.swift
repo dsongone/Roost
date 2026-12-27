@@ -47,18 +47,10 @@
         entityRanges: entityRanges)
     }
 
-    static func defaultAnalyze(_ text: String) async throws -> ComposerTextStylePlan {
-      try Task.checkCancellation()
-      return analyze(text)
-    }
-
     @concurrent
-    static func prepareInBackground(
-      text: String,
-      using analyzer: @Sendable (String) async throws -> ComposerTextStylePlan = defaultAnalyze
-    ) async throws -> ComposerTextStylePlan {
+    static func prepareInBackground(text: String) async throws -> ComposerTextStylePlan {
       try Task.checkCancellation()
-      let plan = try await analyzer(text)
+      let plan = analyze(text)
       try Task.checkCancellation()
       return plan
     }

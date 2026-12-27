@@ -40,29 +40,15 @@ final class PreferenceExecutionQueue: Sendable {
 /// silently overwritten with defaults.
 public struct PreferenceStore: PreferenceStoring {
   private let persistence: PersistenceActor
-  private let onExecution: (@Sendable (Bool, TaskPriority) -> Void)?
-  private let onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)?
 
   public init(persistence: PersistenceActor) {
     self.persistence = persistence
-    self.onExecution = nil
-    self.onSnapshotDecode = nil
-  }
-
-  init(
-    persistence: PersistenceActor,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)?,
-    onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)?
-  ) {
-    self.persistence = persistence
-    self.onExecution = onExecution
-    self.onSnapshotDecode = onSnapshotDecode
   }
 
   public func synchronize(_ owner: AccountRef) async {
     // Synchronization is a monotonic session fence even if the requesting view disappeared.
     await persistence.preferenceQueue.submit {
-      await persistence.synchronizePreferences(owner, onExecution: onExecution)
+      await persistence.synchronizePreferences(owner)
     }.value
   }
 
@@ -87,8 +73,7 @@ public struct PreferenceStore: PreferenceStoring {
     -> PreferenceSnapshot
   {
     try await perform {
-      try $0.readPreferences(
-        scope, owner: owner, onExecution: onExecution, onSnapshotDecode: onSnapshotDecode)
+      try $0.readPreferences(scope, owner: owner)
     }
   }
 
@@ -96,23 +81,15 @@ public struct PreferenceStore: PreferenceStoring {
     _ value: String, key: PreferenceKey, scope: PreferenceScope, owner: AccountRef? = nil
   ) async throws -> PreferenceSnapshot {
     try await perform {
-      try $0.writePreference(
-        value, key: key, scope: scope, owner: owner,
-        onExecution: onExecution, onSnapshotDecode: onSnapshotDecode)
+      try $0.writePreference(value, key: key, scope: scope, owner: owner)
     }
-  }
-
-  public func removeAccount(_ owner: AccountRef) async throws {
-    try await perform { try $0.removeAccountPreferences(owner, onExecution: onExecution) }
   }
 
   public func apply(
     _ values: [PreferenceKey: String], expected: PreferenceSnapshot, owner: AccountRef? = nil
   ) async throws -> PreferenceSnapshot {
     try await perform {
-      try $0.applyPreferences(
-        values, expected: expected, owner: owner,
-        onExecution: onExecution, onSnapshotDecode: onSnapshotDecode)
+      try $0.applyPreferences(values, expected: expected, owner: owner)
     }
   }
 }
@@ -120,18 +97,14 @@ public struct PreferenceStore: PreferenceStoring {
 extension PersistenceActor {
   /// Validate every field and revision before mutating; no suspension can split the commit.
   func applyPreferences(
-    _ values: [PreferenceKey: String], expected: PreferenceSnapshot, owner: AccountRef?,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)? = nil,
-    onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)? = nil
+    _ values: [PreferenceKey: String], expected: PreferenceSnapshot, owner: AccountRef?
   )
     throws -> PreferenceSnapshot
   {
-    onExecution?(Thread.isMainThread, Task.currentPriority)
     let scope = expected.scope
     try validatePreferenceScope(scope, owner: owner)
     let rows = try preferenceRows(scope)
-    let before = try preferenceSnapshot(
-      scope, rows: rows, checkCancellation: true, onSnapshotDecode: onSnapshotDecode)
+    let before = try preferenceSnapshot(scope, rows: rows, checkCancellation: true)
     var rowsByName: [String: [PreferenceRecord]] = [:]
     rowsByName.reserveCapacity(rows.count)
     for row in rows {
@@ -186,11 +159,7 @@ extension PersistenceActor {
     }
   }
 
-  func synchronizePreferences(
-    _ owner: AccountRef,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)? = nil
-  ) {
-    onExecution?(Thread.isMainThread, Task.currentPriority)
+  func synchronizePreferences(_ owner: AccountRef) {
     if owner.sessionGeneration > (preferenceGenerations[owner.id] ?? 0) {
       preferenceGenerations[owner.id] = owner.sessionGeneration
     }
@@ -222,24 +191,16 @@ extension PersistenceActor {
       FetchDescriptor(predicate: #Predicate<PreferenceRecord> { $0.scope == key }))
   }
 
-  func readPreferences(
-    _ scope: PreferenceScope, owner: AccountRef?,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)? = nil,
-    onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)? = nil
-  ) throws -> PreferenceSnapshot {
-    onExecution?(Thread.isMainThread, Task.currentPriority)
+  func readPreferences(_ scope: PreferenceScope, owner: AccountRef?) throws -> PreferenceSnapshot {
     try validatePreferenceScope(scope, owner: owner)
-    return try preferenceSnapshot(
-      scope, rows: try preferenceRows(scope), checkCancellation: true,
-      onSnapshotDecode: onSnapshotDecode)
+    return try preferenceSnapshot(scope, rows: try preferenceRows(scope), checkCancellation: true)
   }
 
   private func preferenceSnapshot(
     _ scope: PreferenceScope,
     rows: [PreferenceRecord],
     written: (key: PreferenceKey, value: String, revision: UUID)? = nil,
-    checkCancellation: Bool = false,
-    onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)? = nil
+    checkCancellation: Bool = false
   ) throws -> PreferenceSnapshot {
     var values = Dictionary(
       uniqueKeysWithValues: PreferenceKey.allCases.filter { $0.accepts(scope) }.map {
@@ -261,7 +222,6 @@ extension PersistenceActor {
         issues.append(PreferenceIssue(key: key, reason: .invalidValue))
         continue
       }
-      onSnapshotDecode?(key)
       guard let saved = try? decoder.decode(String.self, from: row.payload),
         let value = key.normalized(saved)
       else {
@@ -279,11 +239,8 @@ extension PersistenceActor {
   }
 
   func writePreference(
-    _ value: String, key: PreferenceKey, scope: PreferenceScope, owner: AccountRef?,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)? = nil,
-    onSnapshotDecode: (@Sendable (PreferenceKey) -> Void)? = nil
+    _ value: String, key: PreferenceKey, scope: PreferenceScope, owner: AccountRef?
   ) throws -> PreferenceSnapshot {
-    onExecution?(Thread.isMainThread, Task.currentPriority)
     try validatePreferenceScope(scope, owner: owner)
     guard key.accepts(scope) else { throw PreferenceError.wrongScope }
     guard let normalizedValue = key.normalized(value) else { throw PreferenceError.invalidValue }
@@ -323,28 +280,10 @@ extension PersistenceActor {
     return try preferenceSnapshot(
       scope, rows: rows,
       written: (key: key, value: normalizedValue, revision: revision),
-      checkCancellation: false,
-      onSnapshotDecode: onSnapshotDecode)
+      checkCancellation: false)
   }
 
   func deletePreferenceRowsForRemovedAccount(_ account: AccountID) throws {
     for row in try preferenceRows(.account(account)) { modelContext.delete(row) }
-  }
-
-  func removeAccountPreferences(
-    _ owner: AccountRef,
-    onExecution: (@Sendable (Bool, TaskPriority) -> Void)? = nil
-  ) throws {
-    onExecution?(Thread.isMainThread, Task.currentPriority)
-    try validatePreferenceScope(.account(owner.id), owner: owner)
-    let rows = try preferenceRows(.account(owner.id))
-    do {
-      for row in rows { modelContext.delete(row) }
-      try Task.checkCancellation()
-      try modelContext.saveRecordingFailure()
-    } catch {
-      modelContext.rollback()
-      throw error
-    }
   }
 }

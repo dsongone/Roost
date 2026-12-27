@@ -17,8 +17,7 @@ public nonisolated enum TimelineCacheSaveResult: Sendable, Equatable {
   case saved, oversized, failed
 }
 
-public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, UserRelationshipReading
-{
+public actor TimelineReader: MentionSuggesting, UserRelationshipReading {
   private struct PendingClose {
     let id: UUID
     let task: Task<Void, Never>
@@ -51,16 +50,10 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
     try Task.checkCancellation()
     return try await store.bind(slotID: slotID, query: query, account: account)
   }
-  public func snapshots(_ binding: TimelineBinding) async throws -> AsyncStream<TimelineSnapshot> {
-    try await store.snapshots(binding)
-  }
   package func snapshots(
     _ binding: TimelineBinding, scope: TimelineSnapshotScope
   ) async throws -> AsyncStream<TimelineSnapshot> {
     try await store.snapshots(binding, scope: scope)
-  }
-  public func snapshot(_ binding: TimelineBinding) async throws -> TimelineSnapshot {
-    try await store.snapshot(binding)
   }
   public func confirmList(_ list: ListSummary, owner: AccountRef) async throws {
     try await store.applyListSummary(list, account: owner)
@@ -180,23 +173,6 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
       throw error
     }
   }
-  /// Executes a single-entity lookup directly against the data source without allocating a
-  /// `TimelineStore` page slot.
-  public func lookup(_ target: EntityLookup, owner: AccountRef) async throws -> EntityDelta {
-    try await DataSourceEntityLookup(dataSource: source).lookup(target, owner: owner)
-  }
-
-  /// One fresh user lookup, isolated from profile-post pagination and checked before commit.
-  /// Runs directly without allocating a `TimelineStore` slot: allocates a request-start order
-  /// ticket and cache write ticket before network I/O, supports optional `notBefore` freshness
-  /// floors for post-write confirmation, holds the request lease across both memory commit and
-  /// bounded profile/relationship persistence, re-validates lease/credential revision at both
-  /// boundaries, propagates cancellation cleanly, and orders both memory and disk relationship
-  /// fields by request-start order.
-  public func relationship(user: UserIdentity, owner: AccountRef) async throws -> UserActionResult {
-    try await relationship(user: user, owner: owner, notBefore: nil)
-  }
-
   /// The in-memory relationship changes at once; the saved copy catches up on the next read.
   public func confirm(
     _ field: RelationshipField, value: Bool, user: UserIdentity, owner: AccountRef
@@ -206,6 +182,13 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
     return UserActionResult(relationship: relationship, cacheSaved: true)
   }
 
+  /// One fresh user lookup, isolated from profile-post pagination and checked before commit.
+  /// Runs directly without allocating a `TimelineStore` slot: allocates a request-start order
+  /// ticket and cache write ticket before network I/O, supports optional `notBefore` freshness
+  /// floors for post-write confirmation, holds the request lease across both memory commit and
+  /// bounded profile/relationship persistence, re-validates lease/credential revision at both
+  /// boundaries, propagates cancellation cleanly, and orders both memory and disk relationship
+  /// fields by request-start order.
   public func relationship(
     user: UserIdentity, owner: AccountRef, notBefore: ContinuousClock.Instant?
   ) async throws -> UserActionResult {
@@ -282,18 +265,6 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
       throw error
     }
   }
-  #if DEBUG
-    /// Recovery requires this response to identify one visible owner; cached entities are not proof.
-    public func confirmRecoveryProfile(owner: AccountRef) async throws -> Bool {
-      let lookup = DataSourceEntityLookup(dataSource: source)
-      let entities = try await lookup.lookup(
-        .userByID(UserIdentity(userID: owner.id.userID)), owner: owner)
-      let users = entities.users
-      return users.count == 1
-        && users[0].id == UserIdentity(userID: owner.id.userID)
-        && users[0].visibility == .value(.visible)
-    }
-  #endif
   public func restore(_ binding: TimelineBinding) async throws -> TimelineCacheState {
     if let pending = closingTasks[binding.query]?.task {
       await pending.value
@@ -318,74 +289,6 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
         return .entityOnly
       }
       return reason == .absent ? .missing : .failed
-    }
-  }
-  /// Returns whether the successful response could also be saved for offline use.
-  public func load(_ direction: LoadDirection, binding: TimelineBinding) async throws -> Bool {
-    try await loadWithCacheResult(direction, binding: binding) == .saved
-  }
-  /// Execution-time capability reads must not join a request that predates this check.
-  public func refreshForExecution(_ binding: TimelineBinding) async throws {
-    let notBefore = ContinuousClock.now
-    var ticket = try await store.begin(.refresh, binding: binding)
-    ticket.readNotBefore = notBefore
-    _ = try await fetchAndCommit(ticket)
-  }
-  /// A new focal read uses the ordinary account/credential lease and normalized store commit.
-  /// A quoted body or another media identity cannot authorize the requested video.
-  public func readDownloadPermission(
-    post: PostIdentity, media: MediaIdentity, owner: AccountRef
-  ) async throws {
-    let notBefore = ContinuousClock.now
-    let binding = try await open(
-      slotID: UUID(),
-      query: QueryIdentity(account: owner.id, timeline: .post, owner: post.postID), account: owner)
-    do {
-      var ticket = try await store.begin(.refresh, binding: binding)
-      ticket.readNotBefore = notBefore
-      _ = try await fetchAndCommit(ticket, source: permissionSource) { batch in
-        let direct = batch.patch.instructions.contains { instruction in
-          let entries: [TimelineEntry]
-          switch instruction {
-          case .add(let values): entries = values
-          case .replace(_, let value): entries = [value]
-          default: return false
-          }
-          return entries.contains { entry in
-            let items: [TimelineItemContent]
-            switch entry.content {
-            case .item(let item): items = [item]
-            case .module(let children): items = children.map(\.content)
-            }
-            return items.contains { item in
-              guard case .post(.present(let identity), let repost) = item else { return false }
-              return identity == post && repost == nil
-            }
-          }
-        }
-        guard direct,
-          batch.entities.posts.contains(where: { patch in
-            guard patch.id == post else { return false }
-            if case .value(let items) = patch.media,
-              items.contains(where: { $0.id == media && $0.downloadPermissionIsComplete == true })
-            {
-              return true
-            }
-            if case .value(let article) = patch.articlePreview,
-              article.body?.media.contains(where: {
-                $0.id == media && $0.downloadPermissionIsComplete == true
-              }) == true
-            {
-              return true
-            }
-            return false
-          })
-        else { throw MediaDownloadPermissionError.readFailed }
-      }
-      await discard(binding)
-    } catch {
-      await discard(binding)
-      throw error
     }
   }
   /// A fresh focal response may complete a partial entity's visibility. Identity is checked
@@ -499,7 +402,7 @@ public actor TimelineReader: MentionSuggesting, TimelineExecutionRefreshing, Use
   }
   /// How a failed load ends for its page. A read that found no network path is `.offline`,
   /// whether the pipeline or a material page load reported it.
-  public static func failure(of error: any Error) -> TimelineFailure {
+  package static func failure(of error: any Error) -> TimelineFailure {
     ApplicationErrors.timelineFailure(of: error)
   }
   public func viewport(_ anchor: ViewportAnchor?, binding: TimelineBinding, observation: UInt64)

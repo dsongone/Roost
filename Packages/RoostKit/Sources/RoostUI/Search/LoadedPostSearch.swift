@@ -55,12 +55,6 @@ public nonisolated enum LoadedPostSearch {
 
   private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
-  public static func filter(_ rows: [TimelineEntryRow], text: String) -> [TimelineEntryRow] {
-    let criteria = Criteria(text: text, media: .all, timeline: .community)
-    guard criteria.isActive else { return rows }
-    return filterRows(rows, criteria: criteria) {}
-  }
-
   public static func hasMatch(in rows: [TimelineEntryRow], text: String) -> Bool {
     let criteria = Criteria(text: text, media: .all, timeline: .community)
     guard criteria.isActive else { return false }
@@ -71,9 +65,7 @@ public nonisolated enum LoadedPostSearch {
 
   static func filter(_ rows: [TimelineEntryRow], criteria: Criteria) throws -> [TimelineEntryRow] {
     guard criteria.isActive else { return rows }
-    return try filterRows(rows, criteria: criteria) {
-      try Task.checkCancellation()
-    }
+    return try filterRows(rows, criteria: criteria)
   }
 
   static func parseTerms(_ text: String) -> [Data] {
@@ -104,12 +96,12 @@ public nonisolated enum LoadedPostSearch {
   }
 
   private static func filterRows(
-    _ rows: [TimelineEntryRow], criteria: Criteria, beforePost: () throws -> Void
-  ) rethrows -> [TimelineEntryRow] {
+    _ rows: [TimelineEntryRow], criteria: Criteria
+  ) throws -> [TimelineEntryRow] {
     var result: [TimelineEntryRow] = []
     result.reserveCapacity(rows.count)
     for row in rows {
-      try beforePost()
+      try Task.checkCancellation()
       if row.children.count == 1 {
         let child = row.children[0]
         guard matches(child, criteria: criteria) else { continue }
@@ -126,7 +118,7 @@ public nonisolated enum LoadedPostSearch {
       }
       var children: [TimelineChildRow] = []
       for child in row.children {
-        try beforePost()
+        try Task.checkCancellation()
         if matches(child, criteria: criteria) {
           children.append(child)
         }

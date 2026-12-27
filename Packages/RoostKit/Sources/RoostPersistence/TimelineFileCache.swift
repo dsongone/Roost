@@ -185,15 +185,12 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   private var profileArchiveOrders: [AccountID: [QueryIdentity: UInt64]] = [:]
   struct LatestViewport: Equatable, Sendable { let anchor: ViewportAnchor? }
   var latestViewports: [QueryIdentity: LatestViewport] = [:]
-  /// Bodies currently staged between `.page` file write and SQLite commit (or post-commit GC).
-  var inFlightBodies: Set<String> = []
   private typealias PageReadFlights = CoalescedReadFlights<QueryIdentity, String, PageBodyRead>
   private var pageReads = PageReadFlights()
   private var pageWriteEpochs: [AccountID: UInt64] = [:]
   var memory: LRUCache<QueryIdentity, Envelope>
   var memoryQueries: [QueryIdentity] = []
   var lastCleanup: Date?
-  var cleanupState = CleanupState()
   var confirmedFacts: ConfirmedFactsStore
   let names = TimelineCacheNames()
   struct MentionIndex {
@@ -245,7 +242,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   public func close() {
     guard !isClosed else { return }
     isClosed = true
-    cleanupState.markClosed()
     pageReads.invalidateAll()
     Self.releaseActiveRoot(key: activeRootKey, token: activeRootToken)
     memory.removeAll()
@@ -259,7 +255,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     pageWriteEpochs.removeAll()
     writes.removeAll()
     entityWrites.removeAll()
-    inFlightBodies.removeAll()
   }
 
   func removeLegacyDirectoryIfNeeded() {
@@ -533,8 +528,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   func gcOldBodyIfUnreferenced(
     db: RoostCacheDatabase, accountKey: String, accountDigest: String, oldBodyDigest: String
   ) {
-    let inFlightKey = "\(accountDigest)/\(oldBodyDigest)"
-    guard !inFlightBodies.contains(inFlightKey) else { return }
     let stillReferenced: Bool =
       (try? db.read { conn in
         try Int.fetchOne(
@@ -558,31 +551,16 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   public func write(_ archive: TimelineArchive, ticket: TimelineCacheWrite, now: Date = Date())
     async throws
   {
-    try await performWrite(archive, ticket: ticket, now: now, stepHook: nil)
-  }
-
-  func writeForTesting(
-    _ archive: TimelineArchive, ticket: TimelineCacheWrite, now: Date = Date(),
-    stepHook: (@Sendable (WriteStep) async -> Void)? = nil
-  ) async throws {
-    try await performWrite(archive, ticket: ticket, now: now, stepHook: stepHook)
-  }
-
-  private func performWrite(
-    _ archive: TimelineArchive, ticket: TimelineCacheWrite, now: Date,
-    stepHook: (@Sendable (WriteStep) async -> Void)?
-  ) async throws {
     try await diagnostics.measureAsync(
       .cachePageWrite, failure: .cacheWriteFailed, stage: .cacheWrite,
       classify: classifyPersistenceFailure
     ) {
-      try await self.executeWrite(archive, ticket: ticket, now: now, stepHook: stepHook)
+      try await self.executeWrite(archive, ticket: ticket, now: now)
     }
   }
 
   private func executeWrite(
-    _ archive: TimelineArchive, ticket: TimelineCacheWrite, now: Date,
-    stepHook: (@Sendable (WriteStep) async -> Void)?
+    _ archive: TimelineArchive, ticket: TimelineCacheWrite, now: Date
   ) async throws {
     let account = ticket.owner.id
     let query = archive.query
@@ -621,11 +599,10 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
         || (existingRow?.byteCount ?? 0) >= Self.offActorReadMinimumBytes
 
       let prepared: PreparedPageWrite
-      if attempt < Self.maxOffActorAttempts && (large || stepHook != nil) {
+      if attempt < Self.maxOffActorAttempts && large {
         let observations = pageWriteEpochs[account]
         let prevBodyDigest = existingRow?.bodyDigest
         prepared = try await input.prepareInBackground()
-        await stepHook?(.afterPrepare(query))
 
         try validateWrite(ticket, query: query)
         _ = try ensureConfirmedFacts(owner: ticket.owner)
@@ -652,9 +629,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
 
       let db = try openDatabase()
       confirmedFacts.syncRebuildGeneration(db)
-      let inFlightKey = "\(accountDigest)/\(prepared.bodyDigest)"
-      inFlightBodies.insert(inFlightKey)
-      defer { inFlightBodies.remove(inFlightKey) }
 
       // Step 1 & 2: Stage immutable `.page` outside publish lock, then place & commit atomically.
       let nowTs = now.timeIntervalSince1970
@@ -746,25 +720,18 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   }
 
   private func startPageRead(
-    path: URL, query: QueryIdentity, bodyDigest: String, expectedBytes: Int,
-    stepHook: (@Sendable (ReadStep) async -> Void)?
+    path: URL, query: QueryIdentity, bodyDigest: String, expectedBytes: Int
   ) -> PageReadFlights.Subscription {
     let subscription = pageReads.subscribe(for: query, stamp: bodyDigest)
     guard !subscription.joined else { return subscription }
     let id = subscription.flight.id
     let limit = policy.maximumEntryBytes
-    let afterDecode: (@Sendable () async -> Void)?
-    if let stepHook {
-      afterDecode = { await stepHook(.afterDecode(query)) }
-    } else {
-      afterDecode = nil
-    }
     subscription.flight.task = Task { [weak self] in
       let outcome: PageReadFlights.Outcome
       do {
         let decoded = try await Self.decodeLargePageBody(
           path, expectedBytes: expectedBytes, expectedDigest: bodyDigest, query: query,
-          maximumEntryBytes: limit, afterDecode: afterDecode)
+          maximumEntryBytes: limit)
         outcome = .value(decoded)
       } catch {
         outcome = .failed(error)
@@ -781,18 +748,12 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   }
 
   private func loadPageBody(
-    path: URL, query: QueryIdentity, bodyDigest: String, expectedBytes: Int,
-    stepHook: (@Sendable (ReadStep) async -> Void)?
+    path: URL, query: QueryIdentity, bodyDigest: String, expectedBytes: Int
   ) async throws -> PageBodyRead? {
     try Task.checkCancellation()
     let subscription = startPageRead(
-      path: path, query: query, bodyDigest: bodyDigest, expectedBytes: expectedBytes,
-      stepHook: stepHook)
+      path: path, query: query, bodyDigest: bodyDigest, expectedBytes: expectedBytes)
     defer { pageReads.leave(subscription) }
-    if subscription.joined, let stepHook {
-      await stepHook(.joinedDecode(query))
-      try Task.checkCancellation()
-    }
     if subscription.flight.result == nil {
       var iterator = subscription.stream.makeAsyncIterator()
       _ = await iterator.next()
@@ -810,20 +771,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   public func read(query: QueryIdentity, owner: AccountRef, now: Date = Date()) async throws
     -> TimelineCacheRead
   {
-    try await performRead(query: query, owner: owner, now: now, stepHook: nil)
-  }
-
-  func readForTesting(
-    query: QueryIdentity, owner: AccountRef, now: Date = Date(),
-    stepHook: (@Sendable (ReadStep) async -> Void)? = nil
-  ) async throws -> TimelineCacheRead {
-    try await performRead(query: query, owner: owner, now: now, stepHook: stepHook)
-  }
-
-  private func performRead(
-    query: QueryIdentity, owner: AccountRef, now: Date,
-    stepHook: (@Sendable (ReadStep) async -> Void)?
-  ) async throws -> TimelineCacheRead {
     let accountKey = owner.id.storageKey
     let accountDigest = try digest(owner.id)
     let queryDigest = try digest(query)
@@ -849,13 +796,12 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
         try rejectSymlink(path.deletingLastPathComponent())
         try rejectSymlink(path)
         if attempt < Self.maxOffActorAttempts,
-          stepHook != nil || row.byteCount >= Self.offActorReadMinimumBytes
+          row.byteCount >= Self.offActorReadMinimumBytes
         {
           let epoch = credentialAuthority?.removalEpoch(for: owner.id)
           guard
             let loaded = try await loadPageBody(
-              path: path, query: query, bodyDigest: row.bodyDigest, expectedBytes: row.byteCount,
-              stepHook: stepHook)
+              path: path, query: query, bodyDigest: row.bodyDigest, expectedBytes: row.byteCount)
           else { continue }
           try Task.checkCancellation()
           try validate(owner, query: query)
@@ -1135,9 +1081,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
       let accountDigest = try digest(account)
       let queryDigest = try digest(archive.query)
       let db = try openDatabase()
-      let inFlightKey = "\(accountDigest)/\(bodyDigest)"
-      inFlightBodies.insert(inFlightKey)
-      defer { inFlightBodies.remove(inFlightKey) }
       let nowTs = now.timeIntervalSince1970
       let revInt64 = Int64(bitPattern: revision)
       let generation = ticket.owner.sessionGeneration

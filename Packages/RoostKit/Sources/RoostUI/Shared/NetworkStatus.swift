@@ -29,8 +29,6 @@ public final class NetworkStatus {
   public private(set) var environment = MediaEnvironment(
     isExpensive: false, isConstrained: false,
     isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
-  public private(set) var hasPath = false
-  public private(set) var isSatisfied = true
   public private(set) var path = NetworkPathState.unknown
   @ObservationIgnored private var readings: Task<Void, Never>?
   @ObservationIgnored private var power: Task<Void, Never>?
@@ -56,8 +54,6 @@ public final class NetworkStatus {
     power?.cancel()
   }
   func update(_ reading: NetworkPathReading) {
-    if !hasPath { hasPath = true }
-    if reading.isSatisfied != isSatisfied { isSatisfied = reading.isSatisfied }
     if path.generation < .max {
       path = NetworkPathState(generation: path.generation + 1, isSatisfied: reading.isSatisfied)
     }

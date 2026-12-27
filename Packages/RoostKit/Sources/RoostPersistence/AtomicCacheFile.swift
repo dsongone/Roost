@@ -23,7 +23,6 @@ struct AtomicCacheFile: Sendable {
     createDirectoryIfMissing: Bool = true,
     stagingDirectory: URL? = nil,
     checkCancellation: Bool = true,
-    onExclusiveClaim: ((FileHandle) -> Void)? = nil,
     publishGate: ((() throws -> Void) throws -> Void)? = nil
   ) throws {
     let manager = FileManager.default
@@ -55,19 +54,7 @@ struct AtomicCacheFile: Sendable {
       if createDirectoryIfMissing {
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
       }
-      if let onExclusiveClaim {
-        // Lock the inode before publishing it. Another process can see the marker as soon
-        // as link succeeds, but can only reconcile it once the sender releases this handle.
-        let handle = try FileHandle(forReadingFrom: temporary)
-        guard flock(handle.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
-          throw CocoaError(.fileLocking)
-        }
-        guard unsafe link(temporary.path, destination.path) == 0 else {
-          throw errno == EEXIST
-            ? CocoaError(.fileWriteFileExists) : CocoaError(.fileWriteUnknown)
-        }
-        onExclusiveClaim(handle)
-      } else if manager.fileExists(atPath: destination.path) {
+      if manager.fileExists(atPath: destination.path) {
         _ = try manager.replaceItemAt(
           destination, withItemAt: temporary, options: .usingNewMetadataOnly)
       } else {

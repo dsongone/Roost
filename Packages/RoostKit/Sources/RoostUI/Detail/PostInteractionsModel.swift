@@ -12,43 +12,24 @@ public final class PostInteractionsModel {
   public typealias StateReading = @MainActor (PostInteractionTarget) async throws -> Bool
   private let coordinator: PostInteractionCoordinator?
   @ObservationIgnored private let read: StateReading?
-  /// Observed as a whole; views read one target through `state(_:)`, so a press redraws only
-  /// its post.
-  @ObservationIgnored private var storedStates: [PostInteractionTarget: IntentState<Bool>] = [:]
-  private(set) var states: [PostInteractionTarget: IntentState<Bool>] {
-    get {
-      access(keyPath: \.states)
-      return storedStates
-    }
-    set {
-      let old = storedStates
-      withMutation(keyPath: \.states) { storedStates = newValue }
-      stateSlots.publish(from: old, to: newValue)
-    }
+  /// Unobserved: views read one target through `state(_:)`, so a press redraws only its post.
+  @ObservationIgnored private var states: [PostInteractionTarget: IntentState<Bool>] = [:] {
+    didSet { stateSlots.publish(from: oldValue, to: states) }
   }
   /// Unknown results whose read-only check is running; views read `isChecking(_:)`.
-  @ObservationIgnored private var storedChecking: Set<PostInteractionTarget> = []
-  private(set) var checking: Set<PostInteractionTarget> {
-    get {
-      access(keyPath: \.checking)
-      return storedChecking
-    }
-    set {
-      let old = storedChecking
-      withMutation(keyPath: \.checking) { storedChecking = newValue }
-      checkingSlots.publish(from: old, to: newValue)
-    }
+  @ObservationIgnored private var checking: Set<PostInteractionTarget> = [] {
+    didSet { checkingSlots.publish(from: oldValue, to: checking) }
   }
   @ObservationIgnored private let stateSlots =
     KeyedObservation<PostInteractionTarget, IntentState<Bool>>()
   @ObservationIgnored private let checkingSlots = KeyedObservation<PostInteractionTarget, Bool>()
   /// `states[target]`, observed for that target only.
   func state(_ target: PostInteractionTarget) -> IntentState<Bool>? {
-    stateSlots.value(for: target, current: storedStates[target])
+    stateSlots.value(for: target, current: states[target])
   }
   /// `checking.contains(target)`, observed for that target only.
   func isChecking(_ target: PostInteractionTarget) -> Bool {
-    checkingSlots.contains(target, current: storedChecking.contains(target))
+    checkingSlots.contains(target, current: checking.contains(target))
   }
   /// The newest change that failed or whose result is unknown, until the page has said so.
   public var failure: PostInteractionTarget?

@@ -229,14 +229,8 @@ package final class RoostCacheDatabase: Sendable {
       account, generation: retiredGeneration)
     let recordFenceAndPurge: (RoostCacheDatabase) throws -> Void = { db in
       try db.writeDurable { conn in
-        try conn.execute(
-          sql: """
-            INSERT INTO account_fence (account_key, retired_generation)
-            VALUES (?, ?)
-            ON CONFLICT(account_key) DO UPDATE SET
-              retired_generation = MAX(account_fence.retired_generation, excluded.retired_generation)
-            """,
-          arguments: [accountKey, Int64(bitPattern: retiredGeneration)])
+        try AccountFenceTable.upsert(
+          conn, accountKey: accountKey, retiredGeneration: retiredGeneration)
         try conn.execute(
           sql: "DELETE FROM translation WHERE account_key = ?", arguments: [accountKey])
         try conn.execute(
@@ -615,5 +609,20 @@ package final class RoostCacheDatabase: Sendable {
         CREATE INDEX IF NOT EXISTS idx_timeline_page_entity_lookup
           ON timeline_page_entity (account_key, entity_kind, entity_key);
         """)
+  }
+}
+
+/// Shared SQL helper for the identical `account_fence` table in `roost-cache.sqlite` and
+/// `roost-reading.sqlite`. Each database manages its own outer `writeDurable` transaction.
+enum AccountFenceTable {
+  static func upsert(_ conn: Database, accountKey: String, retiredGeneration: UInt64) throws {
+    try conn.execute(
+      sql: """
+        INSERT INTO account_fence (account_key, retired_generation)
+        VALUES (?, ?)
+        ON CONFLICT(account_key) DO UPDATE SET
+          retired_generation = MAX(account_fence.retired_generation, excluded.retired_generation)
+        """,
+      arguments: [accountKey, Int64(bitPattern: retiredGeneration)])
   }
 }

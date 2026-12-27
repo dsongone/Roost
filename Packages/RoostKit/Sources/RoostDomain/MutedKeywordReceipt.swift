@@ -147,8 +147,3 @@ public nonisolated protocol MutedKeywordJournaling: Sendable {
   func update(_ receipt: MutedKeywordReceipt, owner: AccountRef) throws
   func finish(_ receipt: MutedKeywordReceipt, owner: AccountRef, retiring: Set<String>) throws
 }
-extension MutedKeywordJournaling {
-  public func finish(_ receipt: MutedKeywordReceipt, owner: AccountRef) throws {
-    try finish(receipt, owner: owner, retiring: [])
-  }
-}

@@ -33,7 +33,7 @@ public import RoostPlatform
   public let articlePositions: ArticleReadingPositionStore
   public let chat: ChatModel
   public let audioSpaces: AudioStreamCoordinator
-  public var explore: ExploreFeatures? = nil
+  public var explore: ExploreFeatures?
   /// The posting account's limits for its editors; nil without a reviewed way to read them.
   public let composeCapabilities: ComposeCapabilitiesModel?
 
@@ -43,7 +43,7 @@ public import RoostPlatform
     gifImages: any ImageLoading,
     network: NetworkStatus,
     preferences: PreferencesModel,
-    translationSettings: TranslationSettingsModel? = nil,
+    translationSettings: TranslationSettingsModel?,
     challenges: ChallengeCenter,
     seen: any SeenStoring,
     history: any ReadingHistoryStoring,
@@ -57,11 +57,11 @@ public import RoostPlatform
     availability: ServiceCapabilities,
     mediaLayout: MediaLayoutModel,
     postDetailPreheat: PostDetailPreheatCoordinator,
-    articlePositions: ArticleReadingPositionStore = ArticleReadingPositionStore(),
+    articlePositions: ArticleReadingPositionStore,
     chat: ChatModel,
     audioSpaces: AudioStreamCoordinator,
-    explore: ExploreFeatures? = nil,
-    composeCapabilities: ComposeCapabilitiesModel? = nil
+    explore: ExploreFeatures?,
+    composeCapabilities: ComposeCapabilitiesModel?
   ) {
     self.reader = reader
     self.images = images
@@ -102,7 +102,7 @@ public import RoostPlatform
 
   package init(
     preferences: PreferencesModel,
-    translation: TranslationSettingsModel? = nil,
+    translation: TranslationSettingsModel?,
     filters: FilterRulesModel,
     storage: CacheStorageModel,
     searchSafety: SearchSafetyModel,
@@ -143,13 +143,13 @@ public import RoostPlatform
   public let memberships: CommunityMembershipModel
   public let customTimelines: CustomTimelinesModel
 
-  public init(
+  package init(
     pinning: PinningModel,
     listFollows: ListFollowModel,
     listAppearance: ListAppearanceModel,
     listManagement: ListManagementModel,
     memberships: CommunityMembershipModel,
-    customTimelines: CustomTimelinesModel = CustomTimelinesModel(store: nil, previewer: nil)
+    customTimelines: CustomTimelinesModel
   ) {
     self.pinning = pinning
     self.listFollows = listFollows
@@ -293,7 +293,6 @@ public import RoostPlatform
 
 /// Feature surface provided by the composition root (`ReadingEnvironment`) to `ReadingShell`.
 @MainActor public protocol ReadingFeaturesProviding: AnyObject {
-  var tabCustomizationKey: String { get }
   var availability: ServiceCapabilities { get }
   var reading: ReadingServices { get }
   var settings: SettingsServices { get }

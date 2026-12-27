@@ -593,34 +593,6 @@ struct PipelineTests {
     }
   }
 
-  @Test func test_PLATFORM_06_certificateFailuresAreTerminalAndNeverRetried() async throws {
-    let url = try #require(URL(string: "https://fixture.invalid/start"))
-    let success = NetworkResponse(url: url, status: 200, body: Data(#"{"data":{"items":[]}}"#.utf8))
-    for code in [
-      URLError.serverCertificateUntrusted, .serverCertificateHasBadDate,
-      .secureConnectionFailed,
-    ] {
-      let transport = ScriptedTransport([.failure(URLError(code)), .success(success)])
-      let owner = PipelineOwner()
-      let failure = await #expect(
-        throws: RequestFailure.self, "A certificate failure produced data"
-      ) {
-        _ = try await pipeline(transport).execute(
-          endpoint: endpoint(url: url), context: context(owner),
-          buildRequest: { URLRequest(url: url) }, decode: { try Self.data($0) },
-          commit: { try await owner.commit($0, lease: $1) })
-      }
-      guard case .envelope(let envelope) = failure else {
-        Issue.record("Wrong failure")
-        continue
-      }
-      #expect(envelope.transportFailure == .tls)
-      // The declared read retry budget of three is for connection problems, not trust.
-      #expect(await transport.sent.count == 1)
-      #expect(await owner.committed.isEmpty)
-    }
-  }
-
   @Test func test_SESSION_07_readsWithoutANetworkPathEndAsTheirOwnReason() async throws {
     let url = try #require(URL(string: "https://fixture.invalid/start"))
     for (code, expected) in [
@@ -888,14 +860,23 @@ struct PipelineTests {
       #expect(FailureCategory.classify(error) == .tls)
       let transport = ScriptedTransport([.failure(error), .success(response)])
       let owner = PipelineOwner()
-      let failure = await #expect(throws: RequestFailure.self) {
+      let failure = await #expect(
+        throws: RequestFailure.self, "A certificate failure produced data"
+      ) {
         _ = try await pipeline(transport).execute(
           endpoint: endpoint(url: url), context: context(owner),
-          buildRequest: { URLRequest(url: url) }, decode: { try Self.data($0) }, commit: { _, _ in }
-        )
+          buildRequest: { URLRequest(url: url) }, decode: { try Self.data($0) },
+          commit: { try await owner.commit($0, lease: $1) })
       }
+      guard case .envelope(let envelope) = failure else {
+        Issue.record("Wrong failure")
+        continue
+      }
+      #expect(envelope.transportFailure == .tls)
       #expect(failure?.category == .tls)
+      // The declared read retry budget of three is for connection problems, not trust.
       #expect(await transport.sent.count == 1)
+      #expect(await owner.committed.isEmpty)
     }
   }
 
@@ -983,7 +964,7 @@ struct PipelineTests {
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
     // Occupy the single origin permit so both waiters coalesce before transport admission.
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     let taskA = Task {
       do {
         let value = try await pipe.execute(
@@ -1049,7 +1030,7 @@ struct PipelineTests {
     let contextA = registryContext(registry, lease: leaseA, jar: jar)
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     let taskA = Task {
       try await pipe.execute(
         endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
@@ -1100,7 +1081,7 @@ struct PipelineTests {
     let contextA = registryContext(registry, lease: leaseA, jar: jar)
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     let taskA = Task {
       try await pipe.execute(
         endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
@@ -1149,7 +1130,7 @@ struct PipelineTests {
     let contextA = registryContext(registry, lease: leaseA, jar: jar)
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     let taskA = Task {
       try await pipe.execute(
         endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
@@ -1258,7 +1239,7 @@ struct PipelineTests {
     let contextA = registryContext(registry, lease: leaseA, jar: jar)
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     // Waiter A starts at t=0 (deadline t=5).
     let taskA = Task {
       do {
@@ -1329,7 +1310,7 @@ struct PipelineTests {
     let contextA = registryContext(registry, lease: leaseA, jar: jar)
     let contextB = registryContext(registry, lease: leaseB, jar: jar)
 
-    let blocker = try await scheduler.acquire(origin: origin)
+    let blocker = try await scheduler.acquire(origin: origin, serverWaitBudget: nil)
     // Waiter A starts at t=0 (deadline t=5).
     let taskA = Task {
       do {

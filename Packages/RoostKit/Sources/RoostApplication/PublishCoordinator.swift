@@ -176,7 +176,8 @@ public actor PublishCoordinator {
     guard let job = jobs[id], job.snapshot.owner == owner, job.snapshot.canCancel else {
       return false
     }
-    replace(job.snapshot, phase: job.snapshot.phase, stopping: true)
+    updateJobSnapshot(job.snapshot, phase: job.snapshot.phase, stopping: true)
+    changed()
     job.task?.cancel()
     return true
   }
@@ -480,10 +481,11 @@ public actor PublishCoordinator {
         .publicationFailed, cause: failureCause, stage: stage)
     }
     if let revision = draft?.revision { jobs[id]?.revisions.insert(revision) }
-    replace(
+    updateJobSnapshot(
       job.snapshot, phase: phase, draft: draft, publicationAttempt: publicationAttempt,
       failureCause: failureCause, refusalCodes: refusalCodes, dispatched: dispatched,
       failedAttachmentID: failedAttachmentID)
+    changed()
     jobs[id]?.task = nil
   }
 
@@ -507,21 +509,6 @@ public actor PublishCoordinator {
       failureCause: failureCause,
       refusalCodes: refusalCodes ?? old.refusalCodes, dispatched: dispatched ?? old.dispatched,
       activeAttachmentID: activeAttachmentID, failedAttachmentID: failedAttachmentID)
-  }
-
-  private func replace(
-    _ old: PublishTaskSnapshot, phase: PublishTaskPhase, draft: Draft? = nil,
-    stopping: Bool = false,
-    publicationAttempt: UUID? = nil, failureCause: FailureCategory? = nil,
-    refusalCodes: [Int]? = nil, dispatched: Bool? = nil,
-    failedAttachmentID: UUID? = nil
-  ) {
-    updateJobSnapshot(
-      old, phase: phase, draft: draft, stopping: stopping,
-      publicationAttempt: publicationAttempt, failureCause: failureCause,
-      refusalCodes: refusalCodes, dispatched: dispatched,
-      failedAttachmentID: failedAttachmentID)
-    changed()
   }
 
   private func changed() {

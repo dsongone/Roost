@@ -12,11 +12,8 @@ import UIKit
 @Suite(.serialized) @MainActor struct FeedStripLayoutTests {
   @Test(arguments: [320.0, 850.0])
   func horizontalControlsStayCompactWithoutANavigationBackdrop(_ width: Double) async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
     let geometry = FeedStripGeometry()
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let host = UIHostingController(
       rootView:
         NavigationStack {
@@ -40,11 +37,7 @@ import UIKit
         }.frame(width: width).environment(\.colorScheme, .dark))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     try await waitForNativeFrame { geometry.frame.height >= 44 }
     #expect(geometry.frame.height <= 60)
     #expect(geometry.frame.minY >= host.view.safeAreaInsets.top)
@@ -63,10 +56,7 @@ import UIKit
   /// the chosen title into view.
   @Test(arguments: [393.0, 320.0])
   func navigationBarRowStaysInTheBarAndShowsTheChosenTitle(_ width: Double) async throws {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let previous = scene.keyWindow
-    let window = UIWindow(windowScene: scene)
+    let (window, previous) = try makeTestWindow()
     let titles = ["For You", "Following", "Synthetic list", "Another pinned list", "Last one"]
     let host = UIHostingController(
       rootView:
@@ -86,11 +76,7 @@ import UIKit
         }.frame(width: width))
     window.rootViewController = host
     window.makeKeyAndVisible()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
-      previous?.makeKey()
-    }
+    defer { restoreTestWindow(window, previous: previous) }
     func views<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
       (view as? T).map { [$0] } ?? [] + view.subviews.flatMap { views(type, in: $0) }
     }

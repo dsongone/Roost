@@ -342,7 +342,7 @@ struct FilterRegexParser {
     case "[":
       return .set(try set())
     case "\\":
-      return try escape(inSet: false)
+      return try escape()
     case "*", "+", "?":
       throw .invalidSyntax(offset: start)
     case "{", "}":
@@ -373,7 +373,7 @@ struct FilterRegexParser {
       }
       let low: UInt32
       if scalar == "\\" {
-        switch try escape(inSet: true) {
+        switch try escape() {
         case .scalar(let value): low = value.value
         case .set(let member):
           if member.negated {
@@ -394,7 +394,7 @@ struct FilterRegexParser {
         guard let next = current else { throw .invalidSyntax(offset: index) }
         let high: UInt32
         if next == "\\" {
-          guard case .scalar(let value) = try escape(inSet: true) else {
+          guard case .scalar(let value) = try escape() else {
             throw .invalidSyntax(offset: rangeStart)
           }
           high = value.value
@@ -413,7 +413,7 @@ struct FilterRegexParser {
     return FilterScalarSet(ranges: ranges, negatedMembers: negatedMembers, negated: negated)
   }
 
-  private mutating func escape(inSet: Bool) throws(FilterRuleRejection) -> FilterRegex {
+  private mutating func escape() throws(FilterRuleRejection) -> FilterRegex {
     let start = index
     index += 1
     guard let scalar = current else { throw .invalidSyntax(offset: start) }

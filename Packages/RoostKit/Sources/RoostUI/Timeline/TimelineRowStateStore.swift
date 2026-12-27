@@ -68,7 +68,6 @@ nonisolated struct TimelineRowStateKey: Hashable, Sendable {
   /// evicting active items while scrolling across the page.
   static let maximumSlots = TimelineWindow.maximumItems * 4
 
-  let maximumSlots: Int
   private var slots: [TimelineRowStateKey: Slot] = [:]
   private var touchClock: UInt64 = 0
   /// A row's layout state changed; `byReader` when the reader's own tap changed it (expanding
@@ -81,10 +80,6 @@ nonisolated struct TimelineRowStateKey: Hashable, Sendable {
 
   func readerChangedContent(of renderingID: TimelineRowRenderingIdentity) {
     onReaderContentChanged?(renderingID)
-  }
-
-  init(maximumSlots: Int = TimelineRowStateStore.maximumSlots) {
-    self.maximumSlots = max(1, maximumSlots)
   }
 
   func slot(for key: TimelineRowStateKey) -> Slot {
@@ -193,7 +188,7 @@ nonisolated struct TimelineRowStateKey: Hashable, Sendable {
   }
 
   private func evictOldestIfNeeded(keeping protected: TimelineRowStateKey) {
-    while slots.count > maximumSlots {
+    while slots.count > Self.maximumSlots {
       var oldestKey: TimelineRowStateKey?
       var oldestTouch = UInt64.max
       for (key, slot) in slots where key != protected {

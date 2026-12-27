@@ -7,10 +7,6 @@ package import RoostMedia
 import RoostPlatform
 public import SwiftUI
 
-#if DEBUG
-  public import Foundation
-#endif
-
 /// Scope 1: Stable appearance and typography settings injected at `RoostRootView`.
 package struct ReadingDisplayScope: Equatable {
   package var imageQuality: ImageQualityPreference = .auto
@@ -273,19 +269,11 @@ nonisolated struct ReadingSocialScope: Equatable {
   }
 }
 
-/// Scope 5: Process-level diagnostics, app-opening handoffs, and DEBUG-only test overrides.
+/// Scope 5: Process-level diagnostics and app-opening handoffs.
 public struct ReadingDiagnosticsScope {
   package var metricArchive: MetricArchive? = nil
   package var diagnosticExporter: DiagnosticBundleExporter? = nil
   public var appOpeningRequests: AppOpeningRequests? = nil
-  #if DEBUG
-    public var debugProbeSink = DebugProbeSink()
-    public var revealsMediaWarningForDebug = false
-    public var syntheticListBannerPhoto: Data? = nil
-    var shouldAutoRevealMediaWarning: Bool { revealsMediaWarningForDebug }
-  #else
-    var shouldAutoRevealMediaWarning: Bool { false }
-  #endif
 
   public init() {}
 }

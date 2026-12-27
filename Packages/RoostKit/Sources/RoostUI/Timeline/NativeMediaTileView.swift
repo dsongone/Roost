@@ -18,7 +18,7 @@
       let itemID: TimelineListItemID
       let columnWidth: CGFloat
       let scale: CGFloat
-      let isCarouselCurrent: Bool
+      var isCarouselCurrent: Bool
       let zoomIdentity: ReadingZoomIdentity?
       let zoomScope: ReadingZoomScope?
       let playbackContext: MediaPlaybackContext?
@@ -300,23 +300,7 @@
 
     func updateCarouselCurrent(_ isCurrent: Bool) {
       guard let current = config, current.isCarouselCurrent != isCurrent else { return }
-      config = Configuration(
-        media: current.media,
-        post: current.post,
-        itemID: current.itemID,
-        columnWidth: current.columnWidth,
-        scale: current.scale,
-        isCarouselCurrent: isCurrent,
-        zoomIdentity: current.zoomIdentity,
-        zoomScope: current.zoomScope,
-        playbackContext: current.playbackContext,
-        dependencies: current.dependencies,
-        environment: current.environment,
-        onOpenGallery: current.onOpenGallery,
-        onOpenAltDescription: current.onOpenAltDescription,
-        onOpenPost: current.onOpenPost,
-        onSaveMedia: current.onSaveMedia,
-        onDecodedAspectRatioChanged: current.onDecodedAspectRatioChanged)
+      config?.isCarouselCurrent = isCurrent
       updatePlaybackCoordinatorMetadata()
     }
 

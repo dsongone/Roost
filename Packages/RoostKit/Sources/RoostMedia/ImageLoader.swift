@@ -552,9 +552,6 @@ public actor ImageLoader: ImageLoading {
     guard request.maximumDimension > 0, request.maximumDimension <= limits.maximumDecodedDimension,
       !request.resource.candidates.isEmpty
     else { throw ImageLoadError.invalidRequest }
-    if request.resource.family == .directMessage, request.access == .publicResource {
-      throw ImageLoadError.authenticationRequired
-    }
   }
   static func key(_ request: ImageRequest, _ candidate: ImageCandidate) -> MediaByteKey {
     let scope: MediaCacheScope
@@ -803,9 +800,6 @@ public actor ImageLoader: ImageLoading {
     for size in memoryKeys.removeValue(forKey: key) ?? [] {
       memory.removeObject(forKey: MemoryKey(key, size))
     }
-  }
-  func decodeObservations() async -> AsyncStream<ImageDecodeStatistics> {
-    await decodes.observations()
   }
 
   public func clearMemory(scope: MediaCacheScope? = nil, cancelInFlight: Bool = true) async {

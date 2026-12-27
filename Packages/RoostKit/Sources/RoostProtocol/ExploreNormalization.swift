@@ -8,13 +8,8 @@ public enum ExploreNormalization {
   ) async throws -> NormalizedBatch {
     try ExploreWire.object(data)
     let batch = try await TimelineNormalizer.normalize(data, profile: profile, context: context)
-    let scope = ScopedDirectoryNormalizer.cursorContext(context.query)
-    let cursors = batch.patch.cursors.mapValues { value in
-      if case .value(let cursor) = value {
-        return FieldInput.value(TimelineCursor(token: cursor.token, context: scope))
-      }
-      return value
-    }
+    let cursors = batch.patch.cursors.rebinding(
+      context: ScopedDirectoryNormalizer.cursorContext(context.query))
     let unpaged = context.query.timeline == .connectPeople
     return NormalizedBatch(
       entities: batch.entities,

@@ -25,21 +25,16 @@ public struct VideoCandidate: Sendable, Equatable {
   }
 }
 public struct QualityEstimate: Sendable, Equatable {
-  public enum Evidence: String, Sendable { case dimensions, trustedURL, bitrate, unknown }
   public let shortEdge: Int?
   public let bitrate: Int?
-  public let evidence: Evidence
   public init(candidate: VideoCandidate) {
     bitrate = candidate.variant.bitrate.flatMap { $0 > 0 ? $0 : nil }
     if let width = candidate.width, let height = candidate.height, width > 0, height > 0 {
       shortEdge = min(width, height)
-      evidence = .dimensions
     } else if let dimensions = Self.dimensions(in: candidate.variant.url) {
       shortEdge = min(dimensions.0, dimensions.1)
-      evidence = .trustedURL
     } else {
       shortEdge = nil
-      evidence = bitrate == nil ? .unknown : .bitrate
     }
   }
   private static func dimensions(in url: URL) -> (Int, Int)? {

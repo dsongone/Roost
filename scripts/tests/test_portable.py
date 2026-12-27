@@ -1,5 +1,4 @@
 import contextlib
-import importlib.util
 import io
 import json
 import subprocess
@@ -9,23 +8,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SCRIPTS))
+from script_loader import load_script
 
-
-def module(name):
-    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), SCRIPTS / (name + '.py'))
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded
-
-
-generator = module('gen-contracts')
+generator = load_script('gen-contracts')
 
 
 class PortableChecksTests(unittest.TestCase):
     def test_spec_index_check_is_read_only_and_detects_missing_or_stale_output(self):
-        indexes = module('gen-contract-inventory')
+        indexes = load_script('gen-contract-inventory')
         with tempfile.TemporaryDirectory() as directory:
             page = Path(directory) / 'inventory.md'
             pages = {page: '# Current\n'}
@@ -41,7 +31,7 @@ class PortableChecksTests(unittest.TestCase):
             self.assertEqual(page.read_text(), '# Stale\n')
 
     def test_coverage_notes_require_existing_docs_relative_references(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'docs/status').mkdir(parents=True)
@@ -59,7 +49,7 @@ class PortableChecksTests(unittest.TestCase):
                     docs.check_status_references(root)
 
     def test_doc_budget_rejects_reports_screenshots_and_growth(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             files = {'docs/README.md': '# Docs\n',
@@ -106,7 +96,7 @@ class PortableChecksTests(unittest.TestCase):
                 docs.check_budget(root)
 
     def test_performance_baseline_must_record_its_toolchain(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'docs/status').mkdir(parents=True)
@@ -146,7 +136,7 @@ class PortableChecksTests(unittest.TestCase):
             generator.main()
 
     def test_check_links_handles_symlinked_root_paths_like_macos_var(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             real_root = Path(directory).resolve() / 'real'
             real_root.mkdir()
@@ -157,7 +147,7 @@ class PortableChecksTests(unittest.TestCase):
             self.assertEqual(docs.check_links([alias / 'README.md'], alias), 1)
 
     def test_non_spec_root_docs_folder_is_not_mistaken_for_private_spec_repo(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'README.md').write_text('# Roost\n\nSee [Guide](docs/guide.md).\n')
@@ -184,7 +174,7 @@ class PortableChecksTests(unittest.TestCase):
             generator.main()
 
     def test_docs_validation_ignores_local_ai_configs_and_rejects_links_to_them(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             files = {
@@ -215,7 +205,7 @@ class PortableChecksTests(unittest.TestCase):
                     docs.check_links([root / 'README.md'], root)
 
     def test_docs_validation_supports_standalone_repo_without_docs_directory(self):
-        docs = module('check-docs')
+        docs = load_script('check-docs')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'README.md').write_text('# Roost\n\nSee [Package](Packages/RoostKit/Package.swift).\n')

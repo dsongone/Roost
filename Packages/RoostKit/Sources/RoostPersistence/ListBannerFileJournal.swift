@@ -18,7 +18,7 @@ public struct SystemListBannerFileIO: ListBannerFileIO {
 /// A durable pending directory exists before selection copies or preparation can write files.
 /// Only UUID image files in that exclusive directory are removable. Source paths are not stored.
 public nonisolated final class ListBannerFileJournal: ListBannerFileStoring {
-  public enum Failure: Error { case corrupt, pending }
+  public enum Failure: Error { case corrupt }
   private struct Record: Codable {
     let version: Int
     let id: UUID
@@ -170,9 +170,6 @@ public nonisolated final class ListBannerFileJournal: ListBannerFileStoring {
       }
       return failures
     }
-  }
-  public func pendingIDs() throws -> [UUID] {
-    try active.withLock { _ in try pendingEntries().map(\.id) }
   }
   private func partitionDirectory(for owner: AccountID) throws -> URL {
     let digest = try Data.sortedJSON(owner).sha256Hex

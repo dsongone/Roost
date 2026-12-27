@@ -286,7 +286,7 @@ public final class DraftListModel: Identifiable {
     for removal in removals {
       switch removal {
       case .post(let draft):
-        await delete(draft, attachments: attachments, reload: false)
+        await delete(draft, attachments: attachments)
         if !deletionFailed { removed.insert(draft.id) }
       case .thread(let thread):
         do {
@@ -364,9 +364,7 @@ public final class DraftListModel: Identifiable {
     return revision
   }
 
-  public func delete(
-    _ draft: Draft, attachments: any AttachmentStoring, reload: Bool = true
-  ) async {
+  private func delete(_ draft: Draft, attachments: any AttachmentStoring) async {
     deletionFailed = false
     guard let revision = await deletableRevision(draft) else {
       deletionFailed = true
@@ -377,6 +375,5 @@ public final class DraftListModel: Identifiable {
       let files = try await store.delete(draft.id, revision: revision, owner: owner)
       await ComposerAttachmentIO.removeFiles(files, owner: owner.id, from: attachments)
     } catch { deletionFailed = true }
-    if reload { await load() }
   }
 }

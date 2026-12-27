@@ -9,29 +9,12 @@ struct NormalizerTests {
   @Test func acknowledgedCreationKeepsContentAndAuthorAndRejectsAnotherIdentity() throws {
     let owner = AccountRef(id: AccountID(userID: "SYNTHETIC-owner"), sessionGeneration: 1)
     let post = PostIdentity(postID: "SYNTHETIC-created")
-    let response: JSONValue = .object([
-      "create_tweet": .object([
-        "tweet_results": .object([
-          "result": .object([
-            "__typename": .string("Tweet"), "rest_id": .string(post.postID),
-            "legacy": .object([
-              "full_text": .string("Synthetic confirmed text"),
-              "in_reply_to_status_id_str": .string("SYNTHETIC-parent"),
-            ]),
-            "core": .object([
-              "user_results": .object([
-                "result": .object([
-                  "__typename": .string("User"), "rest_id": .string(owner.id.userID),
-                  "core": .object([
-                    "name": .string("Synthetic author"), "screen_name": .string("SyntheticUser"),
-                  ]),
-                ])
-              ])
-            ]),
-          ])
-        ])
+    let response = createdTweetResponse(
+      post: post, owner: owner,
+      legacy: [
+        "full_text": .string("Synthetic confirmed text"),
+        "in_reply_to_status_id_str": .string("SYNTHETIC-parent"),
       ])
-    ])
     let created = try TimelineNormalizer.createdPost(response, post: post, owner: owner)
     let delta = try #require(created)
     #expect(
@@ -53,36 +36,19 @@ struct NormalizerTests {
     let owner = AccountRef(id: AccountID(userID: "SYNTHETIC-owner"), sessionGeneration: 1)
     let post = PostIdentity(postID: "SYNTHETIC-emoji-created")
     // "🎉 @alice": "🎉" is 1 Unicode scalar (2 UTF-16 code units), so "@alice" spans scalars [2, 8).
-    let response: JSONValue = .object([
-      "create_tweet": .object([
-        "tweet_results": .object([
-          "result": .object([
-            "__typename": .string("Tweet"), "rest_id": .string(post.postID),
-            "legacy": .object([
-              "full_text": .string("🎉 @alice"),
-              "entities": .object([
-                "user_mentions": .array([
-                  .object([
-                    "screen_name": .string("alice"),
-                    "indices": .array([.number(2), .number(8)]),
-                  ])
-                ])
-              ]),
-            ]),
-            "core": .object([
-              "user_results": .object([
-                "result": .object([
-                  "__typename": .string("User"), "rest_id": .string(owner.id.userID),
-                  "core": .object([
-                    "name": .string("Synthetic author"), "screen_name": .string("SyntheticUser"),
-                  ]),
-                ])
-              ])
-            ]),
+    let response = createdTweetResponse(
+      post: post, owner: owner,
+      legacy: [
+        "full_text": .string("🎉 @alice"),
+        "entities": .object([
+          "user_mentions": .array([
+            .object([
+              "screen_name": .string("alice"),
+              "indices": .array([.number(2), .number(8)]),
+            ])
           ])
-        ])
+        ]),
       ])
-    ])
     let delta = try #require(try TimelineNormalizer.createdPost(response, post: post, owner: owner))
     let postPatch = try #require(delta.posts.first { $0.id == post })
     guard case .value(.plain(let document)) = postPatch.content else {
@@ -125,6 +91,9 @@ struct NormalizerTests {
       return []
     }
     #expect(!entries.isEmpty && !result.entities.posts.isEmpty)
+    if name == "reply-recent-first" {
+      #expect(entries.contains { if case .module = $0.content { true } else { false } })
+    }
     #expect(entries.allSatisfy { $0.id.query == query } && result.patch.query == query)
     guard case .value(let bottom)? = result.patch.cursors[.bottom] else {
       Issue.record("Missing captured Bottom cursor")
@@ -173,15 +142,9 @@ struct NormalizerTests {
     #expect(result.entities.users.count == users)
     #expect(result.patch.query == query && added.allSatisfy { $0.id.query == query })
     #expect(Set(result.patch.cursors.keys) == [.top, .bottom])
-    let masked: Set<String> = [
-      "image_url", "created_at_ms", "count", "richtext_types", "direction",
-    ]
     #expect(
-      result.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(result.issues)")
+      result.issues.allSatisfy { isRedactedCaptureDiagnostic($0) },
+      "Diagnostics: \(result.issues)")
   }
 
   @Test func followRecommendationsRequireBothCapturedModuleMarkersAndOldEntriesStillDecode()
@@ -409,13 +372,9 @@ struct NormalizerTests {
       !result.issues.contains {
         [.missingIdentity, .invalidRoot, .budgetExceeded].contains($0.reason)
       })
-    let masked: Set<String> = ["image_url", "created_at_ms", "count", "richtext_types"]
     #expect(
-      result.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(result.issues)")
+      result.issues.allSatisfy { isRedactedCaptureDiagnostic($0, includeDirection: false) },
+      "Diagnostics: \(result.issues)")
   }
 
   /// A conversation (XGQL-440 TweetDetail, web operation zoF7_t363wZyzylk-BLfZQ) and a single
@@ -433,9 +392,6 @@ struct NormalizerTests {
     let context = NormalizationContext(
       query: QueryIdentity(account: AccountID(userID: "synthetic-reader"), timeline: .home),
       direction: .refresh, responseRevision: "fixture-web")
-    let masked: Set<String> = [
-      "image_url", "created_at_ms", "count", "richtext_types", "direction",
-    ]
     let threadPayload = try load("detail-web", "Fixtures/XGQL-440")
     let thread = try await TimelineResponseShape.urt.normalize(
       threadPayload,
@@ -446,11 +402,8 @@ struct NormalizerTests {
     #expect(thread.entities.posts.count == 37)
     #expect(thread.entities.users.count == 37)
     #expect(
-      thread.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(thread.issues)")
+      thread.issues.allSatisfy { isRedactedCaptureDiagnostic($0) },
+      "Diagnostics: \(thread.issues)")
     let singlePayload = try load("post-web", "Fixtures/web-TweetResultByRestId")
     let single = try await TimelineResponseShape.singlePost.normalize(
       singlePayload,
@@ -464,11 +417,8 @@ struct NormalizerTests {
         return false
       })
     #expect(
-      single.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(single.issues)")
+      single.issues.allSatisfy { isRedactedCaptureDiagnostic($0) },
+      "Diagnostics: \(single.issues)")
   }
 
   /// Pages Roost itself read on 2026-09-26 through the reviewed web records in the Debug lab
@@ -513,15 +463,9 @@ struct NormalizerTests {
         return false
       })
     #expect(!result.patch.cursors.isEmpty)
-    let masked: Set<String> = [
-      "image_url", "created_at_ms", "count", "richtext_types", "direction",
-    ]
     #expect(
-      result.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(result.issues)")
+      result.issues.allSatisfy { isRedactedCaptureDiagnostic($0) },
+      "Diagnostics: \(result.issues)")
   }
 
   /// Pages of the observed web operations (`Contracts/supplements.json`) from X's web client
@@ -586,16 +530,47 @@ struct NormalizerTests {
         return false
       })
     #expect(!result.patch.cursors.isEmpty)
-    let masked: Set<String> = [
-      "image_url", "created_at_ms", "count", "richtext_types", "direction",
-    ]
     #expect(
-      result.issues.allSatisfy {
-        profileFieldWasRedacted($0)
-          || $0.reason == .unknownType || $0.path == ["card", "url"]
-          || masked.contains($0.path.last ?? "")
-      }, "Diagnostics: \(result.issues)")
+      result.issues.allSatisfy { isRedactedCaptureDiagnostic($0, allowUnknownType: true) },
+      "Diagnostics: \(result.issues)")
     #expect(!result.issues.contains { [.missingIdentity, .invalidRoot].contains($0.reason) })
+  }
+
+  private func createdTweetResponse(
+    post: PostIdentity, owner: AccountRef, legacy: [String: JSONValue]
+  ) -> JSONValue {
+    .object([
+      "create_tweet": .object([
+        "tweet_results": .object([
+          "result": .object([
+            "__typename": .string("Tweet"), "rest_id": .string(post.postID),
+            "legacy": .object(legacy),
+            "core": .object([
+              "user_results": .object([
+                "result": .object([
+                  "__typename": .string("User"), "rest_id": .string(owner.id.userID),
+                  "core": .object([
+                    "name": .string("Synthetic author"), "screen_name": .string("SyntheticUser"),
+                  ]),
+                ])
+              ])
+            ]),
+          ])
+        ])
+      ])
+    ])
+  }
+
+  private func isRedactedCaptureDiagnostic(
+    _ issue: DecodeIssue, includeDirection: Bool = true, allowUnknownType: Bool = false
+  ) -> Bool {
+    let masked: Set<String> = ["image_url", "created_at_ms", "count", "richtext_types"]
+    let leaf = issue.path.last ?? ""
+    return profileFieldWasRedacted(issue)
+      || (allowUnknownType && issue.reason == .unknownType)
+      || issue.path == ["card", "url"]
+      || masked.contains(leaf)
+      || (includeDirection && leaf == "direction")
   }
 
   private func profileFieldWasRedacted(_ issue: DecodeIssue) -> Bool {
@@ -1614,26 +1589,6 @@ struct NormalizerTests {
 
   @Test func nonMediaAndRecommendationModulesRemainUnflattened() async throws {
     let account = AccountID(userID: "SYNTHETIC")
-    let replyURL = try #require(
-      Bundle.module.url(
-        forResource: "reply-recent-first", withExtension: "json", subdirectory: "Fixtures/XGQL-440")
-    )
-    let replyFixture = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: replyURL))
-    let replyQuery = QueryIdentity(
-      account: account, timeline: .post, owner: "SYNTHETIC", sort: "recent")
-    let replyBatch = try await TimelineNormalizer.normalize(
-      try #require(replyFixture.at(["payload"])),
-      profile: try NormalizationProfile(
-        name: "reply", version: 1,
-        timelinePath: ["data", "threaded_conversation_with_injections_v2"],
-        indexUnit: .unicodeScalar),
-      context: NormalizationContext(query: replyQuery, direction: .refresh, responseRevision: "r"))
-    let replyModules = replyBatch.patch.instructions.flatMap { inst -> [TimelineEntry] in
-      guard case .add(let items) = inst else { return [] }
-      return items.filter { if case .module = $0.content { true } else { false } }
-    }
-    #expect(!replyModules.isEmpty)
-
     func moduleResponse(whoToFollow: Bool) -> JSONValue {
       var content: [String: JSONValue] = [
         "__typename": .string("TimelineTimelineModule"),
