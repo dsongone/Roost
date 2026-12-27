@@ -35,7 +35,6 @@ extension TimelinePostView {
       .padding(.trailing, -PostRowMetrics.headerMenuOverhang)
       .accessibilityIdentifier(expanded ? "post-more-actions" : "feedback-menu")
   }
-  var isOwnPost: Bool { post.author?.id.userID == post.owner.id.userID }
   @ViewBuilder func editHistoryButton(inline: Bool = false) -> some View {
     if editHistoryAvailable, !post.readOnlyHistory,
       let latest = post.editHistory?.versions.last, post.available
@@ -170,7 +169,6 @@ extension TimelinePostView {
       .frame(minHeight: PostRowMetrics.translationMinHeight, alignment: .leading)
       .padding(.vertical, -overlap)
   }
-  static let translationOverhang: CGFloat = PostRowMetrics.translationOverhang
   /// Opening the edit history sits in one quiet row under the text; copying a translation sits
   /// on the translation's own line instead.
   @ViewBuilder var readingActions: some View {
@@ -331,7 +329,6 @@ extension TimelinePostView {
     PostMediaGeometry.carouselItemWidth(
       columnWidth: width, carouselHeight: carouselHeight, itemRatio: ratio)
   }
-  static let carouselPeek: CGFloat = PostMediaGeometry.carouselPeek
 
   @ViewBuilder var mediaGrid: some View {
     let spacing = ReadingLayout(density).columnSpacing

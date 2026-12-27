@@ -311,6 +311,133 @@ struct ShareInboxTests {
         == "Look https://example.com")
     #expect(item("Look", nil).draftText == "Look")
   }
+
+  @Test func draftTextDeduplicatesOnlyOnCompleteURLBoundaries() {
+    func item(_ text: String, _ link: String) -> SharedItem {
+      SharedItem(
+        id: UUID(), createdAt: now, text: text, link: URL(string: link), attachments: [])
+    }
+    // Distinct URLs sharing a prefix must NOT suppress the independent link.
+    let distinctCases: [(String, String)] = [
+      ("See https://a.invalid.b.invalid/", "https://a.invalid"),
+      ("See https://a.invalid-other.invalid/", "https://a.invalid"),
+      ("See https://a.invalid:8443", "https://a.invalid"),
+      ("Check https://example.invalid/post/1/comments", "https://example.invalid/post/1"),
+      ("Check https://example.invalid/post/10", "https://example.invalid/post/1"),
+      ("Check https://example.invalid/post?a=1&b=2", "https://example.invalid/post?a=1"),
+      ("Check https://example.invalid/post?a=1", "https://example.invalid/post"),
+      ("Check https://example.invalid/post#section", "https://example.invalid/post"),
+      ("https://other.invalid/?redirect=https://a.invalid", "https://a.invalid"),
+      ("prefixhttps://a.invalid", "https://a.invalid"),
+    ]
+    for (text, link) in distinctCases {
+      #expect(item(text, link).draftText == text + "\n" + link)
+    }
+
+    // Complete URLs matching at word, punctuation, bracket, or Chinese boundaries deduplicate
+    // while keeping the user's original text intact.
+    let duplicateCases: [(String, String)] = [
+      ("See https://a.invalid.", "https://a.invalid"),
+      ("Did you see https://a.invalid?", "https://a.invalid"),
+      ("Look (https://a.invalid)", "https://a.invalid"),
+      (
+        "Read (https://example.invalid/wiki/Swift_(lang)).",
+        "https://example.invalid/wiki/Swift_(lang)"
+      ),
+      ("看这个：https://a.invalid，很有意思", "https://a.invalid"),
+      ("（https://a.invalid）", "https://a.invalid"),
+      ("「https://a.invalid」。", "https://a.invalid"),
+      ("Compare https://a.invalid.b.invalid/ and https://a.invalid", "https://a.invalid"),
+    ]
+    for (text, link) in duplicateCases {
+      #expect(item(text, link).draftText == text)
+    }
+  }
+
+  @Test func unreadableManifestIsSkippedForRetryRatherThanDeleted() throws {
+    let container = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: container) }
+    let inbox = ShareInbox(container: container)
+    let normal = try inbox.commit(
+      try inbox.stage(), text: "normal", link: nil, attachments: [], now: now)
+    let locked = try inbox.commit(
+      try inbox.stage(), text: "locked", link: nil, attachments: [],
+      now: now.addingTimeInterval(1))
+    let lockedDir = inbox.root.appendingPathComponent(locked.id.uuidString)
+    let lockedManifest = lockedDir.appendingPathComponent(ShareInbox.manifestName)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o000], ofItemAtPath: lockedManifest.path)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o644], ofItemAtPath: lockedManifest.path)
+    }
+
+    let firstBatch = inbox.pending(now: now)
+    #expect(firstBatch.items == [normal])
+    #expect(firstBatch.discarded == 0)
+    #expect(FileManager.default.fileExists(atPath: lockedDir.path))
+
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o644], ofItemAtPath: lockedManifest.path)
+    let retryBatch = inbox.pending(now: now)
+    #expect(retryBatch.items == [normal, locked])
+    #expect(retryBatch.discarded == 0)
+  }
+
+  @Test func unreadableDirectoryIsPreservedAndFailedRemovalIsNotCountedAsDiscarded() throws {
+    let container = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: container) }
+    let sources = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: sources) }
+    let inbox = ShareInbox(container: container)
+
+    let staging = try inbox.stage()
+    let attachment = try inbox.copy(
+      try file("photo.png", in: sources), typeIdentifier: UTType.png.identifier, index: 0,
+      into: staging)
+    let attached = try inbox.commit(
+      staging, text: "with-image", link: nil, attachments: [attachment], now: now)
+    let attachedDir = inbox.root.appendingPathComponent(attached.id.uuidString)
+
+    let futureID = UUID()
+    let futureDir = inbox.root.appendingPathComponent(futureID.uuidString)
+    try FileManager.default.createDirectory(at: futureDir, withIntermediateDirectories: true)
+    try Data(#"{"version":2}"#.utf8).write(
+      to: futureDir.appendingPathComponent(ShareInbox.manifestName))
+
+    let corruptID = UUID()
+    let corruptDir = inbox.root.appendingPathComponent(corruptID.uuidString)
+    try FileManager.default.createDirectory(at: corruptDir, withIntermediateDirectories: true)
+    try Data("not json".utf8).write(
+      to: corruptDir.appendingPathComponent(ShareInbox.manifestName))
+
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o000], ofItemAtPath: attachedDir.path)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: inbox.root.path)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: inbox.root.path)
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: attachedDir.path)
+    }
+
+    let blocked = inbox.pending(now: now)
+    #expect(blocked.items.isEmpty)
+    #expect(blocked.unsupported == [UnsupportedSharedItem(id: futureID, version: 2)])
+    #expect(blocked.discarded == 0)
+    #expect(FileManager.default.fileExists(atPath: attachedDir.path))
+    #expect(FileManager.default.fileExists(atPath: corruptDir.path))
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inbox.root.path)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755], ofItemAtPath: attachedDir.path)
+
+    let recovered = inbox.pending(now: now)
+    #expect(recovered.items == [attached])
+    #expect(recovered.unsupported == [UnsupportedSharedItem(id: futureID, version: 2)])
+    #expect(recovered.discarded == 1)
+    #expect(!FileManager.default.fileExists(atPath: corruptDir.path))
+  }
 }
 
 struct ShareReaderTests {

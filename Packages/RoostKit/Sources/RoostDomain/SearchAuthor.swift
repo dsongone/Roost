@@ -85,7 +85,6 @@ public nonisolated struct SearchAuthor: Sendable, Hashable, Codable {
         token = ""
         plain = depth == 0
       }
-      plain = true
       for character in text {
         if quoted {
           token.append(character)

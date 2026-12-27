@@ -103,7 +103,6 @@ extension PersistenceActor {
         }))
     for other in others {
       try Task.checkCancellation()
-      if other.isThreadManifest || other.draftID == carrierID { continue }
       let previous = try draftPayload(other)
       guard !receiptTargets.isEmpty, let active = previous.unsent, active.locksSending,
         active.operation.kind == receiptKind
@@ -201,13 +200,8 @@ extension PersistenceActor {
     else {
       throw DraftPublicationError.unconfirmed
     }
-    do {
-      modelContext.delete(row)
-      try commitPublication()
-    } catch {
-      modelContext.rollback()
-      throw error
-    }
+    modelContext.delete(row)
+    try commitPublication()
   }
   private func saveUnsent(
     _ body: DraftPayload, row: DraftRecord,

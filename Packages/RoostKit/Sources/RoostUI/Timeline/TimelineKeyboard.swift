@@ -134,10 +134,6 @@ nonisolated struct TimelineKeyboardTargets: Sendable, Equatable {
 
   private(set) var modules: [Int: Module] = [:]
 
-  static let empty = Self()
-
-  var isEmpty: Bool { modules.isEmpty }
-
   mutating func set(_ module: Module?, at rowIndex: Int) {
     if let module {
       modules[rowIndex] = module

@@ -1,8 +1,6 @@
 #if canImport(UIKit)
-  import CoreTransferable
   import Foundation
   import Observation
-  import PhotosUI
   import RoostAppleBridges
   import RoostApplication
   import RoostDomain
@@ -12,7 +10,6 @@
   import RoostText
   import SwiftUI
   import UIKit
-  import UniformTypeIdentifiers
 
   /// An action in the editor's feedback, such as View my profile: the accent, red when it
   /// destroys, across at least 44 pt. The system's borderless button draws the pressed and
@@ -233,8 +230,6 @@
           caretRectChanged: caretRectChanged, maximumHeight: height,
           canImportImages: {
             model.canAddAttachment && !model.sendDelay.locksEditing
-              && model.postState != .posting && !model.mediaIntentLocked
-              && !model.checkingPublication
           },
           onImportImages: importImages,
           spokenLabel: spokenLabel

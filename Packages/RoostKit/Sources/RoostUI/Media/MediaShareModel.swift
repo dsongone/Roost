@@ -60,7 +60,6 @@ import SwiftUI
     // file is released here; the lease's deinit removes it.
     file = nil
   }
-  /// The reader closed the failure's notice.
   func clearFailure() { failure = nil }
   func finished() {
     file?.close()

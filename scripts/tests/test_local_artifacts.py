@@ -113,7 +113,8 @@ class ArtifactTests(unittest.TestCase):
                 artifacts.remove(target, self.root / '.build')
 
     def archive(self, name, identity='', team='', exported=False, bundle_id='yes.computer.roost'):
-        path = self.directory('.build/' + name)
+        path = self.root / '.build' / name
+        path.mkdir(parents=True)
         (path / 'Roost.xcarchive').mkdir()
         (path / 'Roost.xcarchive/Info.plist').write_bytes(plistlib.dumps({'ApplicationProperties': {
             'CFBundleIdentifier': bundle_id, 'SigningIdentity': identity, 'Team': team}}))
@@ -128,7 +129,9 @@ class ArtifactTests(unittest.TestCase):
         return path
 
     def test_legacy_cleanup_preserves_sources_latest_results_exports_and_canonical_caches(self):
-        cache = self.directory('.build/task/round/RoostKit/.build')
+        cache = self.root / '.build/task/round/RoostKit/.build'
+        cache.mkdir(parents=True)
+        (cache / 'build.db').write_text('rebuildable')
         source = cache.parent / 'Package.swift'
         source.write_text('synthetic source')
         canonical = self.directory('.build/DerivedData/Build/Products')
@@ -194,13 +197,76 @@ class ArtifactTests(unittest.TestCase):
         self.assertTrue((signed / 'Roost.xcarchive/harness').exists())
 
     def test_custom_swiftpm_build_directories_require_the_actual_cache_marker(self):
-        cache = self.directory('.build/old-verification/swift-build')
+        cache = self.root / '.build/old-verification/swift-build'
+        cache.mkdir(parents=True)
         (cache / 'workspace-state.json').write_text('{}')
         self.assertEqual(artifacts.legacy_candidates(self.root), [])
         (cache / 'CACHEDIR.TAG').write_text(
             'Signature: 8a477f597d28d172789f06886806bc55\n'
             '# This file is a cache directory tag created by (Swift Package Manager).\n')
         self.assertEqual([row[0] for row in artifacts.legacy_candidates(self.root)], [cache])
+
+    def test_legacy_cache_discovery_never_prunes_mixed_parents_containing_archives_exports_or_unknown_files(self):
+        # 1. Mixed parent with Build/Products, source file, and nested signed .xcarchive.
+        mixed = self.root / '.build/old-work'
+        (mixed / 'Build/Products/Debug').mkdir(parents=True)
+        (mixed / 'Build/Products/Debug/app.o').write_text('object')
+        source = mixed / 'source.swift'
+        source.write_text('let keep = true\n')
+        nested_signed = mixed / 'MySigned.xcarchive'
+        nested_signed.mkdir()
+        (nested_signed / 'Info.plist').write_bytes(plistlib.dumps({'ApplicationProperties': {
+            'CFBundleIdentifier': 'yes.computer.roost', 'Team': 'SYNTHETIC'}}))
+
+        # 2. Mixed parent where Build/Products itself embeds a nested .xcarchive.
+        nested_in_build = self.root / '.build/old-work-nested/Build/Products/Embedded.xcarchive'
+        nested_in_build.mkdir(parents=True)
+        (nested_in_build / 'Info.plist').write_bytes(plistlib.dumps({'ApplicationProperties': {
+            'CFBundleIdentifier': 'yes.computer.roost', 'SigningIdentity': 'Apple Distribution'}}))
+
+        # 3. Mixed SwiftPM cache dir with unknown file and nested export/.ipa.
+        mixed_spm = self.root / '.build/old-swiftpm'
+        mixed_spm.mkdir(parents=True)
+        (mixed_spm / 'build.db').write_text('cache')
+        (mixed_spm / 'workspace-state.json').write_text('{}')
+        (mixed_spm / 'CACHEDIR.TAG').write_text(
+            'Signature: 8a477f597d28d172789f06886806bc55\n'
+            '# This file is a cache directory tag created by (Swift Package Manager).\n')
+        (mixed_spm / 'notes.md').write_text('keep')
+        (mixed_spm / 'export').mkdir()
+        (mixed_spm / 'export/Roost.ipa').write_bytes(b'signed ipa')
+
+        # 4. Protected result inside a mixed parent with Build/Products.
+        with_protected = self.root / '.build/old-with-result'
+        (with_protected / 'Build/Products').mkdir(parents=True)
+        protected_bundle = with_protected / 'latest.xcresult'
+        protected_bundle.mkdir()
+        (protected_bundle / 'Info.plist').write_text('result')
+        (self.root / '.build/evidence/Roost-Unit.json').write_text(json.dumps({
+            'runs': [{'artifact': str(protected_bundle)}]}))
+
+        # 5. Independent exclusive DerivedData cache with only standard DerivedData contents.
+        exclusive = self.root / '.build/old-derived'
+        (exclusive / 'Build/Products/Debug').mkdir(parents=True)
+        (exclusive / 'Logs').mkdir()
+        (exclusive / 'info.plist').write_text('derived')
+
+        candidates = artifacts.legacy_candidates(self.root)
+        paths = {row[0] for row in candidates}
+        self.assertEqual(paths, {mixed / 'Build', with_protected / 'Build', exclusive})
+        # Dry run must delete nothing.
+        artifacts.clean(candidates, apply=False)
+        for p in [mixed / 'Build', with_protected / 'Build', exclusive, source, nested_signed,
+                  nested_in_build, mixed_spm / 'notes.md', mixed_spm / 'export/Roost.ipa', protected_bundle]:
+            self.assertTrue(p.exists(), str(p))
+        # Apply deletes only the provably exclusive caches; all archives, exports, sources and results survive.
+        artifacts.clean(candidates, apply=True)
+        self.assertFalse((mixed / 'Build').exists())
+        self.assertFalse((with_protected / 'Build').exists())
+        self.assertFalse(exclusive.exists())
+        for kept in [source, nested_signed / 'Info.plist', nested_in_build / 'Info.plist',
+                     mixed_spm / 'notes.md', mixed_spm / 'export/Roost.ipa', protected_bundle / 'Info.plist']:
+            self.assertTrue(kept.exists(), str(kept))
 
     def test_cleanup_cli_does_not_turn_old_archive_results_into_new_evidence(self):
         scripts = self.root / 'scripts'
@@ -221,16 +287,121 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(list((self.root / '.build/evidence').iterdir()), [])
 
     def test_missing_validation_and_signed_archives_are_never_removed(self):
+        evidence = self.root / '.build/evidence/release-validation.json'
+        evidence.write_text('{"status":"previous","sourceDigest":"prior"}')
+        prior_evidence = evidence.read_bytes()
+
+        # 1. Missing validation summary in the valid release slot.
         archive = self.archive('results/release')
         (archive / 'release-validation.json').unlink()
-        with self.assertRaises(ValueError):
+        run_before = (archive / 'artifact-run.json').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'summary must exist and match'):
             artifacts.finish_archive(archive, 0, self.root)
-        self.assertTrue(archive.exists())
-        signed = self.archive('archive.signed', team='SYNTHETIC')
+        self.assertTrue((archive / 'Roost.xcarchive/Info.plist').is_file())
+        self.assertEqual((archive / 'artifact-run.json').read_bytes(), run_before)
+        self.assertEqual(evidence.read_bytes(), prior_evidence)
+        shutil.rmtree(archive)
+
+        # 2. Wrong slot is rejected by the slot check separately.
+        wrong_slot = self.archive('archive.signed', team='SYNTHETIC')
         for code in [0, 1]:
-            with self.subTest(code=code), self.assertRaises(ValueError):
-                artifacts.finish_archive(signed, code, self.root)
-        self.assertTrue(signed.exists())
+            with self.subTest(wrong_slot=code), self.assertRaisesRegex(
+                    ValueError, 'Only the current unsigned release output can be finalized'):
+                artifacts.finish_archive(wrong_slot, code, self.root)
+        self.assertTrue((wrong_slot / 'Roost.xcarchive/Info.plist').is_file())
+        shutil.rmtree(wrong_slot)
+
+        # 3. Signed archives in the real .build/results/release slot (Team and SigningIdentity, both exit codes).
+        for label, kwargs in [('team', {'team': 'SYNTHETIC'}), ('identity', {'identity': 'Apple Distribution'})]:
+            signed = self.archive('results/release', **kwargs)
+            run_before = (signed / 'artifact-run.json').read_bytes()
+            for code in [0, 1]:
+                with self.subTest(signing=label, code=code), self.assertRaisesRegex(
+                        ValueError, 'Signed/exported archives are never removed'):
+                    artifacts.finish_archive(signed, code, self.root)
+                self.assertTrue((signed / 'Roost.xcarchive/Info.plist').is_file())
+                self.assertEqual((signed / 'artifact-run.json').read_bytes(), run_before)
+                self.assertEqual(evidence.read_bytes(), prior_evidence)
+            shutil.rmtree(signed)
+
+    def test_signed_archive_in_release_slot_is_protected_across_layout_finish_task_and_output_slot(self):
+        for label, kwargs in [('team', {'team': 'SYNTHETIC'}), ('identity', {'identity': 'Apple Distribution'})]:
+            with self.subTest(signing=label):
+                signed = self.archive('results/release', **kwargs)
+                with self.assertRaisesRegex(ValueError, 'Signed/exported archives are never removed'):
+                    artifacts.check_layout(self.root)
+                for apply_flag in (False, True):
+                    with self.assertRaisesRegex(ValueError, 'Signed/exported archives are never removed'):
+                        artifacts.finish_task(self.root, apply=apply_flag)
+                called = []
+                with self.assertRaisesRegex(ValueError, 'Signed/exported archives are never removed'):
+                    artifacts.output_slot('release', self.root, before_replace=lambda: called.append(True))
+                self.assertEqual(called, [])
+                self.assertTrue((signed / 'Roost.xcarchive/Info.plist').is_file())
+                shutil.rmtree(signed)
+
+        # Normal exports remain valid and failed unsigned archives in results/release can still be retried.
+        export = artifacts.output_slot('release-export', self.root)
+        (export / 'Roost.xcarchive').mkdir()
+        (export / 'Roost.xcarchive/Info.plist').write_bytes(plistlib.dumps({'ApplicationProperties': {
+            'CFBundleIdentifier': 'yes.computer.roost', 'Team': 'SYNTHETIC'}}))
+        (export / 'export').mkdir()
+        (export / 'export/Roost.ipa').write_bytes(b'signed export')
+        artifacts.finish_output(export, 0, self.root)
+        failed_unsigned = self.archive('results/release')
+        artifacts.finish_archive(failed_unsigned, 7, self.root)
+        artifacts.check_layout(self.root)
+        replacement = artifacts.output_slot('release', self.root)
+        self.assertEqual(replacement, failed_unsigned)
+        self.assertFalse((replacement / 'Roost.xcarchive').exists())
+        artifacts.finish_output(replacement, 1, self.root)
+        artifacts.finish_task(self.root, apply=True)
+        self.assertTrue((export / 'export/Roost.ipa').is_file())
+
+    def test_finish_archive_validates_ownership_and_digest_before_side_effects(self):
+        evidence_source = self.root / '.build/evidence/release-source.json'
+        evidence_val = self.root / '.build/evidence/release-validation.json'
+        evidence_source.write_text('{"sourceDigest":"prior"}')
+        evidence_val.write_text('{"status":"passed","sourceDigest":"prior"}')
+        prior_source = evidence_source.read_bytes()
+        prior_val = evidence_val.read_bytes()
+
+        # 1. Missing artifact-run.json, wrong project, or wrong purpose (both status=0 and status=1).
+        for case, mutate in [
+            ('missing-marker', lambda p: (p / 'artifact-run.json').unlink()),
+            ('foreign-project', lambda p: (p / 'artifact-run.json').write_text(json.dumps({
+                'project': '/other/project', 'purpose': 'release', 'state': 'running'}))),
+            ('wrong-purpose', lambda p: (p / 'artifact-run.json').write_text(json.dumps({
+                'project': str(self.root), 'purpose': 'Roost-Unit', 'state': 'running'}))),
+        ]:
+            for code in [0, 1]:
+                with self.subTest(case=case, code=code):
+                    archive = self.archive('results/release')
+                    mutate(archive)
+                    with self.assertRaisesRegex(ValueError, 'Only owned current output can be finalized'):
+                        artifacts.finish_archive(archive, code, self.root)
+                    self.assertTrue((archive / 'Roost.xcarchive/Info.plist').is_file())
+                    self.assertEqual(evidence_source.read_bytes(), prior_source)
+                    self.assertEqual(evidence_val.read_bytes(), prior_val)
+                    shutil.rmtree(archive)
+
+        # 2. Mismatched or missing sourceDigest in release-validation.json must fail before side effects.
+        for bad_val in [
+            '{"status":"passed","sourceDigest":"different-digest"}',
+            '{"status":"passed"}',
+            '{"status":"failed","sourceDigest":"synthetic-source"}',
+        ]:
+            with self.subTest(validation=bad_val):
+                archive = self.archive('results/release')
+                (archive / 'release-validation.json').write_text(bad_val)
+                run_before = (archive / 'artifact-run.json').read_bytes()
+                with self.assertRaisesRegex(ValueError, 'summary must exist and match'):
+                    artifacts.finish_archive(archive, 0, self.root)
+                self.assertTrue((archive / 'Roost.xcarchive/Info.plist').is_file())
+                self.assertEqual((archive / 'artifact-run.json').read_bytes(), run_before)
+                self.assertEqual(evidence_source.read_bytes(), prior_source)
+                self.assertEqual(evidence_val.read_bytes(), prior_val)
+                shutil.rmtree(archive)
 
     def test_failed_archive_is_replaced_by_the_next_release_at_the_same_path(self):
         path = artifacts.output_slot('release', self.root)
@@ -415,7 +586,6 @@ class ArtifactTests(unittest.TestCase):
 class ArchiveRunnerTests(unittest.TestCase):
     """Run the real shell wrapper with a fake compiler; never invoke Apple tools."""
 
-    directory = ArtifactTests.directory
 
     def setUp(self):
         ArtifactTests.setUp(self)

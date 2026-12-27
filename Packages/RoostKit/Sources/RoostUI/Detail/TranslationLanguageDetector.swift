@@ -46,12 +46,6 @@ nonisolated enum TranslationLanguageDetector {
     let raw = String(token.text.characters)
     guard !Task.isCancelled else { return nil }
     let revision = RoostDomain.Translation.revision(of: raw)
-    if let known = knownSourceLanguage(
-      declared: token.declaredLanguage, embeddedSource: token.embeddedSourceLanguage)
-    {
-      guard !Task.isCancelled else { return nil }
-      return PostTranslationLanguageDetectionResult(language: known, textRevision: revision)
-    }
     let detected = detect(raw)
     guard !Task.isCancelled else { return nil }
     return PostTranslationLanguageDetectionResult(language: detected, textRevision: revision)

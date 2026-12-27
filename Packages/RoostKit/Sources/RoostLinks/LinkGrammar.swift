@@ -48,6 +48,7 @@ public enum WebLinkParseResult: Sendable, Equatable {
 /// Foundation-only URL parser and encoder for X web links and `roost://` deep links.
 /// Enforces length, percent-encoding, absence of userinfo, valid ports, and allowed hosts.
 public enum LinkGrammar {
+  private static let maxURLLength = 8192
   private static let hosts: Set<String> = [
     "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com",
   ]
@@ -60,7 +61,7 @@ public enum LinkGrammar {
 
   /// Parses an HTTP(S) or `roost://` URL into a canonical `WebLinkParseResult`.
   public static func parse(_ url: URL) -> WebLinkParseResult {
-    guard url.absoluteString.utf8.count <= 8192,
+    guard url.absoluteString.utf8.count <= maxURLLength,
       let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
       let scheme = parts.scheme?.lowercased(), parts.user == nil, parts.password == nil
     else { return .unsupported }
@@ -81,7 +82,12 @@ public enum LinkGrammar {
     guard path.count == encoded.count, path.allSatisfy(validSegment) else { return .unsupported }
     let query = parts.queryItems ?? []
     if scheme == "roost" {
-      guard let host = parts.host, parts.port == nil, parts.fragment == nil else {
+      guard let host = parts.host,
+        let authority = SafeTextURL.rawAuthority(in: url.absoluteString, expectedScheme: scheme),
+        !authority.host.contains("%"),
+        authority.port == nil,
+        parts.port == nil, parts.fragment == nil
+      else {
         return .unsupported
       }
       return parseNative(host.lowercased(), path: path, query: query).map(WebLinkParseResult.target)
@@ -193,7 +199,7 @@ public enum LinkGrammar {
     case .username(let username):
       guard let url = webURL(path: "/" + username),
         case .target(.username(let parsed)) = parse(url),
-        parsed == username
+        parsed == username.lowercased()
       else { return nil }
       return url
     case .post(let id, .none):
@@ -264,7 +270,10 @@ public enum LinkGrammar {
     switch target {
     case .home, .notifications, .bookmarks, .settings(.none), .search, .post, .userID, .username,
       .list, .community, .messages, .conversation, .space, .broadcast:
-      return encodeNative(target)
+      guard let url = encodeNative(target), url.absoluteString.utf8.count <= maxURLLength else {
+        return nil
+      }
+      return url
     default:
       return nil
     }

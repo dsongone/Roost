@@ -7,50 +7,6 @@ import RoostIdentity
 import RoostMedia
 import RoostText
 
-/// Edits one draft. Saving carries the revision the editor started from, so a newer save made
-/// elsewhere is reported as a conflict and the text on screen is kept. Attachments are copied
-/// into the account's attachment directory before they join the draft. Posting saves the draft
-/// first and sends it through the account's publish coordinator; only a post X confirmed removes
-/// the draft. HEIF/HEIC photos are prepared as JPEG; unsupported attachments stay drafts.
-
-public nonisolated enum ComposerPollRequirement: Equatable, Sendable {
-  case needsText
-  case emptyChoice
-
-  /// Returns the highest-priority requirement blocking a poll from posting so the section header
-  /// explains why Post is disabled without stacking two notices on the first screen.
-  public static func primary(text: String, poll: DraftPoll) -> Self? {
-    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return .needsText
-    }
-    if !poll.isImagePoll,
-      poll.choices.contains(where: {
-        $0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      })
-    {
-      return .emptyChoice
-    }
-    return nil
-  }
-}
-
-public nonisolated enum ComposerPollFocusPolicy {
-  /// Keeps keyboard focus on an adjacent choice when removing the currently focused choice;
-  /// removing an unfocused choice leaves focus unchanged.
-  public static func nextFocusedChoiceAfterRemoval(
-    removingID: UUID,
-    focusedID: UUID?,
-    choiceIDs: [UUID]
-  ) -> UUID? {
-    guard focusedID == removingID else { return focusedID }
-    guard let index = choiceIDs.firstIndex(of: removingID) else { return nil }
-    var remaining = choiceIDs
-    remaining.remove(at: index)
-    guard !remaining.isEmpty else { return nil }
-    return remaining[min(index, remaining.count - 1)]
-  }
-}
-
 extension ComposerModel {
   public var canSave: Bool {
     !mediaIntentLocked && !editingMedia && !handedOffToThread && saveState != .saving
@@ -271,6 +227,22 @@ extension ComposerModel {
         }
       }
       draft = saved
+      recordObservedRevision(saved.revision)
+      // A newer saved revision supersedes any non-running, non-uncertain failure snapshot from an
+      // earlier revision.
+      if postState != .posting, let currentPublication = publication,
+        !currentPublication.phase.isRunning,
+        currentPublication.draft.revision != saved.revision,
+        !outcomeIsUnknown
+      {
+        switch currentPublication.phase {
+        case .failed, .cancelled, .interrupted:
+          publication = nil
+          postState = .idle
+        default:
+          break
+        }
+      }
       // Edits made while saving stay marked as unsaved, and callers must not dismiss as clean.
       edited =
         submitted.0 != text || submitted.1 != attachments || submitted.2 != poll
@@ -283,6 +255,34 @@ extension ComposerModel {
       saveState = .failed
     }
     return false
+  }
+
+  /// Saves current unsaved edits as a brand-new local draft without modifying the original ID
+  /// (for example after another window confirmed or moved the original draft).
+  @discardableResult
+  public func saveCopyAsNewDraft() async -> Bool {
+    guard !isThreadItem, canSave else { return false }
+    saveState = .saving
+    let copy = Draft(
+      id: UUID(), owner: owner.id, target: target, text: text, attachments: attachments,
+      poll: poll, updatedAt: Date(), revision: nil, threadID: nil, options: options,
+      videoSource: videoSource, unsent: nil)
+    let submitted = (text, attachments, poll, target, options, videoSource)
+    do {
+      let saved = try await drafts.save(copy, owner: owner)
+      draft = saved
+      observedDraftRevisions = [saved.revision].compactMap { $0 }
+      publication = nil
+      postState = .idle
+      edited =
+        submitted.0 != text || submitted.1 != attachments || submitted.2 != poll
+        || submitted.3 != target || submitted.4 != options || submitted.5 != videoSource
+      saveState = .saved
+      return !edited
+    } catch {
+      saveState = .failed
+      return false
+    }
   }
 
   /// Locks saving, posting and other pickers while the native picker owns selection.
@@ -674,12 +674,25 @@ extension ComposerModel {
     } catch { mediaEditFailed = true }
   }
 
-  func retainProgress(_ saved: Draft) {
-    draft = saved
+  func retainProgress(_ saved: Draft, allowDraftUpdate: Bool = true) {
+    let canAdvanceDraft: Bool = {
+      guard allowDraftUpdate else { return false }
+      if let savedRev = saved.revision, let currentRev = draft.revision,
+        isEarlierRevision(savedRev, than: currentRev)
+      {
+        return false
+      }
+      return true
+    }()
+    if canAdvanceDraft {
+      draft = saved
+      recordObservedRevision(saved.revision)
+    }
+    guard canAdvanceDraft || saved.revision == draft.revision else { return }
     for index in attachments.indices {
+      let current = attachments[index]
       if let completed = saved.attachments.first(where: {
-        $0.id == attachments[index].id && $0.relativePath == attachments[index].relativePath
-          && $0.edit == attachments[index].edit
+        Self.attachmentMatchesForUploadProgress($0, current)
       }) {
         attachments[index].upload = completed.upload
       }
@@ -687,12 +700,34 @@ extension ComposerModel {
     for index in poll?.choices.indices ?? 0..<0 {
       if let image = poll?.choices[index].image,
         let completed = saved.allAttachments.first(where: {
-          $0.id == image.id && $0.relativePath == image.relativePath
+          Self.attachmentMatchesForUploadProgress($0, image)
         })
       {
         poll?.choices[index].image?.upload = completed.upload
       }
     }
+  }
+
+  private static func attachmentMatchesForUploadProgress(
+    _ lhs: DraftAttachment, _ rhs: DraftAttachment
+  ) -> Bool {
+    guard lhs.id == rhs.id,
+      lhs.relativePath == rhs.relativePath,
+      lhs.contentType == rhs.contentType,
+      lhs.byteCount == rhs.byteCount,
+      lhs.edit == rhs.edit,
+      lhs.sensitiveWarnings == rhs.sensitiveWarnings,
+      lhs.remoteGif == rhs.remoteGif,
+      PhotoAltText.normalized(lhs.altText) == PhotoAltText.normalized(rhs.altText)
+    else { return false }
+    if let upload = lhs.upload {
+      if rhs.isRemote {
+        if upload.warning != nil { return false }
+      } else if (upload.warning?.warnings ?? []) != rhs.sensitiveWarnings {
+        return false
+      }
+    }
+    return true
   }
 
   func invalidateAttachmentURL(for attachment: DraftAttachment) {

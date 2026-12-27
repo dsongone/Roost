@@ -43,7 +43,6 @@ public struct MediaCachePolicy: Sendable {
 public struct MediaCacheCleanup: Sendable, Equatable {
   public let removedEntries: Int
   public let removedOrphans: Int
-  public let indexedBytes: Int?
   public let skipped: Bool
 }
 struct MediaCacheConfiguration: Sendable {
@@ -82,13 +81,12 @@ public struct MediaDiskCache: MediaByteCaching {
       beforeIndexCommit: beforeIndexCommit)
     self.clock = clock
   }
-  /// Stages and removes `account`'s on-disk media namespace directory (`roost-media-v1/<ns>`).
+  /// Drains any in-flight `storeMedia` writes on `MediaIndexActor`, then stages and removes
+  /// `account`'s on-disk media namespace directory (`roost-media-v1/<ns>`).
   package static func removeAccountDirectoryOnDisk(root: URL, account: AccountID) async throws {
-    let files = MediaCacheFiles(root: root.standardizedFileURL)
-    let namespace = PersistenceActor.mediaNamespace(account)
-    let candidates = try files.removalCandidates { $0 == namespace }
-    let retired = try files.stageRemoval(candidates)
-    _ = try await files.removeRetiredDirectories(retired)
+    let standardized = root.standardizedFileURL
+    try await MediaIndexActor.shared(root: standardized).removeAccountDirectoryOnDisk(
+      account: account, cacheRoot: standardized)
   }
   public func load(_ key: MediaByteKey, owner: AccountRef? = nil) async throws -> MediaCachedBytes?
   {

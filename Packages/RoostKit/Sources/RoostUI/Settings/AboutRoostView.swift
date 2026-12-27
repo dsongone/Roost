@@ -217,7 +217,6 @@ private struct OpenSourceLicensesView: View {
         }
       }
       Section("Third-party packages") {
-        // A settings row (name, then a footnote line) with the license text under it.
         VStack(alignment: .leading, spacing: ReadingStyle.columnSpacing) {
           VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
             Text(verbatim: "GRDB.swift 7.12.1")

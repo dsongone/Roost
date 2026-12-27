@@ -109,11 +109,6 @@ public struct LivePostDisclosureManager: ContentDisclosureManaging {
     }
   }
 
-  static func same(_ left: ContentDisclosure, _ right: ContentDisclosure) -> Bool {
-    left.paidPromotion == right.paidPromotion
-      && left.aiGeneratedMedia == right.aiGeneratedMedia
-  }
-
   private func record(_ action: String, contract: String, failure: (any Error)?, status: Int?) {
     sender.recordPostManagement(
       contractID: contract, action: "disclosure-" + action, failure: failure, status: status)

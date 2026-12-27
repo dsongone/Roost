@@ -431,7 +431,6 @@ extension PersistenceActor {
             existingBody = cached
           } else {
             existingBody = try draftPayload(child)
-            childPayloads[item.id] = existingBody
           }
           guard existingBody.threadID == draft.id,
             child.revision == item.revision,
@@ -584,8 +583,10 @@ extension PersistenceActor {
     return (row, manifest, loaded)
   }
 
-  func validateThreadItem(_ id: UUID, grant: ThreadRunGrant, owner: AccountRef) throws {
-    _ = try validatedThreadForItem(id, grant: grant, owner: owner)
+  func validateThreadItem(_ id: UUID, grant: ThreadRunGrant, owner: AccountRef) throws
+    -> ThreadDraft
+  {
+    try validatedThreadForItem(id, grant: grant, owner: owner).loaded.draft
   }
 
   func prepareThreadItem(_ grant: ThreadRunGrant, owner: AccountRef) throws -> Draft? {

@@ -9,7 +9,7 @@ import RoostText
 /// the text, so the card is not announced twice; the same link mid-text stays.
 nonisolated enum PostAttachmentLinks {
   static func document(_ document: TextDocument, post: PostRecord) -> TextDocument {
-    let card = post.card?.url.absoluteString
+    let card = post.card.flatMap(PostCardGeometry.visibleLinkURL)?.absoluteString
     let article = post.articlePreview?.id
     let quoted = post.quote?.identity?.postID
     guard card != nil || article != nil || quoted != nil else { return document }

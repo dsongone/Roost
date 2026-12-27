@@ -198,7 +198,6 @@ extension PersistenceActor {
     for row in registeredRows where !row.pendingRemoval {
       keys.insert(row.key)
     }
-    // Count first so a sweep with nothing orphaned hydrates and deletes no rows.
     // Fetch and delete row-by-row instead of `delete(model:where:)` so a subsequent rollback
     // cannot leave user data partially deleted outside the transaction.
     let kept = Array(keys)

@@ -1,24 +1,51 @@
+package import RoostDomain
+package import RoostIdentity
+
+/// Determines whether a reading shell scene may claim pending shared items from the shared inbox.
+/// Only a primary (non-post) active window showing the current ready active account is eligible.
+package nonisolated enum ShareImportGate: Sendable {
+  package static func canImport(
+    account: AccountRef,
+    navigationAccount: AccountRef?,
+    snapshot: SessionSnapshot?,
+    allowsShareImport: Bool,
+    sceneActive: Bool
+  ) -> Bool {
+    guard allowsShareImport, sceneActive, navigationAccount == account,
+      let snapshot,
+      snapshot.activeAccount == account.id,
+      snapshot.accounts.contains(where: { $0.reference == account && $0.status == .ready })
+    else { return false }
+    return true
+  }
+}
+
 #if canImport(UIKit)
   import RoostApplication
   import Foundation
-  import RoostDomain
-  import RoostIdentity
   import RoostPlatform
   import SwiftUI
 
   extension ReadingShell {
+    var canImportShares: Bool {
+      ShareImportGate.canImport(
+        account: account,
+        navigationAccount: navigation.account,
+        snapshot: service.current,
+        allowsShareImport: allowsShareImport,
+        sceneActive: scenePhase == .active)
+    }
+
     /// Drafts made from new shares open in the drafts list unless something else is showing.
     func importShares() async {
-      guard scenePhase == .active else { return }
+      guard canImportShares else { return }
       let chatAvailable = await features.reading.chat.refreshAvailability()
-      guard scenePhase == .active, navigation.account == account, !Task.isCancelled
-      else { return }
+      guard canImportShares, !Task.isCancelled else { return }
       guard
         let report = await features.importShares(
           into: account, includeMessages: chatAvailable)
       else { return }
-      guard scenePhase == .active, navigation.account == account, !Task.isCancelled
-      else { return }
+      guard canImportShares, !Task.isCancelled else { return }
       let notice =
         report.discarded > 0 || (report.kept > 0 && !router.mentionedWaitingShares) ? report : nil
       let idle = readingUncovered

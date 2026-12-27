@@ -215,7 +215,6 @@ struct PreferenceBackupView: View {
   private func transferSection(_ scope: PreferenceTransfer.Scope) -> some View {
     let target = model(scope)
     return Section {
-      // Text buttons, like the other actions on the page (Reset, Undo).
       Button("Export settings") {
         do {
           document = PreferenceDocument(
@@ -484,7 +483,6 @@ func preferenceValue(_ key: RoostDomain.PreferenceKey, _ value: String) -> Strin
     }
   }
   if key == .mediaSize, value == "compact" { return String(localized: "Compact media") }
-  if key == .mediaSize, value == "standard" { return String(localized: "Standard") }
   if key == .textSize, value == "medium" { return String(localized: "Slightly larger") }
   if key == .textSize, value == "larger" { return String(localized: "Much larger") }
   if key == .homeSort, value == "latest" { return String(localized: "Following") }
@@ -533,7 +531,6 @@ func preferenceValue(_ key: RoostDomain.PreferenceKey, _ value: String) -> Strin
   case "auto": String(localized: "Automatic")
   case "standard": String(localized: "Standard")
   case "large": String(localized: "Large")
-  case "extraLarge": String(localized: "Extra large")
   case "small": String(localized: "Small")
   case "medium": String(localized: "Medium")
   case "original": String(localized: "Original")

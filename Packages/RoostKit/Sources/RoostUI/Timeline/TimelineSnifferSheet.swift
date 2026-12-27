@@ -171,7 +171,6 @@
               ))
           } else {
             ForEach(displayedCandidates) { candidate in
-              // A row that opens the candidate: the system's disclosure row and chevron.
               NavigationLink(value: candidate) {
                 VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
                   Text(verbatim: candidate.suggestedTitle)

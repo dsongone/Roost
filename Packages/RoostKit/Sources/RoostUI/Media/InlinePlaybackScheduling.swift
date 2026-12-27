@@ -52,13 +52,11 @@ nonisolated struct InlinePlaybackCandidate: Equatable, Sendable {
 nonisolated struct InlinePlaybackSelectionResult: Equatable, Sendable {
   /// Tile IDs meeting the visibility threshold (`>= 50%` visible; videos also carousel-current).
   let visibleIDs: Set<UUID>
-  /// Selected tile to play, if any.
   let selectedID: UUID?
   /// True when `selectedID` was chosen due to an explicit manual play request.
   let isManualSelection: Bool
   /// Further visible GIFs that play beside `selectedID`.
   var loopingIDs: Set<UUID> = []
-  /// Every tile that plays.
   var playingIDs: Set<UUID> { selectedID.map { loopingIDs.union([$0]) } ?? loopingIDs }
 }
 
@@ -105,7 +103,6 @@ nonisolated enum InlinePlaybackSelector {
 
     let heightDenom = min(frame.height, viewport.height)
     let widthDenom = min(frame.width, viewport.width)
-    guard heightDenom > 0, widthDenom > 0 else { return 0 }
 
     let vertical = min(1.0, Double(overlap.height / heightDenom))
     let horizontal = min(1.0, Double(overlap.width / widthDenom))

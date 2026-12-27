@@ -15,7 +15,6 @@ public final class ChatModel {
   private let diagnostics: Diagnostics
   @ObservationIgnored private let acknowledgeSharedMessage: (@MainActor (UUID) -> Void)?
   @ObservationIgnored private var generation = UUID()
-  @ObservationIgnored private var activeTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var pendingGeneralQueue: [PendingSharedMessage] = []
   @ObservationIgnored private var pendingTargetedQueues: [String: [PendingSharedMessage]] = [:]
 
@@ -124,7 +123,6 @@ public final class ChatModel {
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    cancelActiveTasks()
     generation = UUID()
     resetDecryptedPresentation()
     if let owner {
@@ -139,7 +137,6 @@ public final class ChatModel {
   /// the main window switches away while a secondary post window keeps the scope alive.
   public func lockAccountMemory() {
     let target = owner?.id
-    cancelActiveTasks()
     generation = UUID()
     resetDecryptedPresentation()
     guard let target else { return }
@@ -358,7 +355,6 @@ public final class ChatModel {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     let token = generation
-    guard isCurrent(owner, token) else { return }
     sendsInFlight[conversationID, default: 0] += 1
     sendingConversationIDs.insert(conversationID)
     error = nil
@@ -471,11 +467,6 @@ public final class ChatModel {
     pendingTargetedQueues = [:]
     pendingSharedMessageText = nil
     pendingSharedTextByConversation = [:]
-  }
-
-  private func cancelActiveTasks() {
-    for task in activeTasks.values { task.cancel() }
-    activeTasks.removeAll()
   }
 
   private func isCurrent(_ expected: AccountRef, _ token: UUID) -> Bool {

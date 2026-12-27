@@ -77,13 +77,11 @@ struct TimelinePostView: View {
   var mediaSize: MediaSize { display.mediaSize }
   var pageBackground: Color? { display.pageBackground }
   var density: ReadingDensity { display.density }
-  var interactions: PostInteractionsModel? { actions.interactions }
   var editHistoryAvailable: Bool { actions.editHistoryAvailable }
   var postInteractionDirectories: Set<PostInteractionDirectory> { actions.interactionDirectories }
   var mediaSaver: MediaSaver? { services.mediaSaver }
   var nativeActions: PostActionsModel? { actions.native }
   var sensitiveSettings: SensitiveMediaSettingsModel? { services.sensitiveMediaSettings }
-  var interactionsPollVoting: PollVotingModel? { actions.pollVoting }
   var deletePost: DeletePostAction? { actions.deletePost }
   var deletion: PostDeletionModel? { actions.deletion }
   var mediaLayout: MediaLayoutModel? { services.mediaLayout }
@@ -172,7 +170,6 @@ struct TimelinePostView: View {
       PostStage {
         if section == .articleTail {
           PostStage { postTailContent(translationSnapshot) }
-            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
           VStack(alignment: .leading, spacing: ReadingLayout(density).componentSpacing) {
             if pinned {
@@ -680,15 +677,13 @@ struct TimelinePostView: View {
     guard available else { return .unavailable }
     return text?.characters.isEmpty == false ? .text : .none
   }
-  static let fallbackWidth: CGFloat = PostRowMetrics.fallbackContentWidth
   /// A long-press preview is never wider than a large phone's column.
   static let contextPreviewMaximumWidth: CGFloat = 440
   static let quoteAvatar: CGFloat = PostQuoteGeometry.avatar
   static let quoteThumbnail: CGFloat = PostQuoteGeometry.thumbnail
-  static let quoteMediaHeight: CGFloat = PostQuoteGeometry.mediaHeight
   /// Computes the content column width from the collection container width, matching
   /// `TimelineRowView` padding, reading-width cap, and the optional avatar gutter.
-  /// Falls back to `fallbackWidth` in previews or standalone views without a container width.
+  /// Falls back to `PostRowMetrics.fallbackContentWidth` in previews or standalone views without a container width.
   static func estimatedContentWidth(
     containerWidth: CGFloat?, hasAvatarColumn: Bool, density: ReadingDensity,
     previewOnly: Bool = false

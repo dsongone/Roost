@@ -95,7 +95,6 @@ public struct ReviewedPhotoMetadataCatalog: Sendable {
 public struct LivePhotoMetadata: PhotoMetadataWriting {
   private let sender: LiveRequestSender
   private let catalog: ReviewedPhotoMetadataCatalog?
-  private let challenges: ChallengeCoordinator
 
   public init(
     context: LiveRequestContext,
@@ -103,7 +102,6 @@ public struct LivePhotoMetadata: PhotoMetadataWriting {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   public func setAltText(_ text: String, mediaID: String, owner: AccountRef) async throws {
@@ -151,7 +149,6 @@ public struct LivePhotoMetadata: PhotoMetadataWriting {
     guard !mediaID.isEmpty,
       normalized != nil || !warning.isEmpty,
       altText == nil || (normalized != nil && PhotoAltText.remaining(altText ?? "") >= 0),
-      warning.count <= MediaSensitiveWarning.allCases.count,
       let catalog, let browser = await sender.service.browserProfile(for: owner),
       let profile = catalog.profile(browser: browser),
       sender.permits(

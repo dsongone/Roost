@@ -15,6 +15,7 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
     case textTooLong
     case invalidNonPlainIntent
     case invalidRemoteGif
+    case unsupportedRemoteGifWarning
     case unsupportedLocalGifShape
     case unsupportedVideoShape
     case unsupportedCreationOptions
@@ -66,7 +67,6 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
     if !mediaPolicy.permits(attachments, target: target) { issues.insert(.disallowedMediaPolicy) }
     if isMixedMedia {
       if poll != nil { issues.insert(.mixedMediaWithPoll) }
-      if !hasVideoUploader { issues.insert(.videoUploaderUnavailable) }
     }
     if isCommunityDraft, trimmedEmpty { issues.insert(.communityRequiresText) }
     if remainingCharacters < 0 { issues.insert(.textTooLong) }
@@ -80,6 +80,9 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
     if attachments.contains(where: { PhotoAltText.remaining($0.altText) < 0 }) {
       issues.insert(.altTextTooLong)
     }
+    if attachments.contains(where: { $0.isRemote && !$0.sensitiveWarnings.isEmpty }) {
+      issues.insert(.unsupportedRemoteGifWarning)
+    }
     if hasUnsupportedMediaIntents || creationIntent != .plain {
       if isMixedMedia || poll != nil || !options.isDefault || isThreadItem || target != .newPost
         || videoSource?.post.postID.isEmpty == true
@@ -87,8 +90,13 @@ public nonisolated struct PublicationPlan: Sendable, Equatable {
         issues.insert(.invalidNonPlainIntent)
       }
       if creationIntent == .remoteGif {
-        // The description is optional, as X's own picker leaves it.
-        let validRemoteGif = attachments.count == 1 && attachments[0].remoteGif != nil
+        // Remote GIF metadata and CreateTweet evidence both require a non-empty description
+        // and cannot carry sensitive warnings.
+        let validRemoteGif =
+          attachments.count == 1
+          && attachments[0].remoteGif != nil
+          && PhotoAltText.normalized(attachments[0].altText) != nil
+          && attachments[0].sensitiveWarnings.isEmpty
         if !validRemoteGif { issues.insert(.invalidRemoteGif) }
       }
     }

@@ -25,8 +25,6 @@ enum ExploreRequestValidation {
       }
     } else if operation == "TrendFeedback" {
       guard Set(values.keys) == ["feedback_type", "feedback_metadata", "undo"],
-        values["feedback_type"] == .string("SeeFewer"),
-        ["false", "true"].contains(values["undo"]?.stringValue ?? ""),
         let metadata = values["feedback_metadata"]?.stringValue, !metadata.isEmpty,
         metadata.utf8.count <= 16_384,
         !metadata.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })

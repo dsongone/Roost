@@ -86,11 +86,16 @@ package final class RoostCacheDatabase: Sendable {
     try db.write { conn in try conn.execute(sql: sql) }
   }
 
-  /// Runs a raw SQL statement against an arbitrary SQLite file (cross-platform test helper).
-  package static func executeSQLFile(at url: URL, _ sql: String) throws {
-    let queue = try DatabaseQueue(path: url.path)
-    defer { try? queue.close() }
-    try queue.write { conn in try conn.execute(sql: sql) }
+  /// Queries a single integer scalar from the cache DB under `root` (internal test helper).
+  static func fetchInt(root: URL, sql: String) throws -> Int? {
+    guard let db = try existing(root: root) else { return nil }
+    return try db.read { conn in try Int.fetchOne(conn, sql: sql) }
+  }
+
+  /// Queries a single floating-point scalar from the cache DB under `root` (internal test helper).
+  static func fetchDouble(root: URL, sql: String) throws -> Double? {
+    guard let db = try existing(root: root) else { return nil }
+    return try db.read { conn in try Double.fetchOne(conn, sql: sql) }
   }
 
   private var isOpen: Bool {
@@ -209,10 +214,10 @@ package final class RoostCacheDatabase: Sendable {
   }
 
   /// Step 2 of the reentrant cross-database account removal protocol.
-  /// Opens the cache database directly by path (independent of registered cleaners), records the
-  /// temporary removal fence for `account`, deletes all rows belonging to `account` in one
-  /// `synchronous = FULL` transaction, and truncates the WAL. If the cache database is corrupt,
-  /// removes the entire file group and treats the step as complete.
+  /// Revokes in-process media admission immediately, opens (or creates) the cache database by
+  /// path so `account_fence` blocks late writers even when no cache DB existed yet, deletes all
+  /// rows belonging to `account` in one `synchronous = FULL` transaction, and truncates the WAL.
+  /// If the cache database is corrupt, rebuilds it cleanly and still records `account_fence`.
   package static func removeAccount(
     root: URL, account: AccountID, retiredGeneration: UInt64
   ) throws {
@@ -220,8 +225,9 @@ package final class RoostCacheDatabase: Sendable {
     let dbURL = standardized.appendingPathComponent(fileName, isDirectory: false)
     let accountKey = account.storageKey
     let mediaNS = mediaNamespace(.account(account))
-    do {
-      guard let db = try existing(root: standardized) else { return }
+    MediaIndexActor.shared(root: standardized).prepareRemoval(
+      account, generation: retiredGeneration)
+    let recordFenceAndPurge: (RoostCacheDatabase) throws -> Void = { db in
       try db.writeDurable { conn in
         try conn.execute(
           sql: """
@@ -246,9 +252,15 @@ package final class RoostCacheDatabase: Sendable {
       }
       db.incrementalVacuum()
       try db.checkpointTruncate()
+    }
+    do {
+      let db = try shared(root: standardized)
+      try recordFenceAndPurge(db)
     } catch  where isCorruptionError(error) {
       close(root: standardized)
       try removeDatabaseFiles(databaseURL: dbURL)
+      let fresh = try shared(root: standardized)
+      try recordFenceAndPurge(fresh)
     }
   }
 
@@ -256,7 +268,9 @@ package final class RoostCacheDatabase: Sendable {
   /// (or when a user re-logs in), preventing a same-ID returning session starting at generation 1
   /// from being blocked.
   package static func clearAccountFence(root: URL, account: AccountID) throws {
-    guard let db = try existing(root: root) else { return }
+    let standardized = root.standardizedFileURL
+    MediaIndexActor.shared(root: standardized).clearRemovalFence(account)
+    guard let db = try existing(root: standardized) else { return }
     try db.write { conn in
       try conn.execute(
         sql: "DELETE FROM account_fence WHERE account_key = ?",
@@ -589,7 +603,6 @@ package final class RoostCacheDatabase: Sendable {
           meta_payload BLOB,
           PRIMARY KEY (account_key, query_digest)
         );
-        CREATE INDEX IF NOT EXISTS idx_timeline_page_accessed ON timeline_page (accessed_at);
         CREATE INDEX IF NOT EXISTS idx_timeline_page_body ON timeline_page (account_key, body_digest);
 
         CREATE TABLE IF NOT EXISTS timeline_page_entity (

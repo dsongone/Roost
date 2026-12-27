@@ -7,7 +7,6 @@
   import UIKit
 
   @MainActor protocol GalleryPagingHandoffTarget: AnyObject {
-    var pageViewportWidth: CGFloat { get }
     func updateEdgeHandoff(deltaX: CGFloat)
     func finishEdgeHandoff(deltaX: CGFloat, velocityX: CGFloat, animated: Bool)
     func cancelEdgeHandoff(animated: Bool)
@@ -42,9 +41,10 @@
     var onSelectionChanged: ((MediaIdentity) -> Void)?
 
     private var collection: [Media] = []
+    private var allowedIDs: Set<MediaIdentity> = []
     private var selectedID: MediaIdentity?
     private var reduceMotion = false
-    private var pages: [MediaIdentity: UIHostingController<PageContent>] = [:]
+    private(set) var pages: [MediaIdentity: UIHostingController<PageContent>] = [:]
     private var lastLaidOutSize: CGSize = .zero
     private var isProgrammaticScroll = false
 
@@ -82,14 +82,18 @@
     func update(
       collection: [Media],
       selectedID: MediaIdentity,
+      allowedIDs: Set<MediaIdentity>? = nil,
       isScrollEnabled: Bool,
       reduceMotion: Bool,
       makePage: (Media) -> PageContent
     ) {
       let collectionChanged = self.collection.map(\.id) != collection.map(\.id)
       let selectionChanged = self.selectedID != selectedID
+      let resolvedAllowed = allowedIDs ?? Set(collection.map(\.id))
+      let previousAllowed = self.allowedIDs
       self.collection = collection
       self.selectedID = selectedID
+      self.allowedIDs = resolvedAllowed
       self.reduceMotion = reduceMotion
       pagingScrollView.isScrollEnabled = isScrollEnabled
 
@@ -101,11 +105,20 @@
         pages.removeValue(forKey: id)
       }
 
+      var replacedPage = false
       for media in collection {
+        let isAllowed = resolvedAllowed.contains(media.id)
+        let revoked = previousAllowed.contains(media.id) && !isAllowed
         let rootView = makePage(media)
-        if let existing = pages[media.id] {
+        if let existing = pages[media.id], !revoked {
           existing.rootView = rootView
         } else {
+          if let existing = pages.removeValue(forKey: media.id) {
+            existing.willMove(toParent: nil)
+            existing.view.removeFromSuperview()
+            existing.removeFromParent()
+            replacedPage = true
+          }
           let controller = UIHostingController(rootView: rootView)
           controller.view.backgroundColor = .clear
           controller.view.clipsToBounds = true
@@ -117,7 +130,7 @@
       }
 
       if view.bounds.width > 0, view.bounds.height > 0 {
-        if collectionChanged || lastLaidOutSize != view.bounds.size {
+        if collectionChanged || replacedPage || lastLaidOutSize != view.bounds.size {
           lastLaidOutSize = view.bounds.size
           layoutPages(in: view.bounds)
         }
@@ -127,10 +140,6 @@
           snapToSelected(animated: false)
         }
       }
-    }
-
-    var pageViewportWidth: CGFloat {
-      view.bounds.width
     }
 
     func updateEdgeHandoff(deltaX: CGFloat) {
@@ -283,6 +292,7 @@
   @MainActor struct GalleryPagingView<PageContent: View>: UIViewControllerRepresentable {
     let collection: [Media]
     @Binding var selectedID: MediaIdentity
+    let allowedIDs: Set<MediaIdentity>
     let isScrollEnabled: Bool
     let reduceMotion: Bool
     let page: (Media) -> PageContent
@@ -302,6 +312,7 @@
       controller.update(
         collection: collection,
         selectedID: selectedID,
+        allowedIDs: allowedIDs,
         isScrollEnabled: isScrollEnabled,
         reduceMotion: reduceMotion
       ) { media in
@@ -323,6 +334,7 @@
       controller.update(
         collection: collection,
         selectedID: selectedID,
+        allowedIDs: allowedIDs,
         isScrollEnabled: isScrollEnabled,
         reduceMotion: reduceMotion
       ) { media in

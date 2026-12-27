@@ -228,8 +228,6 @@ nonisolated enum ListBannerEditorWork {
   @ObservationIgnored private var cleanupSequence: UInt64 = 0
   @ObservationIgnored private var closeTask: Task<Void, Never>?
 
-  init() {}
-
   var crop: MediaPhotoCrop? {
     guard let source else { return nil }
     return MediaPhotoCrop(
@@ -348,7 +346,6 @@ nonisolated enum ListBannerEditorWork {
     isClosed = true
     generation &+= 1
     preparing = false
-    currentWork?.cancel()
     currentWork = nil
     let pendingWork = Array(activeWork.values)
     for task in pendingWork { task.cancel() }
@@ -567,7 +564,6 @@ nonisolated enum ListBannerEditorWork {
             }.disabled(busy)
           }
         }
-        // An editor's status sits in a bar over the bottom edge, as the profile editor's does.
         .pageStatusBars(edge: .bottom) {
           VStack(alignment: .leading, spacing: ReadingStyle.columnSpacing) {
             if session.preparing { StatusRow(working: Text("Preparing edited media…")) }

@@ -536,7 +536,7 @@ public struct TranslationSkipLanguages: Sendable, Equatable, Hashable {
     return base.map { codes.contains($0) } == true
   }
 
-  /// Canonicalizes a language tag (e.g., `"zh-Hans-CN"` -> `"zh-hans"`, `"EN"` -> `"en"`,
+  /// Canonicalizes a language tag (e.g., `"zh-Hans-CN"` -> `"zh-hans-cn"`, `"EN"` -> `"en"`,
   /// `"in"` -> `"id"`, `"iw"` -> `"he"`), returning nil for invalid tags or X's non-language
   /// sentinel codes.
   public static func normalizeCode(_ raw: String?) -> String? {

@@ -58,11 +58,6 @@ public actor ChallengeCoordinator {
     let standardPort = components.port == nil || components.port == 443
     if standardPort, ["api.x.com", "upload.x.com"].contains(normalizedHost) {
       components.host = "x.com"
-      components.path = "/"
-      components.query = nil
-      components.fragment = nil
-      guard let page = components.url else { throw .invalidTarget }
-      return page
     }
     let accountCheckpoint =
       normalizedHost == "x.com"
@@ -101,10 +96,6 @@ public actor ChallengeCoordinator {
       Task { await self?.removeSubscriber(id) }
     }
     return pair.stream
-  }
-
-  func waiterCount(for account: AccountID) -> Int {
-    pending[account]?.reduce(0) { $0 + $1.waiters.count } ?? 0
   }
 
   public func complete(_ id: UUID) { finish(id, .completed) }

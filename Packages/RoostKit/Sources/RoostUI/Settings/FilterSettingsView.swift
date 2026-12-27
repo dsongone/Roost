@@ -46,7 +46,6 @@ struct FilterSettingsView: View {
         rulesSection
         bundlesSection
       }
-      // The page's own state, last.
       if filters.state == .ready
         && (!filters.unreadableSources.isEmpty || !filters.storedRejections.isEmpty)
         || filters.saveFailed
@@ -262,6 +261,9 @@ struct FilterSettingsView: View {
             Button("Remove rule list", systemImage: "trash", role: .destructive) {
               removingRuleLists = [bundle.manifest.source.id]
             }
+            .disabled(
+              filters.saving || filters.owner != owner
+                || filters.removingListIDs.contains(bundle.manifest.source.id))
           }
       }.onDelete { indices in
         removingRuleLists = Set(indices.map { filters.bundles[$0].manifest.source.id })
@@ -378,8 +380,6 @@ private struct FilterRuleEditor: View {
           }
         } footer: {
           if kind == .pattern {
-            // What it is and an example first; the supported syntax after. The example is
-            // checked in FilterRuleTests.
             Text(
               "A pattern is a regular expression, for matching more than one spelling. For example, colou?r matches “color” and “colour”. Supported: ., ^, $, [ranges], \\d \\w \\s, groups, | and repeats."
             )

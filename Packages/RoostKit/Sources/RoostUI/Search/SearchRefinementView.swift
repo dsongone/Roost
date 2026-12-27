@@ -121,7 +121,6 @@ struct SearchRefinementView: View {
             "Minimum reposts", text: $draft.minimumReposts, id: "search-minimum-reposts",
             prompt: "e.g. 10", numeric: true)
         }
-        // Each date is one row: its name, then the compact date once it is on, then its switch.
         Section("Dates") {
           dateRow(
             "From date",
@@ -225,7 +224,6 @@ struct SearchRefinementView: View {
       if isOn.wrappedValue {
         picker().labelsHidden().datePickerStyle(.compact).transition(.opacity)
       }
-      // The date comes in beside the switch as it turns on.
       Toggle(title, isOn: isOn.animation(ReadingStyle.motion(reduced: reduceMotion)))
         .labelsHidden()
     }

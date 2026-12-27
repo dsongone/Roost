@@ -173,7 +173,6 @@ public enum VideoUploadPreparation {
     if let edit {
       try MediaEditSource.validate(
         edit, file: source, mediaType: "video/mp4", maximumBytes: policy.maximumSourceBytes)
-      guard case .videoTrim = edit.operation else { throw MediaEditError.invalidSelection }
     }
     guard FileManager.default.isReadableFile(atPath: source.path) else {
       throw VideoPreparationError.unreadableSource

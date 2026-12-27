@@ -70,7 +70,8 @@ public struct LiveTypeaheadSearch: TypeaheadSearching {
     guard let query = context.query(for: text),
       let browser = await sender.service.browserProfile(for: owner),
       let profile = catalog?.profile(browser: browser),
-      sender.permits(profile.endpoint, bearer: profile.bearer)
+      sender.permits(
+        profile.endpoint, bearer: profile.bearer, transactionIDs: profile.transactionIDs)
     else { throw TypeaheadSearchError.unavailable }
     let parameters = context.parameters
     var items = profile.fixedQuery
@@ -108,6 +109,7 @@ public struct GifRequestProfile: Sendable {
   public let endpoint: PipelineEndpoint
   public let payload: GraphQLPayload
   public let requestHeaders: [String: String]
+  public let transactionIDs: Bool
 }
 
 public protocol GifRequestCatalog: Sendable {
@@ -147,7 +149,8 @@ public struct ReviewedGifCatalog: GifRequestCatalog {
       challenge: .cloudflare)
     return GifRequestProfile(
       endpoint: endpoint, payload: try GraphQLPayload(variables: record.variables()),
-      requestHeaders: contentType.map { ["Content-Type": $0] } ?? [:])
+      requestHeaders: contentType.map { ["Content-Type": $0] } ?? [:],
+      transactionIDs: record.transactionID == .required)
   }
 }
 
@@ -163,11 +166,13 @@ public struct LiveGifSearch: GifSearching {
   public func category(_ category: GifCategory, owner: AccountRef) async throws -> GifPage {
     guard let browser = await sender.service.browserProfile(for: owner),
       let profile = catalog?.category(browser: browser),
-      sender.permits(profile.endpoint, bearer: .webClient)
+      sender.permits(
+        profile.endpoint, bearer: .webClient, transactionIDs: profile.transactionIDs)
     else { throw TypeaheadSearchError.unavailable }
     let endpoint = profile.endpoint
     return try await sender.send(
-      endpoint, bearer: .webClient, owner: owner, browser: browser,
+      endpoint, bearer: .webClient, transactionIDs: profile.transactionIDs,
+      owner: owner, browser: browser,
       challengePolicy: .recoverAndReplay,
       record: { failure, status in
         self.report(endpoint, kind: "category", failure: failure, status: status, page: nil)
@@ -190,7 +195,8 @@ public struct LiveGifSearch: GifSearching {
       cursor.map({ !$0.isEmpty && $0.utf8.count <= 128 }) ?? true,
       let browser = await sender.service.browserProfile(for: owner),
       let profile = catalog?.search(browser: browser),
-      sender.permits(profile.endpoint, bearer: .webClient)
+      sender.permits(
+        profile.endpoint, bearer: .webClient, transactionIDs: profile.transactionIDs)
     else { throw TypeaheadSearchError.unavailable }
     var items: [String: JSONValue] = ["query": .string(trimmed)]
     if let cursor { items["cursor"] = .string(cursor) }
@@ -200,7 +206,8 @@ public struct LiveGifSearch: GifSearching {
     guard let variables = merged else { throw TypeaheadSearchError.unavailable }
     let body = try GraphQLPayload(variables: variables, features: profile.payload.features)
     return try await sender.send(
-      endpoint, bearer: .webClient, owner: owner, browser: browser,
+      endpoint, bearer: .webClient, transactionIDs: profile.transactionIDs,
+      owner: owner, browser: browser,
       challengePolicy: .recoverAndReplay,
       record: { failure, status in
         self.report(endpoint, kind: "search", failure: failure, status: status, page: nil)

@@ -64,12 +64,11 @@ public enum ComposerText {
       let caret = String.Index(
         text.utf16.index(text.utf16.startIndex, offsetBy: selection.start), within: text)
     else { return nil }
-    // Scan back over whole Characters so a letter outside the BMP stays in the topic.
     var start = caret
     var count = 0
     while start > text.startIndex {
       let previous = text.index(before: start)
-      guard isHashtag(text[previous..<start]) else { break }
+      guard isHashtag(text[previous]) else { break }
       start = previous
       count += 1
       guard count <= 60 else { return nil }
@@ -79,12 +78,12 @@ public enum ComposerText {
     guard text[hash] == "#" else { return nil }
     if hash > text.startIndex {
       let earlier = text.index(before: hash)
-      guard !isHashtag(text[earlier..<hash]) else { return nil }
+      guard !isHashtag(text[earlier]) else { return nil }
     }
     var end = caret
     while end < text.endIndex {
       let next = text.index(after: end)
-      guard isHashtag(text[end..<next]) else { break }
+      guard isHashtag(text[end]) else { break }
       end = next
       count += 1
       guard count <= 60 else { return nil }
@@ -120,8 +119,7 @@ public enum ComposerText {
 
   /// One Character is a topic character when every scalar in it is a letter, a digit or `_`;
   /// a composed or astral Character is never split.
-  private static func isHashtag(_ character: Substring) -> Bool {
-    guard !character.isEmpty else { return false }
+  private static func isHashtag(_ character: Character) -> Bool {
     return character.unicodeScalars.allSatisfy {
       CharacterSet.alphanumerics.contains($0) || $0 == "_"
     }

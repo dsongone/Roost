@@ -287,7 +287,6 @@
       isUserInteractionEnabled = onTapAuthor != nil || translation?.action != nil
       setNeedsLayout()
     }
-    var translationControlView: UIView { translationControl }
 
     /// The translation control's target reaches above and below the line.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

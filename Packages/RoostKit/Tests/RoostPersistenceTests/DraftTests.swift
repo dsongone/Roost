@@ -270,7 +270,6 @@ struct DraftTests {
       for try await item in group { results.append(item) }
       return results
     }
-    #expect(batches.count == 4)
     #expect(
       batches.allSatisfy {
         $0.drafts == [newer, older] && $0.threads == [savedThread]

@@ -27,8 +27,6 @@ nonisolated struct PostTextStyleRun: Hashable, Sendable {
 /// Clickable link hit region in layout coordinates (top-left origin, points).
 nonisolated struct PostTextLinkTarget: Equatable, Sendable {
   let url: URL
-  let utf16Location: Int
-  let utf16Length: Int
   let rects: [CGRect]
   let displayText: String
 }
@@ -188,25 +186,15 @@ nonisolated enum PostTextAttributedStringBuilder {
       ])
     let utf16Count = (plainText as NSString).length
     let paragraphs = ParagraphDirection.paragraphs(in: plainText)
-    if paragraphs.isEmpty, utf16Count > 0 {
-      let style = makeParagraphStyle(
-        lineHeight: lineHeight, lineSpacing: lineSpacing, rightToLeft: defaultRightToLeft)
-      attributed.addAttribute(
-        .paragraphStyle, value: style, range: NSRange(location: 0, length: utf16Count))
-    } else {
-      let ltrStyle = makeParagraphStyle(
-        lineHeight: lineHeight, lineSpacing: lineSpacing, rightToLeft: false)
-      let rtlStyle = makeParagraphStyle(
-        lineHeight: lineHeight, lineSpacing: lineSpacing, rightToLeft: true)
-      for span in paragraphs {
-        let range = NSRange(location: span.utf16Range.start, length: span.utf16Range.length)
-        guard range.location >= 0, range.upperBound <= utf16Count, range.length > 0 else {
-          continue
-        }
-        let isRTL =
-          span.direction == .rightToLeft || (span.direction == .natural && defaultRightToLeft)
-        attributed.addAttribute(.paragraphStyle, value: isRTL ? rtlStyle : ltrStyle, range: range)
-      }
+    let ltrStyle = makeParagraphStyle(
+      lineHeight: lineHeight, lineSpacing: lineSpacing, rightToLeft: false)
+    let rtlStyle = makeParagraphStyle(
+      lineHeight: lineHeight, lineSpacing: lineSpacing, rightToLeft: true)
+    for span in paragraphs {
+      let range = NSRange(location: span.utf16Range.start, length: span.utf16Range.length)
+      let isRTL =
+        span.direction == .rightToLeft || (span.direction == .natural && defaultRightToLeft)
+      attributed.addAttribute(.paragraphStyle, value: isRTL ? rtlStyle : ltrStyle, range: range)
     }
 
     for run in runs {
@@ -256,7 +244,6 @@ nonisolated enum PostTextAttributedStringBuilder {
   let lineSpacing: CGFloat
   let plainText: String
   let lines: [PostTextLineMetrics]
-  let totalLaidOutLines: Int
   let isTruncated: Bool
   let height: CGFloat
   let tailPlacement: PostTextTailPlacement?
@@ -325,7 +312,6 @@ nonisolated enum PostTextAttributedStringBuilder {
 
     guard !key.plainText.isEmpty else {
       self.lines = []
-      self.totalLaidOutLines = 0
       self.isTruncated = false
       self.height = 0
       self.tailPlacement = nil
@@ -397,7 +383,6 @@ nonisolated enum PostTextAttributedStringBuilder {
     }
 
     self.lines = builtLines
-    self.totalLaidOutLines = totalLaidOut
     self.isTruncated = truncated
 
     if let last = builtLines.last {
@@ -707,8 +692,6 @@ nonisolated enum PostTextAttributedStringBuilder {
       targets.append(
         PostTextLinkTarget(
           url: url,
-          utf16Location: rawRange.location,
-          utf16Length: rawRange.length,
           rects: rects,
           displayText: displayText))
     }

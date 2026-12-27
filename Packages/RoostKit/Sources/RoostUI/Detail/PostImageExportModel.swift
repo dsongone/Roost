@@ -104,12 +104,8 @@ import SwiftUI
         self.artifact = PostImageArtifact(image: image, png: bytes)
         self.assetsNeedReload = assets.needsReload
         self.recordExportEvent(snapshot, event: "generated", artifact: self.artifact)
-        self.preparing = false
-        self.work = nil
       } catch {
         guard let self, self.generation == token else { return }
-        self.preparing = false
-        self.work = nil
         if !(error is CancellationError) {
           self.failure =
             (error as? PostVisibilityReadError).map { PostImageExportFailure(visibility: $0) }

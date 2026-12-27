@@ -571,4 +571,132 @@ struct TimelineCacheTests {
     disabled.insert(1, for: "key")
     #expect(disabled.count == 0)
   }
+
+  @Test func equalLengthCorruptAndModifiedPagesAreRejectedAndRecoverOnRewrite() async throws {
+    let root = root()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let seed = try await archive(text: "entry-alpha")
+    let cache = try TimelineFileCache(root: root, policy: policy)
+    try await cache.write(
+      seed, ticket: cache.prepareWrite(query: query, owner: owner), now: instant)
+    let pagePath = try await cache.location(query)
+    let originalBytes = try Data(contentsOf: pagePath)
+    #expect(!originalBytes.isEmpty)
+    await cache.close()
+
+    // 1. Equal-length invalid JSON bytes: cold read misses as .corrupt and deletes the bad file.
+    try Data(repeating: 0x21, count: originalBytes.count).write(to: pagePath)
+    let afterCorrupt = try TimelineFileCache(root: root, policy: policy)
+    if case .miss(let reason) = try await afterCorrupt.read(
+      query: query, owner: owner, now: instant)
+    {
+      #expect(reason == .corrupt)
+    } else {
+      Issue.record("Expected .corrupt miss for equal-length invalid page bytes")
+    }
+    #expect(!FileManager.default.fileExists(atPath: pagePath.path))
+    try await afterCorrupt.write(
+      seed, ticket: afterCorrupt.prepareWrite(query: query, owner: owner), now: instant)
+    await afterCorrupt.close()
+    let recovered0 = try TimelineFileCache(root: root, policy: policy)
+    #expect(try hit(await recovered0.read(query: query, owner: owner, now: instant)) == seed)
+    await recovered0.close()
+
+    // 2. Equal-length invalid JSON bytes WITHOUT prior cold read: identical-digest rewrite must
+    //    detect byte mismatch, atomically replace the corrupt file, and survive cold reopen.
+    try Data(repeating: 0x23, count: originalBytes.count).write(to: pagePath)
+    let directRewrite = try TimelineFileCache(root: root, policy: policy)
+    try await directRewrite.write(
+      seed, ticket: directRewrite.prepareWrite(query: query, owner: owner), now: instant)
+    await directRewrite.close()
+    let recovered1 = try TimelineFileCache(root: root, policy: policy)
+    #expect(try hit(await recovered1.read(query: query, owner: owner, now: instant)) == seed)
+    await recovered1.close()
+
+    // 3. Equal-length VALID JSON modification (same length, valid schema, wrong SHA-256):
+    //    cold read must reject as .corrupt, and direct identical-archive rewrite must restore it.
+    let originalText = try #require(String(data: originalBytes, encoding: .utf8))
+    let tamperedText = originalText.replacingOccurrences(of: "entry-alpha", with: "entry-omega")
+    let tamperedBytes = Data(tamperedText.utf8)
+    #expect(tamperedBytes.count == originalBytes.count)
+    #expect(tamperedBytes != originalBytes)
+    try tamperedBytes.write(to: pagePath)
+    let afterTamper = try TimelineFileCache(root: root, policy: policy)
+    if case .miss(let reason) = try await afterTamper.read(
+      query: query, owner: owner, now: instant)
+    {
+      #expect(reason == .corrupt)
+    } else {
+      Issue.record("Expected .corrupt miss for equal-length tampered JSON")
+    }
+    try await afterTamper.write(
+      seed, ticket: afterTamper.prepareWrite(query: query, owner: owner), now: instant)
+    await afterTamper.close()
+    // Tamper again without a prior cold read and rewrite directly.
+    try tamperedBytes.write(to: pagePath)
+    let directTamperFix = try TimelineFileCache(root: root, policy: policy)
+    try await directTamperFix.write(
+      seed, ticket: directTamperFix.prepareWrite(query: query, owner: owner), now: instant)
+    await directTamperFix.close()
+    let recovered2 = try TimelineFileCache(root: root, policy: policy)
+    #expect(try hit(await recovered2.read(query: query, owner: owner, now: instant)) == seed)
+    await recovered2.close()
+
+    // 4. Lossless reuse: rewriting identical archive when on-disk bytes already match does not
+    //    invoke staging writer and stays readable on cold reopen.
+    let reuseCache = try TimelineFileCache(
+      root: root, policy: policy,
+      writer: AtomicCacheFile { _, _ in throw TestFailure.halfWrite })
+    try await reuseCache.write(
+      seed, ticket: reuseCache.prepareWrite(query: query, owner: owner), now: instant)
+    await reuseCache.close()
+    let recovered3 = try TimelineFileCache(root: root, policy: policy)
+    #expect(try hit(await recovered3.read(query: query, owner: owner, now: instant)) == seed)
+    await recovered3.close()
+
+    // 5. Symlink path constraint: equal-length symlink target is rejected without touching target.
+    let external = root.appendingPathComponent("external-equal-size")
+    try originalBytes.write(to: external)
+    try FileManager.default.removeItem(at: pagePath)
+    try FileManager.default.createSymbolicLink(at: pagePath, withDestinationURL: external)
+    let symlinkCache = try TimelineFileCache(root: root, policy: policy)
+    await #expect(throws: TimelineCacheError.unsafePath) {
+      try await symlinkCache.write(
+        seed, ticket: symlinkCache.prepareWrite(query: query, owner: owner), now: instant)
+    }
+    #expect(try Data(contentsOf: external) == originalBytes)
+    await symlinkCache.close()
+  }
+
+  @Test func updateViewportSkipsAccessedIndexAndAccessedAtMutation() async throws {
+    let root = root()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let seed = try await archive(text: "entry-viewport")
+    let cache = try TimelineFileCache(root: root, policy: policy)
+    try await cache.write(
+      seed, ticket: cache.prepareWrite(query: query, owner: owner), now: instant)
+    let indexCount = try RoostCacheDatabase.fetchInt(
+      root: root,
+      sql: """
+        SELECT COUNT(*) FROM sqlite_master
+        WHERE type = 'index' AND name = 'idx_timeline_page_accessed'
+        """)
+    #expect(indexCount == 0)
+    let initialAccessed = try #require(
+      try RoostCacheDatabase.fetchDouble(
+        root: root, sql: "SELECT accessed_at FROM timeline_page LIMIT 1")
+    )
+    let updatedAnchor = ViewportAnchor(entryID: "entry-viewport", offset: 48)
+    try await cache.updateViewport(updatedAnchor, query: query, owner: owner)
+    let afterAccessed = try #require(
+      try RoostCacheDatabase.fetchDouble(
+        root: root, sql: "SELECT accessed_at FROM timeline_page LIMIT 1")
+    )
+    #expect(afterAccessed == initialAccessed)
+    await cache.close()
+    let reopened = try TimelineFileCache(root: root, policy: policy)
+    let restored = try hit(await reopened.read(query: query, owner: owner, now: instant))
+    #expect(restored.viewport == updatedAnchor)
+    await reopened.close()
+  }
 }

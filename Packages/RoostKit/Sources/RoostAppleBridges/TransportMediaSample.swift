@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import RoostMedia
 
 nonisolated struct TransportMediaSample {
   let data: Data

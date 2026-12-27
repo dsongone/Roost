@@ -161,9 +161,6 @@ private nonisolated struct HLSDownloadWorker {
       try append(initialization, file: file, to: output)
     }
     for segment in segments {
-      guard segment.initialization == first.initialization else {
-        throw HLSFailure.unsupportedLayout
-      }
       let file = try await fetch(segment.resource.url)
       try append(segment.resource, file: file, to: output)
     }

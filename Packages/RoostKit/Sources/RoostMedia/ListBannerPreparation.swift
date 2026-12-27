@@ -2,7 +2,6 @@ import CoreGraphics
 public import Foundation
 import ImageIO
 public import RoostDomain
-import UniformTypeIdentifiers
 
 /// Local policy: metadata-free, static 3:1 PNG, at most 1200 by 400. The source stays unchanged.
 public enum ListBannerPreparation {
@@ -13,9 +12,6 @@ public enum ListBannerPreparation {
   ) throws -> URL {
     let image = try ProfilePhotoPreparation.pixels(
       file, mediaType: mediaType, source: source, crop: crop, slot: .banner, maximumSide: 1200)
-    guard image.height >= 100, image.width == image.height * 3 else {
-      throw ListBannerError.invalidImage
-    }
     let data: Data
     do {
       data = try ChoiceImageUploadPreparation.encodePNG(

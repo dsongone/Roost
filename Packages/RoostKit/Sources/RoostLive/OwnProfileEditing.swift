@@ -75,6 +75,12 @@ public struct LiveOwnProfileEditor: OwnProfileEditing {
   }
 
   public func read(username: String, owner: AccountRef) async throws -> OwnProfileSnapshot {
+    try await readAndApply(username: username, owner: owner).snapshot
+  }
+
+  private func readAndApply(username: String, owner: AccountRef) async throws
+    -> (snapshot: OwnProfileSnapshot, user: UserRecord)
+  {
     try await sender.service.validateImageAccess(owner)
     guard let browser = await sender.service.browserProfile(for: owner),
       let profile = try ReviewedTimelineCatalog.profile(
@@ -104,8 +110,8 @@ public struct LiveOwnProfileEditor: OwnProfileEditing {
           profile: profile.normalization)
       })
     try await sender.service.validateImageAccess(owner)
-    _ = try await store.applyOwnProfile(snapshot.patch, account: owner)
-    return snapshot
+    let user = try await store.applyOwnProfile(snapshot.patch, account: owner)
+    return (snapshot, user)
   }
 
   public func save(_ fields: OwnProfileFields, baseline: OwnProfileSnapshot) async throws
@@ -185,8 +191,7 @@ public struct LiveOwnProfileEditor: OwnProfileEditing {
 
   public func useCurrent(username: String, owner: AccountRef) async throws -> OwnProfileSnapshot {
     let receipt = try await pending(owner: owner)
-    let fresh = try await read(username: username, owner: owner)
-    let value = try await store.applyOwnProfile(fresh.patch, account: owner)
+    let (fresh, value) = try await readAndApply(username: username, owner: owner)
     try await cache.saveOwnProfile(value, owner: owner)
     if let receipt { try await journal.finish(operation: receipt.operation, owner: owner) }
     return fresh

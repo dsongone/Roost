@@ -1,4 +1,3 @@
-import Foundation
 import RoostDomain
 import RoostIdentity
 import Testing
@@ -39,7 +38,6 @@ struct PostManagementUpdatesTests {
         isLoading: false, isOffline: true, shouldStop: false, lastRefreshStartedAt: nil)
         == .idle)
 
-    // First recheck fires at t=5s.
     #expect(
       tracker.evaluate(
         now: origin + .seconds(5), isVisible: true, isForeground: true, isSatisfied: false,
@@ -111,7 +109,6 @@ struct PostManagementUpdatesTests {
         lastRefreshStartedAt: origin + .seconds(10))
         == .wait(.seconds(9)))
 
-    // Satisfied clears immediately.
     #expect(
       manual.evaluate(
         now: origin + .seconds(12), isVisible: true, isForeground: true, isSatisfied: true,

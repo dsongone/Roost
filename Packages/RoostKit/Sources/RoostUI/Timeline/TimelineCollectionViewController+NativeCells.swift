@@ -291,19 +291,29 @@
       topmostPresenter().present(host, animated: true)
     }
 
+    static func makeMediaDescriptionHost(
+      description: String,
+      isImage: Bool,
+      environment: TimelineHostedEnvironment
+    ) -> UIHostingController<AnyView> {
+      let host = UIHostingController(rootView: AnyView(EmptyView()))
+      let sheet = MediaDescriptionSheetView(description: description, isImage: isImage) {
+        [weak host] in
+        host?.dismiss(animated: true)
+      }
+      .environment(\.readingDisplay, environment.readingDisplay)
+      .tint(environment.tint)
+      host.rootView = AnyView(sheet)
+      return host
+    }
+
     func presentMediaDescription(
       description: String,
       isImage: Bool,
       environment: TimelineHostedEnvironment
     ) {
-      var hostRef: UIHostingController<AnyView>?
-      let sheet = MediaDescriptionSheetView(description: description, isImage: isImage) {
-        hostRef?.dismiss(animated: true)
-      }
-      .environment(\.readingDisplay, environment.readingDisplay)
-      .tint(environment.tint)
-      let host = UIHostingController(rootView: AnyView(sheet))
-      hostRef = host
+      let host = Self.makeMediaDescriptionHost(
+        description: description, isImage: isImage, environment: environment)
       // A description is a few lines; UIKit opens a hosted view at full height unless told.
       presentLightSheet(host)
     }

@@ -3,12 +3,13 @@ internal import GRDB
 package import RoostIdentity
 import Synchronization
 
-enum ReadingDatabaseError: Error, Sendable {
+enum ReadingDatabaseError: Error, Sendable, Equatable {
   case unsafePath
   case checkpointBlocked
   case missingTransactionResult
   case unsupportedSchemaVersion(Int32)
   case migrationCountMismatch
+  case corruptLegacyMigration
 }
 
 /// Process-wide SQLite connection pool (or isolated in-memory queue for tests) owning
@@ -210,12 +211,6 @@ package final class RoostReadingDatabase: Sendable {
 
   /// Step 2 of the reentrant cross-database account removal protocol for the reading database.
   /// Never auto-rebuilds on corruption: throws so `pendingRemoval` is preserved.
-  package static func removeAccount(
-    root: URL, account: AccountID, retiredGeneration: UInt64
-  ) throws {
-    guard let db = try existing(root: root) else { return }
-    try db.removeAccount(account: account, retiredGeneration: retiredGeneration)
-  }
 
   func removeAccount(account: AccountID, retiredGeneration: UInt64) throws {
     let accountKey = account.storageKey
@@ -241,11 +236,6 @@ package final class RoostReadingDatabase: Sendable {
     }
     if deletedAny { incrementalVacuum() }
     try checkpointTruncate()
-  }
-
-  package static func clearAccountFence(root: URL, account: AccountID) throws {
-    guard let db = try existing(root: root) else { return }
-    try db.clearAccountFence(account: account)
   }
 
   func clearAccountFence(account: AccountID) throws {
@@ -401,15 +391,26 @@ package final class RoostReadingDatabase: Sendable {
     var evts: [EvtRow] = []
     var hists: [HistRow] = []
     var pols: [PolRow] = []
+    var seenSeqKeys: Set<String> = []
+    var seenOccKeys: Set<String> = []
+    var seenEvtKeys: Set<String> = []
+    var seenHistKeys: Set<String> = []
+    var seenPolKeys: Set<String> = []
 
     try source.read { conn in
       if tables.contains("ZSEENSEQUENCERECORD") {
         for r in try Row.fetchAll(
           conn, sql: "SELECT ZACCOUNTKEY, ZVALUE, ZLASTCLEANUP FROM ZSEENSEQUENCERECORD")
         {
-          guard let ak: String = r["ZACCOUNTKEY"] else { continue }
+          guard let ak: String = r["ZACCOUNTKEY"], !ak.isEmpty,
+            let val: Int64 = r["ZVALUE"],
+            seenSeqKeys.insert(ak).inserted
+          else { throw ReadingDatabaseError.corruptLegacyMigration }
           let lc: Double? = r["ZLASTCLEANUP"]
-          seqs.append(SeqRow(accountKey: ak, value: r["ZVALUE"] ?? 0, lastCleanup: lc.map(toUnix)))
+          if let lc, !lc.isFinite {
+            throw ReadingDatabaseError.corruptLegacyMigration
+          }
+          seqs.append(SeqRow(accountKey: ak, value: val, lastCleanup: lc.map(toUnix)))
         }
       }
       if tables.contains("ZSEENRECORD") {
@@ -421,10 +422,13 @@ package final class RoostReadingDatabase: Sendable {
             FROM ZSEENRECORD
             """)
         {
-          guard let k: String = r["ZKEY"], let ak: String = r["ZACCOUNTKEY"],
-            let pk: String = r["ZPOSTKEY"], let data: Data = r["ZOCCURRENCEDATA"],
-            let ts: Double = r["ZLASTOBSERVEDAT"]
-          else { continue }
+          guard let k: String = r["ZKEY"], !k.isEmpty,
+            let ak: String = r["ZACCOUNTKEY"], !ak.isEmpty,
+            let pk: String = r["ZPOSTKEY"], !pk.isEmpty,
+            let data: Data = r["ZOCCURRENCEDATA"], !data.isEmpty,
+            let ts: Double = r["ZLASTOBSERVEDAT"], ts.isFinite,
+            seenOccKeys.insert(k).inserted
+          else { throw ReadingDatabaseError.corruptLegacyMigration }
           occs.append(
             OccRow(
               key: k, accountKey: ak, postKey: pk, data: data, lastObservedAt: toUnix(ts),
@@ -439,9 +443,12 @@ package final class RoostReadingDatabase: Sendable {
             FROM ZSEENEVENTRECORD
             """)
         {
-          guard let eid = toUUIDString(r["ZEVENTID"]), let ak: String = r["ZACCOUNTKEY"],
-            let ok: String = r["ZOCCURRENCEKEY"], let ts: Double = r["ZOBSERVEDAT"]
-          else { continue }
+          guard let eid = toUUIDString(r["ZEVENTID"]),
+            let ak: String = r["ZACCOUNTKEY"], !ak.isEmpty,
+            let ok: String = r["ZOCCURRENCEKEY"], !ok.isEmpty,
+            let ts: Double = r["ZOBSERVEDAT"], ts.isFinite,
+            seenEvtKeys.insert(eid).inserted
+          else { throw ReadingDatabaseError.corruptLegacyMigration }
           evts.append(
             EvtRow(
               eventID: eid, accountKey: ak, occurrenceKey: ok, observedAt: toUnix(ts),
@@ -457,9 +464,12 @@ package final class RoostReadingDatabase: Sendable {
             FROM ZREADINGHISTORYRECORD
             """)
         {
-          guard let ak: String = r["ZACCOUNTKEY"], let pk: String = r["ZPOSTKEY"],
-            let id: Data = r["ZIDENTITY"], let ts: Double = r["ZOBSERVEDAT"]
-          else { continue }
+          guard let ak: String = r["ZACCOUNTKEY"], !ak.isEmpty,
+            let pk: String = r["ZPOSTKEY"], !pk.isEmpty,
+            let id: Data = r["ZIDENTITY"], !id.isEmpty,
+            let ts: Double = r["ZOBSERVEDAT"], ts.isFinite,
+            seenHistKeys.insert("\(ak)\0\(pk)").inserted
+          else { throw ReadingDatabaseError.corruptLegacyMigration }
           hists.append(
             HistRow(
               accountKey: ak, postKey: pk, identity: id, content: r["ZCONTENT"],
@@ -474,9 +484,11 @@ package final class RoostReadingDatabase: Sendable {
           sql:
             "SELECT ZACCOUNTKEY, ZRETENTIONDAYS, ZREVISION, ZCHANGEDAT FROM ZREADINGHISTORYPOLICYRECORD"
         ) {
-          guard let ak: String = r["ZACCOUNTKEY"] else { continue }
-          let rev = toUUIDString(r["ZREVISION"]) ?? UUID().uuidString
-          let ts: Double = r["ZCHANGEDAT"] ?? Date.distantPast.timeIntervalSinceReferenceDate
+          guard let ak: String = r["ZACCOUNTKEY"], !ak.isEmpty,
+            let rev = toUUIDString(r["ZREVISION"]),
+            let ts: Double = r["ZCHANGEDAT"], ts.isFinite,
+            seenPolKeys.insert(ak).inserted
+          else { throw ReadingDatabaseError.corruptLegacyMigration }
           pols.append(
             PolRow(
               accountKey: ak, retentionDays: r["ZRETENTIONDAYS"] ?? 90, revision: rev,
@@ -542,6 +554,43 @@ package final class RoostReadingDatabase: Sendable {
             """,
           arguments: [p.accountKey, p.retentionDays, p.revision, p.changedAt])
       }
+      // Verify every migrated source business key landed in the destination table (independent of
+      // pre-existing rows belonging to other accounts).
+      for s in seqs {
+        guard
+          try Int.fetchOne(
+            conn, sql: "SELECT 1 FROM seen_sequence WHERE account_key = ?",
+            arguments: [s.accountKey]) != nil
+        else { throw ReadingDatabaseError.migrationCountMismatch }
+      }
+      for o in occs {
+        guard
+          try Int.fetchOne(
+            conn, sql: "SELECT 1 FROM seen_occurrence WHERE key = ?", arguments: [o.key]) != nil
+        else { throw ReadingDatabaseError.migrationCountMismatch }
+      }
+      for e in evts {
+        guard
+          try Int.fetchOne(
+            conn, sql: "SELECT 1 FROM seen_event WHERE event_id = ?", arguments: [e.eventID])
+            != nil
+        else { throw ReadingDatabaseError.migrationCountMismatch }
+      }
+      for h in hists {
+        guard
+          try Int.fetchOne(
+            conn,
+            sql: "SELECT 1 FROM reading_history WHERE account_key = ? AND post_key = ?",
+            arguments: [h.accountKey, h.postKey]) != nil
+        else { throw ReadingDatabaseError.migrationCountMismatch }
+      }
+      for p in pols {
+        guard
+          try Int.fetchOne(
+            conn, sql: "SELECT 1 FROM reading_history_policy WHERE account_key = ?",
+            arguments: [p.accountKey]) != nil
+        else { throw ReadingDatabaseError.migrationCountMismatch }
+      }
       let cSeq = try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM seen_sequence") ?? 0
       let cOcc = try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM seen_occurrence") ?? 0
       let cEvt = try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM seen_event") ?? 0
@@ -558,6 +607,38 @@ package final class RoostReadingDatabase: Sendable {
           """,
         arguments: [ISO8601DateFormatter().string(from: Date())])
     }
+  }
+
+  /// Internal test helper for standalone SQLite setup/verification via an independent connection.
+  static func executeRawSQL(at databaseURL: URL, _ sql: String, blobArgs: [Data] = []) throws {
+    let queue = try DatabaseQueue(path: databaseURL.path)
+    defer { try? queue.close() }
+    try queue.write { db in
+      if blobArgs.isEmpty {
+        try db.execute(sql: sql)
+      } else {
+        let args: [any DatabaseValueConvertible] = blobArgs.map { $0 }
+        try db.execute(sql: sql, arguments: StatementArguments(args))
+      }
+    }
+  }
+
+  /// Internal test helper for standalone read-only SQLite scalar checks.
+  static func queryInt(at databaseURL: URL, _ sql: String) throws -> Int? {
+    var config = Configuration()
+    config.readonly = true
+    let queue = try DatabaseQueue(path: databaseURL.path, configuration: config)
+    defer { try? queue.close() }
+    return try queue.read { db in try Int.fetchOne(db, sql: sql) }
+  }
+
+  /// Internal test helper for standalone read-only SQLite string list checks.
+  static func queryStrings(at databaseURL: URL, _ sql: String) throws -> [String] {
+    var config = Configuration()
+    config.readonly = true
+    let queue = try DatabaseQueue(path: databaseURL.path, configuration: config)
+    defer { try? queue.close() }
+    return try queue.read { db in try String.fetchAll(db, sql: sql) }
   }
 
   // MARK: - Pool lifecycle
@@ -690,112 +771,4 @@ package final class RoostReadingDatabase: Sendable {
         """)
   }
 
-  // MARK: - Internal helpers for reading persistence tests (including in-memory stores)
-
-  struct RawHistorySnapshot: Sendable {
-    let postKey: String
-    let status: String
-    let hasContent: Bool
-    let searchText: String
-    let kinds: String
-  }
-
-  func insertRawHistoryRow(
-    accountKey: String, postKey: String, identity: Data, content: Data? = nil,
-    searchText: String = "", kinds: String = "|unknown|", status: String = "missing",
-    observedAt: Date, observationOrder: Int64
-  ) throws {
-    let norm = Self.normalizeSearchText(searchText)
-    try write { conn in
-      try conn.execute(
-        sql: """
-          INSERT OR REPLACE INTO reading_history
-            (account_key, post_key, identity, content, search_text, search_normalized,
-             search_norm_version, kinds, status, observed_at, observation_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          """,
-        arguments: [
-          accountKey, postKey, identity, content, searchText, norm, Self.searchNormVersion,
-          kinds, status, observedAt.timeIntervalSince1970, observationOrder,
-        ])
-    }
-  }
-
-  func seedRawHistoryRows(
-    accountKey: String, prefix: String, orders: ClosedRange<Int>,
-    deletedOrders: Set<Int>, encodedSummary: Data, observedAt: Date
-  ) throws {
-    let encoder = JSONEncoder()
-    let ts = observedAt.timeIntervalSince1970
-    try write { conn in
-      for order in orders {
-        let postID = "\(prefix)-\(order)"
-        let identity = try encoder.encode(PostIdentity(postID: postID))
-        let isDeleted = deletedOrders.contains(order)
-        try conn.execute(
-          sql: """
-            INSERT OR REPLACE INTO reading_history
-              (account_key, post_key, identity, content, search_text, search_normalized,
-               search_norm_version, kinds, status, observed_at, observation_order)
-            VALUES (?, ?, ?, ?, '', '', ?, '|text|', ?, ?, ?)
-            """,
-          arguments: [
-            accountKey, "x:\(postID)", identity, isDeleted ? nil : encodedSummary,
-            Self.searchNormVersion, isDeleted ? "deleted" : "saved", ts, Int64(order),
-          ])
-      }
-    }
-  }
-
-  func historyRowCount(accountKey: String) throws -> Int {
-    try read { conn in
-      try Int.fetchOne(
-        conn, sql: "SELECT COUNT(*) FROM reading_history WHERE account_key = ?",
-        arguments: [accountKey]) ?? 0
-    }
-  }
-
-  func rawHistoryRows(accountKey: String) throws -> [String: RawHistorySnapshot] {
-    try read { conn in
-      let rows = try Row.fetchAll(
-        conn,
-        sql:
-          "SELECT post_key, status, content, search_text, kinds FROM reading_history WHERE account_key = ?",
-        arguments: [accountKey])
-      var result: [String: RawHistorySnapshot] = [:]
-      for r in rows {
-        let pk: String = r["post_key"]
-        let content: Data? = r["content"]
-        result[pk] = RawHistorySnapshot(
-          postKey: pk, status: r["status"], hasContent: content != nil,
-          searchText: r["search_text"], kinds: r["kinds"])
-      }
-      return result
-    }
-  }
-
-  func setSeenSequence(accountKey: String, value: Int64) throws {
-    try write { conn in
-      try conn.execute(
-        sql: """
-          INSERT INTO seen_sequence (account_key, value, last_cleanup)
-          VALUES (?, ?, NULL)
-          ON CONFLICT(account_key) DO UPDATE SET value = excluded.value
-          """,
-        arguments: [accountKey, value])
-    }
-  }
-
-  func deleteReadingMetadata(accountKey: String) throws {
-    try write { conn in
-      try conn.execute(
-        sql: "DELETE FROM seen_sequence WHERE account_key = ?", arguments: [accountKey])
-      try conn.execute(
-        sql: "DELETE FROM reading_history_policy WHERE account_key = ?", arguments: [accountKey])
-    }
-  }
-
-  func fetchInt(_ sql: String) throws -> Int? {
-    try read { conn in try Int.fetchOne(conn, sql: sql) }
-  }
 }

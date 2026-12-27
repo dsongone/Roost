@@ -163,7 +163,6 @@
         unknownIconView.isHidden = false
         unknownIconView.image = PostMenuUIKitBuilder.symbolImage("link")?
           .withConfiguration(UIImage.SymbolConfiguration(font: subheadline))
-        unknownIconView.tintColor = .label
         unknownLabel.isHidden = false
         unknownLabel.font = subheadline
         unknownLabel.text = card.title ?? card.summary ?? hostText

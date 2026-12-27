@@ -503,7 +503,6 @@ struct FilterICUWriter {
 
   private func klass(_ ranges: [ClosedRange<UInt32>], negated: Bool) -> String {
     let merged = FilterScalarSet.merge(ranges)
-    guard !merged.isEmpty else { return negated ? "[\\x{0}-\\x{10FFFF}]" : "(?!)" }
     let body = merged.map {
       $0.lowerBound == $0.upperBound
         ? literal($0.lowerBound) : literal($0.lowerBound) + "-" + literal($0.upperBound)

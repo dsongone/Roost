@@ -222,7 +222,6 @@ struct FollowingPopularTests {
     #expect(failed.entries == before.entries && failed.cursors == before.cursors)
     #expect(failed.loads[.refresh] == .failed(.transport))
     #expect(failed.lastRefresh?.startedAt == before.lastRefresh?.startedAt)
-    // Retrying is a new refresh of its own.
     let retry = try await store.begin(.refresh, binding: page)
     try await commit(store, retry, [.add([entry("c", query: popular)])])
     #expect(try await store.snapshot(page).state.entries.map(\.id.entryID) == ["c"])

@@ -89,7 +89,6 @@ public struct UnsentContent: Sendable, Equatable, Codable {
         "exclude_reply_user_ids", "in_reply_to_status_id", "attachment_url",
         "content_disclosure_options",
       ]),
-      fields["auto_populate_reply_metadata"]?.boolValue != nil,
       let excluded = Self.strings(fields["exclude_reply_user_ids"]), excluded.isEmpty,
       Set(mediaIDs).count == mediaIDs.count,
       mediaIDs.allSatisfy(Self.validID), thread.count <= 24

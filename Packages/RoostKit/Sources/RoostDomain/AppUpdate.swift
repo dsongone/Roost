@@ -8,7 +8,6 @@ public nonisolated struct AppVersion: Sendable, Hashable, Comparable {
 
   public init?(_ string: String) {
     var trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
     if trimmed.first == "v" || trimmed.first == "V" {
       trimmed.removeFirst()
     }
@@ -41,15 +40,44 @@ public nonisolated struct AppVersion: Sendable, Hashable, Comparable {
     self.raw = withoutBuild
   }
 
+  private enum PrereleaseIdentifier: Hashable, Comparable {
+    /// Unsigned ASCII decimal digits normalized with leading zeros removed (`"0"` for zero).
+    case numeric(String)
+    case text(String)
+
+    init(_ raw: String) {
+      if !raw.isEmpty, raw.utf8.allSatisfy({ (48...57).contains($0) }) {
+        let stripped = raw.drop(while: { $0 == "0" })
+        self = .numeric(stripped.isEmpty ? "0" : String(stripped))
+      } else {
+        self = .text(raw)
+      }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+      switch (lhs, rhs) {
+      case (.numeric(let l), .numeric(let r)):
+        l.utf8.count != r.utf8.count ? l.utf8.count < r.utf8.count : l < r
+      case (.numeric, .text):
+        true
+      case (.text, .numeric):
+        false
+      case (.text(let l), .text(let r)):
+        l < r
+      }
+    }
+  }
+
   public var displayTag: String { "V" + raw }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.normalizedCore == rhs.normalizedCore && lhs.prerelease == rhs.prerelease
+    lhs.normalizedCore == rhs.normalizedCore
+      && lhs.normalizedPrerelease == rhs.normalizedPrerelease
   }
 
   public func hash(into hasher: inout Hasher) {
     hasher.combine(normalizedCore)
-    hasher.combine(prerelease)
+    hasher.combine(normalizedPrerelease)
   }
 
   public static func < (lhs: Self, rhs: Self) -> Bool {
@@ -59,24 +87,20 @@ public nonisolated struct AppVersion: Sendable, Hashable, Comparable {
       let right = index < rhs.core.count ? rhs.core[index] : 0
       if left != right { return left < right }
     }
-    switch (lhs.prerelease.isEmpty, rhs.prerelease.isEmpty) {
+    let leftPre = lhs.normalizedPrerelease
+    let rightPre = rhs.normalizedPrerelease
+    switch (leftPre.isEmpty, rightPre.isEmpty) {
     case (true, true): return false
     case (true, false): return false
     case (false, true): return true
     case (false, false):
-      let shared = min(lhs.prerelease.count, rhs.prerelease.count)
+      let shared = min(leftPre.count, rightPre.count)
       for index in 0..<shared {
-        let left = lhs.prerelease[index]
-        let right = rhs.prerelease[index]
-        if left == right { continue }
-        switch (Int(left), Int(right)) {
-        case (let l?, let r?): return l < r
-        case (.some, .none): return true
-        case (.none, .some): return false
-        case (.none, .none): return left < right
+        if leftPre[index] != rightPre[index] {
+          return leftPre[index] < rightPre[index]
         }
       }
-      return lhs.prerelease.count < rhs.prerelease.count
+      return leftPre.count < rightPre.count
     }
   }
 
@@ -86,6 +110,10 @@ public nonisolated struct AppVersion: Sendable, Hashable, Comparable {
       trimmed.removeLast()
     }
     return trimmed
+  }
+
+  private var normalizedPrerelease: [PrereleaseIdentifier] {
+    prerelease.map(PrereleaseIdentifier.init)
   }
 }
 

@@ -2,12 +2,47 @@ import Foundation
 import RoostDomain
 import SwiftUI
 
+/// Tracks the editor's API key field and mutually exclusive credential intent.
+/// Typing a non-empty key automatically replaces any pending removal; whitespace-only input
+/// neither overwrites a saved key nor clears an explicit removal.
+package nonisolated struct TranslationCredentialDraft: Sendable, Equatable {
+  package private(set) var input = ""
+  package private(set) var intent: TranslationAPIKeyIntent = .keepExisting
+
+  package init() {}
+
+  package mutating func updateInput(_ value: String) {
+    input = value
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty {
+      intent = .replace(trimmed)
+    } else if case .replace = intent {
+      intent = .keepExisting
+    }
+  }
+
+  package mutating func markRemoved() {
+    input = ""
+    intent = .remove
+  }
+
+  package var hasChanges: Bool {
+    intent != .keepExisting
+  }
+
+  package func showsSavedKey(hasPersistedKey: Bool) -> Bool {
+    intent != .remove && hasPersistedKey
+  }
+}
+
 struct TranslationServiceEditorView: View {
   let preferences: PreferencesModel
   let translation: TranslationSettingsModel
   let existing: CloudTranslationService?
 
-  @State private var serviceID: UUID
+  /// The service as the editor first opened it, kept in `@State` so parent redraws while adding
+  /// a new service preserve the same `id` and never create false unsaved-change prompts.
+  @State private var opened: CloudTranslationService
   @State private var name: String
   @State private var kind: TranslationProviderKind
   @State private var baseURL: String
@@ -15,11 +50,10 @@ struct TranslationServiceEditorView: View {
   @State private var anthropicInferenceGeo: String
   @State private var deepLPreset: DeepLEndpointPreset
   @State private var deepLModelType: DeepLModelType
-  @State private var apiKeyInput = ""
-  @State private var clearingSavedKey = false
+  @State private var credentials = TranslationCredentialDraft()
   @State private var confirmingDiscard = false
-  /// The service as the editor opened it, to tell whether anything was changed.
-  private let opened: CloudTranslationService
+  @State private var confirmingChangedDestinationTest = false
+  @State private var saveFailed = false
   @Environment(\.dismiss) private var dismiss
 
   init(
@@ -31,23 +65,24 @@ struct TranslationServiceEditorView: View {
     self.translation = translation
     self.existing = existing
     let id = existing?.id ?? UUID()
-    _serviceID = State(initialValue: id)
-    _name = State(initialValue: existing?.name ?? "")
-    _kind = State(initialValue: existing?.kind ?? .openAICompatible)
-    _baseURL = State(
-      initialValue: existing?.baseURL ?? TranslationProviderKind.openAICompatible.defaultBaseURL)
-    _model = State(initialValue: existing?.model ?? "")
-    _anthropicInferenceGeo = State(initialValue: existing?.anthropicInferenceGeo ?? "")
-    _deepLPreset = State(initialValue: existing?.deepLPreset ?? .free)
-    _deepLModelType = State(initialValue: existing?.deepLModelType ?? .automatic)
-    opened = Self.service(
+    let initial = Self.service(
       id: id, name: existing?.name ?? "", kind: existing?.kind ?? .openAICompatible,
       baseURL: existing?.baseURL ?? TranslationProviderKind.openAICompatible.defaultBaseURL,
       model: existing?.model ?? "", anthropicInferenceGeo: existing?.anthropicInferenceGeo ?? "",
       deepLPreset: existing?.deepLPreset ?? .free,
       deepLModelType: existing?.deepLModelType ?? .automatic,
       authorizedDestination: existing?.authorizedDestination)
+    _opened = State(initialValue: initial)
+    _name = State(initialValue: initial.name)
+    _kind = State(initialValue: initial.kind)
+    _baseURL = State(initialValue: initial.baseURL)
+    _model = State(initialValue: initial.model)
+    _anthropicInferenceGeo = State(initialValue: initial.anthropicInferenceGeo ?? "")
+    _deepLPreset = State(initialValue: initial.deepLPreset)
+    _deepLModelType = State(initialValue: initial.deepLModelType)
   }
+
+  private var serviceID: UUID { opened.id }
 
   private static func service(
     id: UUID, name: String, kind: TranslationProviderKind, baseURL: String, model: String,
@@ -71,16 +106,28 @@ struct TranslationServiceEditorView: View {
     Self.service(
       id: serviceID, name: name, kind: kind, baseURL: baseURL, model: model,
       anthropicInferenceGeo: anthropicInferenceGeo, deepLPreset: deepLPreset,
-      deepLModelType: deepLModelType, authorizedDestination: existing?.authorizedDestination)
+      deepLModelType: deepLModelType, authorizedDestination: opened.authorizedDestination)
+  }
+
+  /// Latest persisted record for edits so authorization UI reflects revocations in other windows.
+  private var currentPersistedService: CloudTranslationService? {
+    guard existing != nil else { return nil }
+    return translation.configuration.services.first(where: { $0.id == serviceID })
   }
 
   /// A typed key, a removed one or any changed detail asks before closing.
   private var hasChanges: Bool {
-    !apiKeyInput.isEmpty || clearingSavedKey || draftService != opened
+    credentials.hasChanges || draftService != opened
   }
 
   private var hasSavedKey: Bool {
-    !clearingSavedKey && translation.hasKey(for: serviceID)
+    credentials.showsSavedKey(hasPersistedKey: translation.hasKey(for: serviceID))
+  }
+
+  private var needsChangedDestinationKeyConfirmation: Bool {
+    guard let current = currentPersistedService, credentials.intent == .keepExisting, hasSavedKey
+    else { return false }
+    return current.normalizedDestination != draftService.normalizedDestination
   }
 
   private var effectiveTargetLanguage: String {
@@ -95,8 +142,13 @@ struct TranslationServiceEditorView: View {
         providerSection
         credentialsSection
         testSection
-        if let existing, existing.isAuthorizedForCurrentDestination {
-          authorizationSection
+        if let current = currentPersistedService, current.isAuthorizedForCurrentDestination {
+          authorizationSection(current: current)
+        }
+        if saveFailed {
+          Section {
+            StatusRow(tone: .failure, Text("Couldn’t save translation settings."))
+          }
         }
       }
       .navigationTitle(existing == nil ? "Add service" : "Edit service")
@@ -114,15 +166,23 @@ struct TranslationServiceEditorView: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           ModalConfirmButton("Save") {
+            saveFailed = false
             Task {
               let saved = await translation.saveService(
                 draftService,
-                apiKey: apiKeyInput.isEmpty ? nil : apiKeyInput,
-                clearKey: clearingSavedKey)
-              if saved { dismiss() }
+                isNew: existing == nil,
+                credentialIntent: credentials.intent)
+              if saved {
+                dismiss()
+              } else {
+                saveFailed = true
+              }
             }
           }
-          .disabled(!draftService.isValidConfiguration || translation.saving)
+          .disabled(
+            !draftService.isValidConfiguration || translation.saving
+              || translation.loadState != .ready
+          )
           .accessibilityIdentifier("translation-service-save")
         }
       }
@@ -130,6 +190,22 @@ struct TranslationServiceEditorView: View {
       .alert("Discard changes?", isPresented: $confirmingDiscard) {
         Button("Discard changes", role: .destructive) { dismiss() }
         Button("Keep editing", role: .cancel) {}
+      }
+      .alert("Confirm action", isPresented: $confirmingChangedDestinationTest) {
+        Button("Continue") {
+          Task {
+            await translation.testService(
+              draftService,
+              credentialIntent: credentials.intent,
+              targetLanguage: effectiveTargetLanguage,
+              confirmChangedDestinationKeyReuse: true)
+          }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text(
+          "Changing the API address resets authorization. You will be asked to confirm again before translating posts."
+        )
       }
       .onAppear { translation.resetTestState() }
       .onDisappear { translation.resetTestState() }
@@ -184,6 +260,7 @@ struct TranslationServiceEditorView: View {
             let matched = DeepLEndpointPreset.matching(baseURL: value)
             if matched != deepLPreset { deepLPreset = matched }
           }
+          translation.resetTestState()
         }
         .accessibilityIdentifier("translation-editor-url")
 
@@ -229,7 +306,12 @@ struct TranslationServiceEditorView: View {
     Section {
       SecureField(
         hasSavedKey ? "Saved in Keychain (enter to replace)" : "API key",
-        text: $apiKeyInput
+        text: Binding(
+          get: { credentials.input },
+          set: { value in
+            credentials.updateInput(value)
+            translation.resetTestState()
+          })
       )
       #if os(iOS)
         .textInputAutocapitalization(.never)
@@ -239,8 +321,8 @@ struct TranslationServiceEditorView: View {
 
       if hasSavedKey {
         Button("Remove saved API key", role: .destructive) {
-          clearingSavedKey = true
-          apiKeyInput = ""
+          credentials.markRemoved()
+          translation.resetTestState()
         }
         .accessibilityIdentifier("translation-editor-clear-key")
       }
@@ -254,11 +336,15 @@ struct TranslationServiceEditorView: View {
   private var testSection: some View {
     Section {
       Button("Test configuration") {
-        Task {
-          await translation.testService(
-            draftService,
-            unsavedAPIKey: apiKeyInput.isEmpty ? nil : apiKeyInput,
-            targetLanguage: effectiveTargetLanguage)
+        if needsChangedDestinationKeyConfirmation {
+          confirmingChangedDestinationTest = true
+        } else {
+          Task {
+            await translation.testService(
+              draftService,
+              credentialIntent: credentials.intent,
+              targetLanguage: effectiveTargetLanguage)
+          }
         }
       }
       .disabled(!draftService.isValidConfiguration || translation.testState == .testing)
@@ -287,9 +373,9 @@ struct TranslationServiceEditorView: View {
     }
   }
 
-  private var authorizationSection: some View {
+  private func authorizationSection(current: CloudTranslationService) -> some View {
     Section {
-      if draftService.isAuthorizedForCurrentDestination {
+      if current.authorizedDestination == draftService.normalizedDestination {
         StatusRow(tone: .success, Text("Authorized for current destination"))
       } else {
         StatusRow(

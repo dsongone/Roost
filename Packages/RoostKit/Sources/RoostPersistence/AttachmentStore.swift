@@ -136,20 +136,10 @@ public struct AttachmentStore: AttachmentStoring {
 
   private let root: URL
   private let gate: Gate
-  private let onBeforeCopy: (@Sendable (AccountID) -> Void)?
 
   public init(root: URL, gated: Bool = false) {
     self.root = root.appendingPathComponent("roost-attachments-v1")
     self.gate = Gate(gated: gated)
-    self.onBeforeCopy = nil
-  }
-
-  package init(
-    root: URL, gated: Bool, onBeforeCopy: (@Sendable (AccountID) -> Void)? = nil
-  ) {
-    self.root = root.appendingPathComponent("roost-attachments-v1")
-    self.gate = Gate(gated: gated)
-    self.onBeforeCopy = onBeforeCopy
   }
 
   public func synchronize(_ owners: Set<AccountRef>) {
@@ -210,7 +200,6 @@ public struct AttachmentStore: AttachmentStoring {
   ) throws -> DraftAttachment {
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-    onBeforeCopy?(owner)
     guard verifyStillValid() else { throw OwnershipError.superseded }
     let id = UUID()
     let ext = source.pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }

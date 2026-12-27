@@ -6,7 +6,6 @@ import RoostDomain
 import RoostIdentity
 import RoostMedia
 import RoostPersistence
-import RoostPlatform
 import RoostText
 import SwiftUI
 import Testing
@@ -44,7 +43,6 @@ private actor SearchScrollScriptedSource: TimelineDataSource {
   }
 
   func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
 }
 
 private actor SearchScrollStubImages: ImageLoading {

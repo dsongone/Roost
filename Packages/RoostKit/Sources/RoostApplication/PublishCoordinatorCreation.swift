@@ -111,7 +111,8 @@ extension PublishCoordinator {
   ) async throws -> PostIdentity {
     let intent = current.creationIntent
     guard publisher.capabilities.contains(.intent), let evidence = IntentPostIntent.media(current),
-      current.threadID == nil, current.poll == nil
+      current.threadID == nil, current.poll == nil,
+      current.remoteGif?.sensitiveWarnings.isEmpty != false
     else { throw PublishFailure(stage: .preparing, draft: current) }
     do {
       try await publisher.validate(
@@ -440,7 +441,6 @@ extension PublishCoordinator {
       if let savedCard, savedCard.matches(input, owner: owner) {
         card = CreatedPollCard(
           creation: PollCardCreation(cardURI: savedCard.cardURI), input: input, owner: owner)
-        cardConfirmed = true
       } else {
         let created = try await cards.createCard(
           input, owner: owner, onDispatched: { cardClaim.dispatched() })

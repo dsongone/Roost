@@ -30,6 +30,8 @@ public final class FollowModel {
   }
   /// The newest follow change that failed, until the page has said so.
   public var failure: FollowTarget?
+  /// Monotonic failure counter so a retry stays bound to the exact failure generation displayed.
+  public private(set) var failureRevision: UInt64 = 0
   @ObservationIgnored private var observing: Task<Void, Never>?
   @ObservationIgnored private var registration: Task<Void, Never>?
 
@@ -51,7 +53,10 @@ public final class FollowModel {
         } else {
           self.states[target] = state
         }
-        if case .failed = state { self.failure = target }
+        if case .failed = state {
+          self.failureRevision &+= 1
+          self.failure = target
+        }
       }
     }
     registration = Task {
@@ -64,17 +69,31 @@ public final class FollowModel {
     registration?.cancel()
   }
 
-  /// Ensures `changes()` is subscribed before an externally initiated write can finish.
-  func prepareObservation() async { await registration?.value }
-
   /// A definite failure left X unchanged, so the same idempotent write is sent again at once.
-  public func retryFailure(isCurrent: @MainActor () -> Bool) async -> Bool {
-    guard let coordinator, let target = failure, case .failed(let desired) = states[target],
+  /// Bound to the displayed `target` (and optional `revision`) and re-verified after awaiting
+  /// registration so an interleaved failure for another target can never hijack this retry.
+  public func retryFailure(
+    target: FollowTarget,
+    revision: UInt64? = nil,
+    isCurrent: @MainActor () -> Bool
+  ) async -> Bool {
+    guard let coordinator,
+      failure == target,
+      revision == nil || failureRevision == revision,
+      case .failed(let desired) = states[target],
       isCurrent()
     else { return false }
+    let expectedRevision = failureRevision
     states[target] = .pending(desired)
     if failure == target { failure = nil }
     await registration?.value
+    guard isCurrent(),
+      failureRevision == expectedRevision,
+      states[target] == .pending(desired)
+    else {
+      if states[target] == .pending(desired) { states[target] = .failed(desired) }
+      return false
+    }
     await coordinator.submit(desired, target: target, confirmed: !desired)
     return true
   }
@@ -100,17 +119,27 @@ public final class FollowModel {
     return false
   }
 
-  func toggle(_ user: UserRowModel, owner: AccountRef) {
-    guard let coordinator else { return }
+  /// Submits an explicit follow (`true`) or unfollow (`false`) intent after verifying
+  /// eligibility, current relationship state, block state, and that no write is already pending.
+  @discardableResult
+  public func setFollowing(
+    _ desired: Bool, for user: UserRowModel, owner: AccountRef, blocked: Bool = false
+  ) -> Bool {
+    guard let coordinator, !blocked,
+      canDisplayControl(for: user, owner: owner),
+      !isPending(user, owner: owner),
+      isFollowing(user, owner: owner) == !desired
+    else { return false }
     let target = FollowTarget(owner: owner, user: user.id)
-    let desired = !(isFollowing(user, owner: owner) ?? false)
     let confirmed = user.followed
     states[target] = .pending(desired)
     Task { [registration] in
       await registration?.value
       await coordinator.submit(desired, target: target, confirmed: confirmed)
     }
+    return true
   }
+
   func requestFollow(
     _ user: UserRowModel, owner: AccountRef, confirmation: ActionConfirmation?, required: Bool
   ) {
@@ -118,10 +147,7 @@ public final class FollowModel {
       !isPending(user, owner: owner)
     else { return }
     let perform: @MainActor () -> Void = { [weak self] in
-      guard let self, self.isFollowing(user, owner: owner) == false,
-        !self.isPending(user, owner: owner)
-      else { return }
-      self.toggle(user, owner: owner)
+      self?.setFollowing(true, for: user, owner: owner)
     }
     guard required else {
       perform()

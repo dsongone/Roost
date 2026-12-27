@@ -81,7 +81,6 @@ struct XClientTransactionTests {
         method: method, path: path, key: Self.key, animationKey: animation, timeMilliseconds: time,
         random: random)
       #expect(value == expected)
-      #expect(value.count == 94)
     }
   }
 

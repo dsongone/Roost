@@ -30,7 +30,6 @@ struct SearchPage: View {
   @FocusState private var searchFocused: Bool
   /// The field is open, even while a menu or the keyboard has taken its focus.
   @State private var searchPresented = false
-  @Environment(\.dynamicTypeSize) private var dynamicType
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var refinementSheet: RefinementSheet?
   @State private var refinement = SearchRefinement()

@@ -28,7 +28,7 @@ private actor ScriptedTransport: HTTPTransport {
 }
 
 private actor PipelineOwner {
-  var credential: CredentialRef?
+  let credential: CredentialRef?
   var valid = true
   private(set) var committed: [RequestLease?] = []
   init(_ credential: CredentialRef? = nil) { self.credential = credential }
@@ -36,12 +36,159 @@ private actor PipelineOwner {
     guard valid, lease?.credential == credential else { throw OwnershipError.superseded }
   }
   func invalidate() { valid = false }
-  func rotate(_ credential: CredentialRef) { self.credential = credential }
   func commit(_ value: JSONValue, lease: RequestLease?) throws {
     try Task.checkCancellation()
     try validate(lease)
     committed.append(lease)
   }
+}
+
+private actor LeaseRegistry {
+  private var current: CredentialRef
+  private var active: Set<UUID> = []
+  private(set) var committed: [UUID] = []
+
+  init(_ credential: CredentialRef) { current = credential }
+
+  func begin(queryGeneration: UInt64 = 1) -> RequestLease {
+    let lease = RequestLease(credential: current, queryGeneration: queryGeneration)
+    active.insert(lease.requestID)
+    return lease
+  }
+
+  func finish(_ lease: RequestLease) {
+    active.remove(lease.requestID)
+  }
+
+  func advanceGeneration() {
+    current = CredentialRef(
+      account: AccountRef(
+        id: current.account.id, sessionGeneration: current.account.sessionGeneration + 1),
+      audience: current.audience, mode: current.mode, revision: current.revision + 1)
+    active.removeAll()
+  }
+
+  func validate(_ lease: RequestLease?) throws {
+    guard let lease, lease.credential == current, active.contains(lease.requestID) else {
+      throw OwnershipError.superseded
+    }
+  }
+
+  func commit(_ lease: RequestLease?) throws {
+    try Task.checkCancellation()
+    try validate(lease)
+    if let lease { committed.append(lease.requestID) }
+  }
+}
+
+private actor GatedTransport: HTTPTransport {
+  private var responses: [Result<NetworkResponse, URLError>]
+  private(set) var sent: [URLRequest] = []
+  private let entered = AsyncStream<Void>.makeStream()
+  private var waiter: CheckedContinuation<Void, any Error>?
+
+  init(_ responses: [Result<NetworkResponse, URLError>]) { self.responses = responses }
+
+  func send(_ request: URLRequest, maximumBytes: Int) async throws -> NetworkResponse {
+    sent.append(request)
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        waiter = continuation
+        entered.continuation.yield(())
+      }
+    } onCancel: {
+      Task { await self.cancelWaiter() }
+    }
+    try Task.checkCancellation()
+    guard !responses.isEmpty else { throw URLError(.cannotConnectToHost) }
+    return try responses.removeFirst().get()
+  }
+
+  func waitForSend() async {
+    var iterator = entered.stream.makeAsyncIterator()
+    _ = await iterator.next()
+  }
+
+  func resume() {
+    waiter?.resume()
+    waiter = nil
+  }
+
+  private func cancelWaiter() {
+    waiter?.resume(throwing: CancellationError())
+    waiter = nil
+  }
+}
+
+private actor ManualRequestClock: RequestClock {
+  private struct Sleeper {
+    let id: UUID
+    let wakeAt: Duration
+    let continuation: CheckedContinuation<Void, any Error>
+  }
+  private var current: Duration = .zero
+  private var sleepers: [Sleeper] = []
+  private var observers: [UUID: AsyncStream<Int>.Continuation] = [:]
+
+  func now() -> Duration { current }
+
+  func sleeperCounts() -> AsyncStream<Int> {
+    let id = UUID()
+    let pair = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    observers[id] = pair.continuation
+    pair.continuation.yield(sleepers.count)
+    pair.continuation.onTermination = { [weak self] _ in Task { await self?.removeObserver(id) } }
+    return pair.stream
+  }
+
+  func waitForSleepers(atLeast count: Int) async {
+    for await currentCount in sleeperCounts() {
+      if currentCount >= count { return }
+    }
+  }
+
+  func sleep(for duration: Duration) async throws {
+    try Task.checkCancellation()
+    guard duration > .zero else { return }
+    let id = UUID()
+    let wakeAt = current + duration
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        sleepers.append(Sleeper(id: id, wakeAt: wakeAt, continuation: continuation))
+        publish()
+      }
+    } onCancel: {
+      Task { await self.cancel(id) }
+    }
+    try Task.checkCancellation()
+  }
+
+  func advance(by duration: Duration) {
+    current += duration
+    let ready = sleepers.filter { $0.wakeAt <= current }
+    sleepers.removeAll { $0.wakeAt <= current }
+    for sleeper in ready { sleeper.continuation.resume() }
+    publish()
+  }
+
+  private func cancel(_ id: UUID) {
+    guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
+    sleepers.remove(at: index).continuation.resume(throwing: CancellationError())
+    publish()
+  }
+
+  private func removeObserver(_ id: UUID) { observers.removeValue(forKey: id) }
+  private func publish() { for observer in observers.values { observer.yield(sleepers.count) } }
 }
 
 private actor CheckpointGate {
@@ -172,7 +319,6 @@ struct PipelineTests {
       return
     }
     #expect(await transport.sent.count == 1)
-    #expect(await owner.committed.isEmpty)
     #expect(
       observations.withLock { $0 } == [
         .event(DiagnosticRecord(event: .requestFailed, cause: .storage, stage: .committing))
@@ -238,9 +384,10 @@ struct PipelineTests {
     #expect(sent[1].value(forHTTPHeaderField: "Authorization") == nil)
   }
 
-  private func endpoint(url: URL, action: RequestAction = .read, origins: Set<NetworkOrigin>? = nil)
-    throws -> PipelineEndpoint
-  {
+  private func endpoint(
+    url: URL, action: RequestAction = .read, origins: Set<NetworkOrigin>? = nil,
+    overall: Duration? = .seconds(30)
+  ) throws -> PipelineEndpoint {
     let origins = try origins ?? [NetworkOrigin(url)]
     let profile = try HeaderProfile.browser(
       BrowserProfile(userAgent: "SYNTHETIC", acceptLanguage: "en", source: .runtime),
@@ -252,7 +399,7 @@ struct PipelineTests {
       sourceDigest: "fixture", baseURL: url, method: action == .read ? "GET" : "POST",
       action: action,
       idempotent: true, graphQL: true, requiredRoots: ["items"], maximumBytes: 1024,
-      timeout: TimeoutProfile(name: "fixture", idleSeconds: 7, overall: .seconds(30)),
+      timeout: TimeoutProfile(name: "fixture", idleSeconds: 7, overall: overall),
       headers: profile, redirects: RedirectPolicy(allowedOrigins: origins),
       retry: RetryPolicy(maximumAttempts: 3, initialDelay: 0, maximumDelay: 0))
   }
@@ -636,9 +783,7 @@ struct PipelineTests {
           hostOnly: !$0.domain.hasPrefix("."), secure: $0.isSecure, httpOnly: $0.isHTTPOnly,
           expires: $0.expiresDate)
       }
-      let updated = try await jar.merge(parsed, from: response.url, expected: ref)
-      await owner.rotate(updated)
-      return updated
+      return try await jar.merge(parsed, from: response.url, expected: ref)
     }
     _ = try await pipe.execute(
       endpoint: endpoint(url: url),
@@ -646,6 +791,7 @@ struct PipelineTests {
       buildRequest: { URLRequest(url: url) }, decode: { try Self.data($0) },
       commit: { try await owner.commit($0, lease: $1) })
     let nextLease = RequestLease(credential: await jar.currentReference(), queryGeneration: 1)
+    #expect(nextLease.credential.revision == ref.revision)
     _ = try await pipe.execute(
       endpoint: endpoint(url: url),
       context: context(owner, lease: nextLease, jar: jar, effects: effects),
@@ -655,7 +801,7 @@ struct PipelineTests {
     #expect(sent[0].value(forHTTPHeaderField: "x-csrf-token") == "csrf-a")
     #expect(sent[1].value(forHTTPHeaderField: "Cookie")?.contains("ct0=csrf-b") == true)
     #expect(sent[1].value(forHTTPHeaderField: "x-csrf-token") == "csrf-b")
-    #expect(await owner.committed.first??.credential.revision == nextLease.credential.revision)
+    #expect(await owner.committed.first??.credential.revision == ref.revision)
   }
 
   private static func sslError(
@@ -771,5 +917,472 @@ struct PipelineTests {
     }
     #expect(failure?.category == .tlsClosed)
     #expect(await transport.sent.count == 1)
+  }
+
+  private func waitForCoalescer(
+    _ pipe: RequestPipeline, flights: Int, waiters: Int
+  ) async {
+    let stream = await pipe.readFlightObservations()
+    for await stats in stream {
+      if stats.flights == flights && stats.waiters == waiters { return }
+    }
+  }
+
+  private func waitForQueued(_ scheduler: RequestScheduler, count: Int) async {
+    while await scheduler.queuedCount < count {
+      await Task.yield()
+    }
+  }
+
+  private func authenticatedFixture(url: URL) async throws -> (CookieJar, LeaseRegistry) {
+    let account = AccountRef(id: AccountID(userID: "synthetic"), sessionGeneration: 1)
+    let jar = CookieJar(account: account, allowedDomains: ["fixture.invalid"])
+    let ref = try await jar.merge(
+      [
+        CookieRecord(name: "auth_token", value: "SYNTHETIC", domain: "fixture.invalid"),
+        CookieRecord(name: "ct0", value: "csrf-a", domain: "fixture.invalid"),
+      ], from: url, expected: jar.currentReference())
+    return (jar, LeaseRegistry(ref))
+  }
+
+  private func registryContext(
+    _ registry: LeaseRegistry, lease: RequestLease, jar: CookieJar
+  ) -> PipelineContext {
+    PipelineContext(
+      lease: lease,
+      validate: { _, candidate in
+        guard candidate == lease else { throw OwnershipError.superseded }
+        try await registry.validate(lease)
+      },
+      authentication: { url, ref in
+        let snapshot = try await jar.authentication(for: url)
+        return AuthenticationMaterial(
+          reference: ref, target: url,
+          payload: .cookie(snapshot, bearer: "SYNTHETIC", transactionID: "SYNTHETIC"))
+      })
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadSucceedsForRemainingWaiterWhenFirstWaiterCancelsAndEndsLease() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-cancel-first"))
+    let origin = try NetworkOrigin(url)
+    let body = Data(#"{"data":{"items":[1]}}"#.utf8)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: body))
+    ])
+    let clock = MonotonicRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url)
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    // Occupy the single origin permit so both waiters coalesce before transport admission.
+    let blocker = try await scheduler.acquire(origin: origin)
+    let taskA = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseA)
+        return value
+      } catch {
+        await registry.finish(leaseA)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    let taskB = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseB)
+        return value
+      } catch {
+        await registry.finish(leaseB)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+
+    taskA.cancel()
+    let failureA = await #expect(throws: RequestFailure.self) {
+      _ = try await taskA.value
+    }
+    guard case .cancelled = failureA else {
+      Issue.record("Expected cancelled failure for first waiter")
+      return
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    await scheduler.release(blocker)
+
+    let valueB = try await taskB.value
+    #expect(valueB == .object(["items": .array([.integer(1)])]))
+    #expect(await transport.sent.count == 1)
+    #expect(await registry.committed == [leaseB.requestID])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadSucceedsForRemainingWaiterWhenFirstWaiterLeaseEndsBeforeCancel() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-ended-first"))
+    let origin = try NetworkOrigin(url)
+    let body = Data(#"{"data":{"items":[2]}}"#.utf8)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: body))
+    ])
+    let clock = MonotonicRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url)
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let blocker = try await scheduler.acquire(origin: origin)
+    let taskA = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    let taskB = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+
+    // Invalidate waiter A's lease while A is still registered in the coalescer, then release.
+    await registry.finish(leaseA)
+    await scheduler.release(blocker)
+
+    let failureA = await #expect(throws: RequestFailure.self) {
+      _ = try await taskA.value
+    }
+    guard case .superseded = failureA else {
+      Issue.record("Expected superseded failure for invalidated first waiter")
+      return
+    }
+    let valueB = try await taskB.value
+    #expect(valueB == .object(["items": .array([.integer(2)])]))
+    #expect(await transport.sent.count == 1)
+    #expect(await registry.committed == [leaseB.requestID])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadCancelsWithZeroTransportWhenAllWaitersCancel() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-cancel-all"))
+    let origin = try NetworkOrigin(url)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: Data(#"{"data":{"items":[]}}"#.utf8)))
+    ])
+    let clock = MonotonicRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url)
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let blocker = try await scheduler.acquire(origin: origin)
+    let taskA = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    let taskB = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+
+    taskA.cancel()
+    taskB.cancel()
+    let failureA = await #expect(throws: RequestFailure.self) { _ = try await taskA.value }
+    let failureB = await #expect(throws: RequestFailure.self) { _ = try await taskB.value }
+    guard case .cancelled = failureA, case .cancelled = failureB else {
+      Issue.record("Expected cancelled failures when every waiter cancels")
+      return
+    }
+    await waitForCoalescer(pipe, flights: 0, waiters: 0)
+    await scheduler.release(blocker)
+
+    #expect(await transport.sent.isEmpty)
+    #expect(await registry.committed.isEmpty)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadFailsWithSupersededAndZeroTransportOnGenerationChange() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-generation"))
+    let origin = try NetworkOrigin(url)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: Data(#"{"data":{"items":[]}}"#.utf8)))
+    ])
+    let clock = MonotonicRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url)
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let blocker = try await scheduler.acquire(origin: origin)
+    let taskA = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    let taskB = Task {
+      try await pipe.execute(
+        endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+        decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+
+    await registry.advanceGeneration()
+    await scheduler.release(blocker)
+
+    let failureA = await #expect(throws: RequestFailure.self) { _ = try await taskA.value }
+    let failureB = await #expect(throws: RequestFailure.self) { _ = try await taskB.value }
+    guard case .superseded = failureA, case .superseded = failureB else {
+      Issue.record("Expected superseded failures when session generation advances")
+      return
+    }
+    #expect(await transport.sent.isEmpty)
+    #expect(await registry.committed.isEmpty)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadCompletesForRemainingWaiterWhenFirstCancelsAfterDispatch() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-cancel-post-dispatch"))
+    let body = Data(#"{"data":{"items":[3]}}"#.utf8)
+    let transport = GatedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: body))
+    ])
+    let clock = MonotonicRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 2, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url)
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let taskA = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseA)
+        return value
+      } catch {
+        await registry.finish(leaseA)
+        throw error
+      }
+    }
+    await transport.waitForSend()
+    let taskB = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseB)
+        return value
+      } catch {
+        await registry.finish(leaseB)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+
+    taskA.cancel()
+    let failureA = await #expect(throws: RequestFailure.self) { _ = try await taskA.value }
+    guard case .cancelled = failureA else {
+      Issue.record("Expected cancelled failure for first waiter after dispatch")
+      return
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    await transport.resume()
+
+    let valueB = try await taskB.value
+    #expect(valueB == .object(["items": .array([.integer(3)])]))
+    #expect(await transport.sent.count == 1)
+    #expect(await registry.committed == [leaseB.requestID])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadPreservesPerWaiterDeadlinesAcrossFirstWaiterTimeout() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-deadlines"))
+    let origin = try NetworkOrigin(url)
+    let body = Data(#"{"data":{"items":[4]}}"#.utf8)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: body))
+    ])
+    let clock = ManualRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url, overall: .seconds(5))
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let blocker = try await scheduler.acquire(origin: origin)
+    // Waiter A starts at t=0 (deadline t=5).
+    let taskA = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseA)
+        return value
+      } catch {
+        await registry.finish(leaseA)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    await clock.waitForSleepers(atLeast: 1)
+
+    // Advance to t=3 and join Waiter B (deadline t=8).
+    await clock.advance(by: .seconds(3))
+    let taskB = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseB)
+        return value
+      } catch {
+        await registry.finish(leaseB)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+    await clock.waitForSleepers(atLeast: 2)
+
+    // Advance to t=6: past Waiter A's deadline (t=5), still before Waiter B's deadline (t=8).
+    await clock.advance(by: .seconds(3))
+    let failureA = await #expect(throws: RequestFailure.self) { _ = try await taskA.value }
+    guard case .envelope(let envelopeA) = failureA, envelopeA.transportFailure == .timeout else {
+      Issue.record("Expected timeout envelope for first waiter")
+      return
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+
+    await scheduler.release(blocker)
+    let valueB = try await taskB.value
+    #expect(valueB == .object(["items": .array([.integer(4)])]))
+    #expect(await transport.sent.count == 1)
+    #expect(await registry.committed == [leaseB.requestID])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func coalescedReadServerBackoffUsesRemainingValidWaiterDeadline() async throws {
+    let url = try #require(URL(string: "https://fixture.invalid/coalesce-backoff-deadlines"))
+    let origin = try NetworkOrigin(url)
+    let body = Data(#"{"data":{"items":[5]}}"#.utf8)
+    let transport = ScriptedTransport([
+      .success(NetworkResponse(url: url, status: 200, body: body))
+    ])
+    let clock = ManualRequestClock()
+    let scheduler = try RequestScheduler(maximumRequests: 100, maximumPerOrigin: 1, clock: clock)
+    let pipe = RequestPipeline(
+      transport: transport, scheduler: scheduler, clock: clock, gate: FixtureGate(),
+      random: { 0.5 })
+    let (jar, registry) = try await authenticatedFixture(url: url)
+    let leaseA = await registry.begin()
+    let leaseB = await registry.begin()
+    let endpoint = try endpoint(url: url, overall: .seconds(5))
+    let contextA = registryContext(registry, lease: leaseA, jar: jar)
+    let contextB = registryContext(registry, lease: leaseB, jar: jar)
+
+    let blocker = try await scheduler.acquire(origin: origin)
+    // Waiter A starts at t=0 (deadline t=5).
+    let taskA = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextA, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseA)
+        return value
+      } catch {
+        await registry.finish(leaseA)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+    await clock.waitForSleepers(atLeast: 1)
+
+    // Advance to t=3 and join Waiter B (deadline t=8).
+    await clock.advance(by: .seconds(3))
+    let taskB = Task {
+      do {
+        let value = try await pipe.execute(
+          endpoint: endpoint, context: contextB, buildRequest: { URLRequest(url: url) },
+          decode: { try Self.data($0) }, commit: { _, lease in try await registry.commit(lease) })
+        await registry.finish(leaseB)
+        return value
+      } catch {
+        await registry.finish(leaseB)
+        throw error
+      }
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 2)
+    await waitForQueued(scheduler, count: 1)
+    await clock.waitForSleepers(atLeast: 2)
+
+    // A 4s server backoff at t=3 lasts until t=7: beyond A's t=5 deadline, within B's t=8 budget.
+    await scheduler.deferReads(origin: origin, for: .seconds(4))
+    await scheduler.release(blocker)
+    await clock.waitForSleepers(atLeast: 3)
+
+    // Advance to t=5: A hits its deadline while the flight continues waiting for B.
+    await clock.advance(by: .seconds(2))
+    let failureA = await #expect(throws: RequestFailure.self) { _ = try await taskA.value }
+    guard case .envelope(let envelopeA) = failureA, envelopeA.transportFailure == .timeout else {
+      Issue.record("Expected timeout envelope for first waiter during server backoff")
+      return
+    }
+    await waitForCoalescer(pipe, flights: 1, waiters: 1)
+
+    // Advance to t=7: server backoff ends and Waiter B completes with one transport send.
+    await clock.advance(by: .seconds(2))
+    let valueB = try await taskB.value
+    #expect(valueB == .object(["items": .array([.integer(5)])]))
+    #expect(await transport.sent.count == 1)
+    #expect(await registry.committed == [leaseB.requestID])
   }
 }

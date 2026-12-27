@@ -188,7 +188,6 @@ private struct ExploreSegmentControl: View {
   }
 }
 
-/// What Explore's section menu calls a section X names.
 nonisolated enum ExploreSegmentLabel {
   /// Whether X named a section after the page itself ("Explore"), in either language.
   static func repeatsTitle(_ label: String) -> Bool {
@@ -335,7 +334,6 @@ struct ConnectPeopleView: View {
       account: account, reader: reading.reader, images: reading.images,
       environment: reading.network.environment, seen: reading.seen
     )
-    // Pinned over the people as section controls, as on every other timeline page.
     .sectionControls(id: creators) {
       Picker("People", selection: $creators) {
         Text("Suggested for you").tag(false)

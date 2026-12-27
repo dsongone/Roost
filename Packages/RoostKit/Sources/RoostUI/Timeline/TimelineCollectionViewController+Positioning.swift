@@ -66,8 +66,6 @@
           return .scrollToTop(animated: animated)
         case .item(let id, let alignment, let animated):
           return .scrollToItem(id, alignment: alignment, animated: animated)
-        case .normalizedOffset(let y, let animated):
-          return .scrollToNormalizedOffset(y, animated: animated)
         case .anchor(let anchor):
           if let target = resolveVisualAnchor(for: anchor, input: input) {
             return .farRestore(anchor: target, useFraction: false, overrideUser: true)

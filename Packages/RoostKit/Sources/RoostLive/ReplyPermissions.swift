@@ -112,9 +112,6 @@ public struct LiveReplyPermissions: ReplyPermissionManaging {
   /// be a network failure or unavailable.
   static func preAck(_ error: any Error, wasDispatched: Bool) -> any Error {
     let (outcome, _, codes) = RequestOutcome.describe(error)
-    // A complete write response can carry a definite refusal, provided the response was not
-    // discarded for a superseded/rotated credential. A timeout, cancellation or any failure
-    // without a trusted response cannot prove the write did not happen.
     if wasDispatched {
       // Only a complete, non-partial envelope proves a definite refusal; a timeout, a
       // discarded superseded response or a partial body stays unknown.
@@ -137,12 +134,6 @@ public struct LiveReplyPermissions: ReplyPermissionManaging {
       return PostManagementError.unavailable
     }
     if outcome == "unavailable" { return PostManagementError.unavailable }
-    if outcome.hasPrefix("scheduling-") || outcome.hasPrefix("material-")
-      || outcome == "invalid-request" || outcome == "challenged"
-      || outcome == "cancelled" || outcome.hasPrefix("transport-")
-    {
-      return PostManagementError.network
-    }
     return PostManagementError.network
   }
 

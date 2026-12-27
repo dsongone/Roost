@@ -13,7 +13,10 @@
   enum TimelineListItemSignature: Equatable {
     case retainedFeedback(FeedbackState)
     case ownerHeader(token: AnyHashable?)
-    case localSearchCommunityHeader(community: CommunitySummary)
+    case localSearchCommunityHeader(
+      community: CommunitySummary,
+      readStartedAt: ContinuousClock.Instant?
+    )
     case communityLocalSearchControls
     case localSearchHeader(timeline: TimelineKind, matchingCount: Int, loadedCount: Int)
     case earlierWindowFallback(canReadEarlier: Bool, isLoading: Bool)
@@ -22,6 +25,7 @@
       focused: Bool,
       revealedPosts: Set<String>,
       loads: [LoadDirection: DirectionLoadState],
+      readStartedAt: ContinuousClock.Instant?,
       canReadEarlier: Bool,
       windowLoading: Bool,
       showsWindowGaps: Bool,

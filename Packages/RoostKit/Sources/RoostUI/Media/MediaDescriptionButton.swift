@@ -11,27 +11,36 @@ struct MediaDescriptionButton: View {
   /// Inside a glass capsule of controls (the gallery's bar) the capsule is its background, so
   /// it is plain text there instead of glass inside glass.
   var inCapsule = false
+  /// The presenting surface still allows viewing this media's description.
+  var allowed = true
   @State private var showing = false
   var body: some View {
-    if let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      Button {
-        showing = true
-      } label: {
-        // Capital Latin letters read better with a little tracking at badge size.
-        Group {
-          if inCapsule {
-            Text("ALT").tracking(0.4).font(.subheadline.weight(.semibold))
-          } else {
-            Text("ALT").tracking(0.4).mediaControlLabel()
+    Group {
+      if allowed, let description,
+        !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        Button {
+          showing = true
+        } label: {
+          // Capital Latin letters read better with a little tracking at badge size.
+          Group {
+            if inCapsule {
+              Text("ALT").tracking(0.4).font(.subheadline.weight(.semibold))
+            } else {
+              Text("ALT").tracking(0.4).mediaControlLabel()
+            }
           }
+          .minimumTapTarget(alignment: placement)
         }
-        .minimumTapTarget(alignment: placement)
+        .buttonStyle(.plain).accessibilityIdentifier("media-alt-description")
+        .sheet(isPresented: $showing) {
+          MediaDescriptionSheetView(
+            description: description, isImage: isImage, onClose: { showing = false })
+        }
       }
-      .buttonStyle(.plain).accessibilityIdentifier("media-alt-description")
-      .sheet(isPresented: $showing) {
-        MediaDescriptionSheetView(
-          description: description, isImage: isImage, onClose: { showing = false })
-      }
+    }
+    .onChange(of: allowed) {
+      if !allowed { showing = false }
     }
   }
 }
@@ -60,7 +69,6 @@ struct MediaDescriptionSheetView: View {
         .navigationBarTitleDisplayMode(.inline)
       #endif
       .toolbar {
-        // A panel for reading closes, as the other viewing panels do.
         ToolbarItem(placement: .cancellationAction) { ModalCloseButton(action: onClose) }
         ToolbarItem(placement: .primaryAction) {
           Button("Copy description", systemImage: "doc.on.doc") {

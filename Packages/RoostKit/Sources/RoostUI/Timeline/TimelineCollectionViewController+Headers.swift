@@ -40,7 +40,6 @@
       .margins(.all, 0)
       view.apply(configuration: config)
       view.configuredEnvironmentGeneration = environmentGeneration
-      view.configuredToken = input.sectionControlsToken
       view.setPinned(
         layout.isStickyPinned(), page: stickyPageColor(input))
     }

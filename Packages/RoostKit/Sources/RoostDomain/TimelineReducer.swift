@@ -107,8 +107,6 @@ public enum TimelineReducer {
       case .unknown: break
       }
     }
-    let retainedIDs = Set(state.entries.map { $0.id.entryID })
-    state.unreadEntries = state.unreadEntries.filter { retainedIDs.contains($0.key) }
     for (position, change) in patch.cursors
     where permits(position, direction: patch.direction, original: original, cleared: cleared) {
       switch change {

@@ -184,10 +184,6 @@ public actor UnsentCoordinator {
             owner: owner)
         } catch {
           // A failed persistence commit is reported with the original durable barrier intact.
-          return remember(
-            UnsentTaskSnapshot(
-              draft: saved, receipt: saved.unsent, outcome: .unknown, dispatched: true),
-            owner: owner)
         }
       }
       return remember(
@@ -230,8 +226,6 @@ public actor UnsentCoordinator {
           receipt.confirmedDeleted.count == receipt.operation.targetIDs.count
           ? .confirmed : .unknown
       }
-    } else if case .publishDraft = receipt.operation {
-      outcome = .unknown
     } else {
       let candidates = list.filter { value in
         guard value.content.matches(receipt.content), value.kind == receipt.operation.kind else {

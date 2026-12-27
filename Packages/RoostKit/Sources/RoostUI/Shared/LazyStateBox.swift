@@ -8,8 +8,6 @@
 @MainActor final class LazyStateBox<Value: LazyStateInitializable> {
   private var storage: Value?
 
-  init() {}
-
   var value: Value {
     if let storage { return storage }
     let created = Value()

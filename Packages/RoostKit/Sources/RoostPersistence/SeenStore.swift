@@ -13,7 +13,6 @@ public struct SeenStore: SeenStoring {
     access = ReadingPersistenceAccess(persistence)
     self.policy = policy
   }
-  /// Deletes the reading history of accounts that are no longer on this device.
   public func retainAccounts(_ accounts: Set<AccountID>) async throws {
     let persistence = try await access.worker()
     return try await persistence.retainSeen(accounts)

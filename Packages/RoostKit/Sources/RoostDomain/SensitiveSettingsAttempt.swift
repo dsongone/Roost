@@ -23,6 +23,16 @@ public protocol SensitiveSettingsJournaling: Sendable {
   func begin(_ attempt: SensitiveSettingsAttempt) async throws
   func update(_ attempt: SensitiveSettingsAttempt) async throws
   func finish(_ attempt: SensitiveSettingsAttempt) async throws
+  func finish(_ attempt: SensitiveSettingsAttempt, authorizedBy owner: AccountRef) async throws
   func releaseUndispatched(_ attempt: SensitiveSettingsAttempt) async throws
   func canReconcile(_ attempt: SensitiveSettingsAttempt) async -> Bool
+}
+
+extension SensitiveSettingsJournaling {
+  public func finish(
+    _ attempt: SensitiveSettingsAttempt, authorizedBy owner: AccountRef
+  ) async throws {
+    guard owner.id == attempt.owner.id else { throw OwnershipError.superseded }
+    try await finish(attempt)
+  }
 }

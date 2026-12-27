@@ -98,8 +98,6 @@ public struct TimelinePageView: View {
   @Environment(\.networkPath.isSatisfied) var networkSatisfied
   @Environment(\.dynamicTypeSize) var dynamicType
   @Environment(\.readingDisplay.density) var density
-  @Environment(\.readingDisplay.typography) var typography
-  @Environment(\.readingDisplay.lineHeight) var readingLineHeight
   @State var retainedPreheatedPost: (post: PostRowModel, revision: UInt64)?
   /// Measured height of the SwiftUI bottom new-posts bar inset forwarded to the collection controller.
   @State var bottomNewPostsBarHeight: CGFloat = 0
@@ -171,12 +169,6 @@ public struct TimelinePageView: View {
     var page = self
     page.sectionControlsContent = AnyView(content())
     page.sectionControlsToken = AnyHashable(id)
-    return page
-  }
-  func ownerHeader<Header: View>(@ViewBuilder _ content: () -> Header) -> Self {
-    var page = self
-    page.ownerHeaderContent = AnyView(content())
-    page.ownerHeaderToken = nil
     return page
   }
   func ownerHeader<ID: Hashable, Header: View>(id: ID, @ViewBuilder _ content: () -> Header)

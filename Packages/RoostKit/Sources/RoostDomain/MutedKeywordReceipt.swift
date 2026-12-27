@@ -16,9 +16,13 @@ public struct MutedKeywordIntent: Sendable, Equatable, Codable {
     self.excludeFollowing = excludeFollowing
     self.duration = duration
   }
+  public static let maximumCharacterCount = 140
+  public static let maximumUTF8ByteCount = 16_384
+
   public func validate() throws {
     guard !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      keyword.count <= 140,
+      keyword.count <= Self.maximumCharacterCount,
+      keyword.utf8.count <= Self.maximumUTF8ByteCount,
       !keyword.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
       !surfaces.isEmpty, Set(surfaces).count == surfaces.count
     else { throw NotificationFilterError.malformed }

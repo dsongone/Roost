@@ -15,22 +15,9 @@ public actor PersistenceActor {
     var draftNeighborScan: (@Sendable () -> Void)?
     func recordDraftActorEntry() { draftActorEntry?(Thread.isMainThread) }
     func recordDraftNeighborScan() { draftNeighborScan?() }
-    private var publicationCommitBoundary: (@Sendable () throws -> Void)?
-    func setPublicationCommitBoundary(_ action: @escaping @Sendable () throws -> Void) {
-      publicationCommitBoundary = action
-    }
-    func checkPublicationCommitBoundary() throws { try publicationCommitBoundary?() }
-    func persistentHistoryTransactionCount() throws -> Int {
-      guard databaseFileURL != nil else { return 0 }
-      return try modelContext.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>()).count
-    }
-    func totalCustomTimelineSourceRowCount() throws -> Int {
-      try modelContext.fetchCount(FetchDescriptor<CustomTimelineSourceRecord>())
-    }
   #else
     func recordDraftActorEntry() {}
     func recordDraftNeighborScan() {}
-    func checkPublicationCommitBoundary() throws {}
   #endif
   nonisolated let preferenceQueue = PreferenceExecutionQueue()
   var preferenceGenerations: [AccountID: UInt64] = [:]
@@ -44,7 +31,12 @@ public actor PersistenceActor {
   private var readingCreation: Task<ReadingPersistenceActor, any Error>?
   private var readingDatabaseInstance: RoostReadingDatabase?
   private var retiredWorkloadGenerations: [AccountID: UInt64] = [:]
+  private var beforeActiveAccountSnapshot: (@Sendable () throws -> Void)?
   private nonisolated let associatedCacheRoots = Mutex<Set<URL>>([])
+
+  func setBeforeActiveAccountSnapshotForTesting(_ hook: (@Sendable () throws -> Void)?) {
+    beforeActiveAccountSnapshot = hook
+  }
 
   nonisolated func registerCacheRoot(_ root: URL) {
     associatedCacheRoots.withLock { _ = $0.insert(root.standardizedFileURL) }
@@ -105,15 +97,17 @@ public actor PersistenceActor {
   func activeAccountSnapshot() throws -> (
     accounts: Set<AccountID>, generations: [AccountID: UInt64]
   ) {
+    try beforeActiveAccountSnapshot?()
     var accounts: Set<AccountID> = []
     var generations: [AccountID: UInt64] = [:]
     for row in try modelContext.fetch(FetchDescriptor<AccountRecord>()) where !row.pendingRemoval {
-      guard let provider = Provider(rawValue: row.provider), !row.userID.isEmpty else { continue }
+      guard let provider = Provider(rawValue: row.provider), !row.userID.isEmpty,
+        let gen = UInt64(row.generation)
+      else { throw PersistenceError.corruptRecord }
       let account = AccountID(provider: provider, userID: row.userID)
+      guard row.key == account.storageKey else { throw PersistenceError.corruptRecord }
       accounts.insert(account)
-      if let gen = UInt64(row.generation) {
-        generations[account] = max(generations[account] ?? 0, gen)
-      }
+      generations[account] = max(generations[account] ?? 0, gen)
     }
     return (accounts, generations)
   }
@@ -418,8 +412,13 @@ public actor PersistenceActor {
     retiredWorkloadGenerations[account] = generation
     try? existingReadingDatabase()?.setAccountFence(account: account, retiredGeneration: generation)
     await readingPersistence?.prepareRemoval(account, generation: generation)
-    for cacheRoot in associatedCacheRoots.withLock({ $0 }) {
+    let cacheRoots = Array(associatedCacheRoots.withLock({ $0 }))
+    for cacheRoot in cacheRoots {
       MediaIndexActor.shared(root: cacheRoot).prepareRemoval(account, generation: generation)
+    }
+    for cacheRoot in cacheRoots {
+      await MediaIndexActor.shared(root: cacheRoot).beginRemovalAndDrain(
+        account, generation: generation)
     }
     return plan
   }

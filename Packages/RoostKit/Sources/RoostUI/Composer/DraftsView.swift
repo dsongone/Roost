@@ -1,8 +1,6 @@
 #if canImport(UIKit)
-  import CoreTransferable
   import Foundation
   import Observation
-  import PhotosUI
   import RoostAppleBridges
   import RoostApplication
   import RoostDomain
@@ -12,7 +10,6 @@
   import RoostText
   import SwiftUI
   import UIKit
-  import UniformTypeIdentifiers
 
   /// Drafts: on-device drafts, threads, X drafts and scheduled posts, and post activity. Every
   /// draft is a `DraftRow`; a row is deleted by swiping it or from its context menu, and X drafts

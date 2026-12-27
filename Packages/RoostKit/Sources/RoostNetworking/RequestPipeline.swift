@@ -312,6 +312,10 @@ public struct RequestPipeline: Sendable {
     (try? gate.validate(endpoint)) != nil
   }
 
+  func readFlightObservations() async -> AsyncStream<CoalescerStatistics> {
+    await coalescer.observations()
+  }
+
   @concurrent
   public func execute<Value: Sendable>(
     endpoint: PipelineEndpoint, context: PipelineContext, bodyFile: URL? = nil,
@@ -419,7 +423,9 @@ public struct RequestPipeline: Sendable {
           bodyFile: bodyFile, crossOrigin: crossOrigin,
           onTransportDispatch: onTransportDispatch, deadline: deadline,
           uploadProgress: uploadProgress)
-      } catch let error as SchedulingError { throw error } catch let failure as RequestFailure {
+      } catch let error as SchedulingError { throw error } catch let error as DeadlineError {
+        throw error
+      } catch let failure as RequestFailure {
         throw failure
       } catch {
         let failure = ResponseDecoder.transportFailure(error)
@@ -524,6 +530,46 @@ public struct RequestPipeline: Sendable {
     return (signed, reference)
   }
 
+  private struct CoalescedReadParticipant: Sendable {
+    let signed: URLRequest
+    let context: PipelineContext
+    let lease: RequestLease?
+    let deadline: Duration?
+    let onTransportDispatch: (@Sendable () -> Void)?
+  }
+
+  private func validateActiveParticipants(
+    _ activeParticipants: @Sendable () async -> [CoalescedParticipant<CoalescedReadParticipant>]
+  ) async throws -> [CoalescedReadParticipant] {
+    var failed: Set<UUID> = []
+    var lastError: (any Error)?
+    while true {
+      try Task.checkCancellation()
+      let participants = await activeParticipants()
+      guard !participants.isEmpty else { throw CancellationError() }
+      var valid: [CoalescedReadParticipant] = []
+      var triedNew = false
+      for entry in participants where !failed.contains(entry.id) {
+        triedNew = true
+        try Task.checkCancellation()
+        do {
+          try await check(
+            .beforeAuthentication, context: entry.value.context, lease: entry.value.lease)
+          valid.append(entry.value)
+        } catch is CancellationError {
+          try Task.checkCancellation()
+          failed.insert(entry.id)
+          lastError = CancellationError()
+        } catch {
+          failed.insert(entry.id)
+          lastError = error
+        }
+      }
+      if !valid.isEmpty { return valid }
+      if !triedNew { throw lastError ?? RequestFailure.superseded }
+    }
+  }
+
   /// Local capacity can suspend; ownership is checked again after admission.
   private func send(
     _ signed: URLRequest, unsigned: URLRequest, url: URL, endpoint: PipelineEndpoint,
@@ -531,64 +577,88 @@ public struct RequestPipeline: Sendable {
     onTransportDispatch: (@Sendable () -> Void)? = nil, deadline: Duration?,
     uploadProgress: (@Sendable (Int64) -> Void)?
   ) async throws -> NetworkResponse {
-    let finalRequest = signed
-    let finalLease = lease
-    let serverWaitBudget: (@Sendable () async throws -> Duration?)? =
-      endpoint.action == .read && endpoint.idempotent
-      ? { @Sendable in
-        try await check(.beforeAuthentication, context: context, lease: finalLease)
-        guard let deadline else { return nil }
-        let remaining = deadline - (await clock.now())
-        guard remaining > .zero else { throw DeadlineError.exceeded }
-        return remaining
-      } : nil
-    let sendAttempt: @Sendable () async throws -> NetworkResponse = {
-      let permit = try await scheduler.acquire(
-        origin: NetworkOrigin(url), serverWaitBudget: serverWaitBudget)
-      let signpost = requestSignposter.beginInterval(
-        "Request", id: requestSignposter.makeSignpostID(),
-        "\(endpoint.key.contractID, privacy: .public) \(endpoint.key.channel.rawValue, privacy: .public).\(endpoint.key.profileVersion, privacy: .public)"
-      )
-      do {
-        // Acquisition suspends; a once-valid signed request may now belong to an old
-        // session or credential revision. Refuse it before any transport side effect.
-        try await check(.beforeAuthentication, context: context, lease: finalLease)
-        // The caller can now know the request may have reached the transport. Anything that
-        // fails after this point is not proof that nothing was sent.
-        let observation = try context.beginObservation?()
-        onTransportDispatch?()
-        let result: NetworkResponse
-        if let bodyFile {
-          result = try await transport.upload(
-            finalRequest, fromFile: bodyFile, maximumBytes: endpoint.maximumBytes,
-            progress: uploadProgress)
-        } else {
-          result = try await transport.send(finalRequest, maximumBytes: endpoint.maximumBytes)
+    let participant = CoalescedReadParticipant(
+      signed: signed, context: context, lease: lease, deadline: deadline,
+      onTransportDispatch: onTransportDispatch)
+    let runAttempt:
+      @Sendable (@escaping @Sendable () async -> [CoalescedParticipant<CoalescedReadParticipant>])
+        async throws -> NetworkResponse = { activeParticipants in
+          let serverWaitBudget: (@Sendable () async throws -> Duration?)? =
+            endpoint.action == .read && endpoint.idempotent
+            ? { @Sendable in
+              let valid = try await validateActiveParticipants(activeParticipants)
+              let now = await clock.now()
+              var maxRemaining: Duration?
+              var hasUnbounded = false
+              for active in valid {
+                if let participantDeadline = active.deadline {
+                  let remaining = participantDeadline - now
+                  if remaining > .zero {
+                    maxRemaining = maxRemaining.map { max($0, remaining) } ?? remaining
+                  }
+                } else {
+                  hasUnbounded = true
+                }
+              }
+              if let maxRemaining { return maxRemaining }
+              if hasUnbounded { return nil }
+              throw DeadlineError.exceeded
+            } : nil
+          return try await executeAttempt(lease: lease) {
+            let permit = try await scheduler.acquire(
+              origin: NetworkOrigin(url), serverWaitBudget: serverWaitBudget)
+            let signpost = requestSignposter.beginInterval(
+              "Request", id: requestSignposter.makeSignpostID(),
+              "\(endpoint.key.contractID, privacy: .public) \(endpoint.key.channel.rawValue, privacy: .public).\(endpoint.key.profileVersion, privacy: .public)"
+            )
+            do {
+              // Acquisition suspends; a once-valid signed request may now belong to an old
+              // session or credential revision, or an earlier coalesced waiter may have left.
+              // Revalidate against still-active participants before any transport side effect.
+              let valid = try await validateActiveParticipants(activeParticipants)
+              guard let selected = valid.first else { throw CancellationError() }
+              try Task.checkCancellation()
+              // The caller can now know the request may have reached the transport. Anything that
+              // fails after this point is not proof that nothing was sent.
+              let observation = try selected.context.beginObservation?()
+              for active in valid {
+                active.onTransportDispatch?()
+              }
+              let result: NetworkResponse
+              if let bodyFile {
+                result = try await transport.upload(
+                  selected.signed, fromFile: bodyFile, maximumBytes: endpoint.maximumBytes,
+                  progress: uploadProgress)
+              } else {
+                result = try await transport.send(
+                  selected.signed, maximumBytes: endpoint.maximumBytes)
+              }
+              requestSignposter.endInterval(
+                "Request", signpost, "\(result.timingSummary, privacy: .public)")
+              await scheduler.release(permit)
+              return result.observed(observation)
+            } catch {
+              requestSignposter.endInterval(
+                "Request", signpost,
+                "\(Task.isCancelled ? "cancelled" : "failed", privacy: .public)")
+              await scheduler.release(permit)
+              throw error
+            }
+          }
         }
-        requestSignposter.endInterval(
-          "Request", signpost, "\(result.timingSummary, privacy: .public)")
-        await scheduler.release(permit)
-        return result.observed(observation)
-      } catch {
-        requestSignposter.endInterval(
-          "Request", signpost, "\(Task.isCancelled ? "cancelled" : "failed", privacy: .public)")
-        await scheduler.release(permit)
-        throw error
-      }
-    }
-    let operation: @Sendable () async throws -> NetworkResponse = {
-      try await executeAttempt(lease: finalLease, work: sendAttempt)
-    }
+    let single = CoalescedParticipant(id: UUID(), value: participant)
     // Explicit fresh consumers own their HTTP attempt and cancellation. They cannot join
     // either an old ordinary flight or another fresh caller still preparing its request.
-    if !allowsReadCoalescing { return try await operation() }
+    if !allowsReadCoalescing {
+      return try await runAttempt { Task.isCancelled ? [] : [single] }
+    }
     // A freshness boundary only joins a flight that started after it (see ReadCoalescer).
     if endpoint.action == .read && endpoint.idempotent {
       return try await coalescer.perform(
         key: ReadFlightKey(unsigned, endpoint: endpoint, lease: lease, crossOrigin: crossOrigin),
-        notBefore: context.readNotBefore, operation: operation)
+        notBefore: context.readNotBefore, participant: participant, operation: runAttempt)
     } else {
-      return try await operation()
+      return try await runAttempt { Task.isCancelled ? [] : [single] }
     }
   }
 

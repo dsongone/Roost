@@ -56,8 +56,8 @@ import RoostPlatform
       snoozeTopics: LiveSnoozeTopicSource(
         context: context.plainRequests, catalog: ReviewedSnoozeCatalog()),
       typeahead: LiveTypeaheadSearch(
-        context: context.plainRequests, catalog: ReviewedTypeaheadCatalog()),
-      gifs: LiveGifSearch(context: context.plainRequests, catalog: ReviewedGifCatalog()),
+        context: context.requests, catalog: ReviewedTypeaheadCatalog()),
+      gifs: LiveGifSearch(context: context.requests, catalog: ReviewedGifCatalog()),
       translator: translator,
       paths: SystemNetworkPaths(),
       imageTransport: DeferredHTTPTransport { try URLSessionTransport() },

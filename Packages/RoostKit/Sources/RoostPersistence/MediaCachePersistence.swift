@@ -18,35 +18,83 @@ actor MediaIndexActor {
       return created
     }
   }
-  static func resetForTesting(root: URL) {
-    let key = root.standardizedFileURL.path
-    registry.withLock { _ = $0.removeValue(forKey: key) }
+
+  private struct GateState: Sendable {
+    var retiredGenerations: [AccountID: UInt64] = [:]
+    var generationFloors: [AccountID: UInt64] = [:]
   }
 
   private var generations: [AccountID: UInt64] = [:]
-  private var pendingTouches: [String: Int64] = [:]
+  private var pendingTouches: [String: (namespace: String, order: Int64)] = [:]
   private var localSequence: Int64?
   private var touchFlushTask: Task<Void, Never>?
   private var activeRetiredDirectories: Set<String> = []
-  var mediaCommits = 0
-  var pendingTouchCount: Int { pendingTouches.count }
 
   func synchronizeMedia(_ owner: AccountRef) {
+    applyPendingGenerationFloor(for: owner.id)
     if owner.sessionGeneration > (generations[owner.id] ?? 0) {
       generations[owner.id] = owner.sessionGeneration
     }
   }
 
-  private nonisolated let retiredGenerations = Mutex<[AccountID: UInt64]>([:])
+  private nonisolated let gate = Mutex(GateState())
 
   nonisolated func prepareRemoval(_ account: AccountID, generation: UInt64) {
-    retiredGenerations.withLock { map in
-      map[account] = max(generation, map[account] ?? 0)
+    gate.withLock { state in
+      state.retiredGenerations[account] = max(generation, state.retiredGenerations[account] ?? 0)
+      state.generationFloors.removeValue(forKey: account)
     }
   }
 
   nonisolated func noteInstalled(_ account: AccountID, generation: UInt64) {
-    _ = retiredGenerations.withLock { $0.removeValue(forKey: account) }
+    gate.withLock { state in
+      state.retiredGenerations.removeValue(forKey: account)
+      state.generationFloors[account] = generation
+    }
+  }
+
+  nonisolated func clearRemovalFence(_ account: AccountID) {
+    gate.withLock { state in
+      state.retiredGenerations.removeValue(forKey: account)
+      state.generationFloors[account] = 0
+    }
+  }
+
+  /// Revokes admission immediately (nonisolated) and awaits the actor executor so any already
+  /// admitted in-flight `storeMedia` write finishes and cleans up before account rows and disk
+  /// directories are removed.
+  nonisolated func beginRemovalAndDrain(_ account: AccountID, generation: UInt64) async {
+    prepareRemoval(account, generation: generation)
+    await finishDrainingRemoval(account)
+  }
+
+  private func finishDrainingRemoval(_ account: AccountID) {
+    generations.removeValue(forKey: account)
+    let namespace = PersistenceActor.mediaNamespace(account)
+    pendingTouches = pendingTouches.filter { $0.value.namespace != namespace }
+  }
+
+  func removeAccountDirectoryOnDisk(account: AccountID, cacheRoot: URL) async throws {
+    let namespace = PersistenceActor.mediaNamespace(account)
+    pendingTouches = pendingTouches.filter { $0.value.namespace != namespace }
+    let files = MediaCacheFiles(root: cacheRoot)
+    let candidates = try files.removalCandidates { $0 == namespace }
+    let retired = try files.stageRemoval(candidates)
+    _ = try await removeRetired(retired, files: files)
+  }
+
+  private func applyPendingGenerationFloor(for account: AccountID) {
+    if let floor = gate.withLock({ $0.generationFloors.removeValue(forKey: account) }) {
+      generations[account] = floor
+    }
+  }
+
+  private func checkNotRetired(_ owner: AccountRef?) throws {
+    guard let owner else { return }
+    let retired = gate.withLock { $0.retiredGenerations[owner.id] }
+    if let retired, owner.sessionGeneration <= retired {
+      throw MediaCacheError.superseded
+    }
   }
 
   private func validate(_ scope: MediaCacheScope, owner: AccountRef?) throws {
@@ -56,9 +104,8 @@ actor MediaIndexActor {
       guard owner == nil else { throw MediaCacheError.wrongOwner }
     case .account(let id):
       guard let owner, owner.id == id else { throw MediaCacheError.wrongOwner }
-      if let retired = retiredGenerations.withLock({ $0[id] }), owner.sessionGeneration <= retired {
-        throw MediaCacheError.superseded
-      }
+      try checkNotRetired(owner)
+      applyPendingGenerationFloor(for: id)
       guard owner.sessionGeneration >= (generations[id] ?? 0) else {
         throw MediaCacheError.superseded
       }
@@ -110,10 +157,10 @@ actor MediaIndexActor {
     guard !pendingTouches.isEmpty else { return }
     let batch = pendingTouches
     pendingTouches.removeAll()
-    for (keyDigest, order) in batch {
+    for (keyDigest, entry) in batch {
       try conn.execute(
         sql: "UPDATE media_entry SET access_order = MAX(access_order, ?) WHERE key_digest = ?",
-        arguments: [order, keyDigest])
+        arguments: [entry.order, keyDigest])
     }
     try persistSequence(conn)
   }
@@ -134,14 +181,15 @@ actor MediaIndexActor {
       try db.write { conn in
         try applyPendingTouches(conn)
       }
-      mediaCommits += 1
     } catch {
       Diagnostics(category: .persistence).record(.mediaCacheAccessFlushFailed)
       throw error
     }
   }
 
-  private func recordTouch(keyDigest: String, db: RoostCacheDatabase, cacheRoot: URL) throws {
+  private func recordTouch(
+    keyDigest: String, namespace: String, db: RoostCacheDatabase, cacheRoot: URL
+  ) throws {
     let order: Int64
     if let current = localSequence {
       guard current < Int64.max else { throw MediaCacheError.sequenceExhausted }
@@ -157,7 +205,7 @@ actor MediaIndexActor {
       guard order >= 0, order < Int64.max else { throw MediaCacheError.sequenceExhausted }
       localSequence = order + 1
     }
-    pendingTouches[keyDigest] = localSequence
+    pendingTouches[keyDigest] = (namespace: namespace, order: localSequence ?? order)
     if pendingTouches.count >= 256 {
       try flushMediaAccesses(cacheRoot: cacheRoot)
     } else if touchFlushTask == nil {
@@ -210,7 +258,8 @@ actor MediaIndexActor {
         .mediaCacheReadFailed, cause: classifyPersistenceFailure(error), stage: .cacheRead)
       return nil
     }
-    try recordTouch(keyDigest: keyDigest, db: db, cacheRoot: configuration.cacheRoot)
+    try recordTouch(
+      keyDigest: keyDigest, namespace: namespaceDigest, db: db, cacheRoot: configuration.cacheRoot)
     _ = now
     return MediaCachedBytes(data: data, expiresAt: Date(timeIntervalSince1970: row.expiresAt))
   }
@@ -260,76 +309,94 @@ actor MediaIndexActor {
       classify: classifyPersistenceFailure
     ) {
       try validate(key.scope, owner: owner)
+      if let owner, let existingDB = try RoostCacheDatabase.existing(root: configuration.cacheRoot)
+      {
+        try existingDB.read { conn in
+          try checkFence(conn, owner: owner)
+        }
+      }
       let policy = configuration.policy
       let expires = try validatedExpiration(data: data, policy: policy, now: now, maxAge: maxAge)
       let keyDigest = key.digest
       let namespaceDigest = key.namespaceDigest
       let contentHash = MediaCacheFiles.digest(data)
       let byteCount = Int64(data.count)
-      try configuration.files.write(data, namespace: namespaceDigest, blob: contentHash)
-      let db = try RoostCacheDatabase.shared(root: configuration.cacheRoot)
-      let unreferenced: [MediaBlobIdentity] = try db.write { conn in
-        try checkFence(conn, owner: owner)
-        try applyPendingTouches(conn)
-        let order = try nextOrder(conn)
-        var dropped: [MediaBlobIdentity] = []
-        if let existing = try Row.fetchOne(
-          conn,
-          sql: "SELECT namespace, content_hash FROM media_entry WHERE key_digest = ?",
-          arguments: [keyDigest])
-        {
-          if let gone = try Self.decrementBlob(
-            conn, namespace: existing["namespace"], hash: existing["content_hash"])
+      let wroteNewBlob = try configuration.files.write(
+        data, namespace: namespaceDigest, blob: contentHash)
+      let db: RoostCacheDatabase
+      let unreferenced: [MediaBlobIdentity]
+      do {
+        try checkNotRetired(owner)
+        db = try RoostCacheDatabase.shared(root: configuration.cacheRoot)
+        unreferenced = try db.write { conn in
+          try checkNotRetired(owner)
+          try checkFence(conn, owner: owner)
+          try applyPendingTouches(conn)
+          let order = try nextOrder(conn)
+          var dropped: [MediaBlobIdentity] = []
+          if let existing = try Row.fetchOne(
+            conn,
+            sql: "SELECT namespace, content_hash FROM media_entry WHERE key_digest = ?",
+            arguments: [keyDigest])
           {
-            dropped.append(gone)
+            if let gone = try Self.decrementBlob(
+              conn, namespace: existing["namespace"], hash: existing["content_hash"])
+            {
+              dropped.append(gone)
+            }
           }
-        }
-        if let existingBlobBytes = try Int64.fetchOne(
-          conn,
-          sql: "SELECT byte_count FROM media_blob WHERE namespace = ? AND content_hash = ?",
-          arguments: [namespaceDigest, contentHash])
-        {
-          guard existingBlobBytes == byteCount else { throw MediaCacheError.corruptIndex }
-          try conn.execute(
-            sql: """
-              UPDATE media_blob SET ref_count = ref_count + 1
-              WHERE namespace = ? AND content_hash = ?
-              """,
+          if let existingBlobBytes = try Int64.fetchOne(
+            conn,
+            sql: "SELECT byte_count FROM media_blob WHERE namespace = ? AND content_hash = ?",
             arguments: [namespaceDigest, contentHash])
-        } else {
+          {
+            guard existingBlobBytes == byteCount else { throw MediaCacheError.corruptIndex }
+            try conn.execute(
+              sql: """
+                UPDATE media_blob SET ref_count = ref_count + 1
+                WHERE namespace = ? AND content_hash = ?
+                """,
+              arguments: [namespaceDigest, contentHash])
+          } else {
+            try conn.execute(
+              sql: """
+                INSERT INTO media_blob (namespace, content_hash, byte_count, ref_count)
+                VALUES (?, ?, ?, 1)
+                """,
+              arguments: [namespaceDigest, contentHash, byteCount])
+          }
           try conn.execute(
             sql: """
-              INSERT INTO media_blob (namespace, content_hash, byte_count, ref_count)
-              VALUES (?, ?, ?, 1)
+              INSERT INTO media_entry (
+                key_digest, namespace, content_hash, byte_count, stored_at, expires_at, access_order
+              ) VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(key_digest) DO UPDATE SET
+                namespace = excluded.namespace,
+                content_hash = excluded.content_hash,
+                byte_count = excluded.byte_count,
+                stored_at = excluded.stored_at,
+                expires_at = excluded.expires_at,
+                access_order = excluded.access_order
               """,
-            arguments: [namespaceDigest, contentHash, byteCount])
+            arguments: [
+              keyDigest, namespaceDigest, contentHash, byteCount,
+              now.timeIntervalSince1970, expires.timeIntervalSince1970, order,
+            ])
+          dropped.append(
+            contentsOf: try Self.evictOverBudget(
+              conn, capacity: Int64(policy.byteCapacity), maxEntries: policy.maximumEntries,
+              protectedKey: keyDigest))
+          try persistSequence(conn)
+          try configuration.beforeIndexCommit()
+          return dropped
         }
-        try conn.execute(
-          sql: """
-            INSERT INTO media_entry (
-              key_digest, namespace, content_hash, byte_count, stored_at, expires_at, access_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(key_digest) DO UPDATE SET
-              namespace = excluded.namespace,
-              content_hash = excluded.content_hash,
-              byte_count = excluded.byte_count,
-              stored_at = excluded.stored_at,
-              expires_at = excluded.expires_at,
-              access_order = excluded.access_order
-            """,
-          arguments: [
-            keyDigest, namespaceDigest, contentHash, byteCount,
-            now.timeIntervalSince1970, expires.timeIntervalSince1970, order,
-          ])
-        dropped.append(
-          contentsOf: try Self.evictOverBudget(
-            conn, capacity: Int64(policy.byteCapacity), maxEntries: policy.maximumEntries,
-            protectedKey: keyDigest))
-        try persistSequence(conn)
-        try configuration.beforeIndexCommit()
-        return dropped
+      } catch MediaCacheError.superseded {
+        if wroteNewBlob {
+          try? configuration.files.remove(namespace: namespaceDigest, blob: contentHash)
+          configuration.files.removeNamespaceDirectoryIfEmpty(namespaceDigest)
+        }
+        throw MediaCacheError.superseded
       }
-      mediaCommits += 1
       let stillReferenced = try referencedBlobs(db: db)
       let toDelete = Set(unreferenced).filter { !stillReferenced.contains($0) }
       if !toDelete.isEmpty {
@@ -405,7 +472,6 @@ actor MediaIndexActor {
       return try Self.decrementBlob(conn, namespace: namespaceDigest, hash: row["content_hash"])
     }
     if let gone {
-      mediaCommits += 1
       try configuration.files.remove(namespace: gone.namespace, blob: gone.hash)
     }
   }
@@ -415,6 +481,7 @@ actor MediaIndexActor {
   ) async throws {
     try validate(scope, owner: owner)
     let namespace = MediaByteKey(scope: scope, resource: "", variant: "").namespaceDigest
+    pendingTouches = pendingTouches.filter { $0.value.namespace != namespace }
     let candidates = try configuration.files.removalCandidates { $0 == namespace }
     if let db = try RoostCacheDatabase.existing(root: configuration.cacheRoot) {
       let deleted: Int = try db.write { conn in
@@ -424,7 +491,6 @@ actor MediaIndexActor {
         return count
       }
       if deleted > 0 {
-        mediaCommits += 1
         db.incrementalVacuum()
       }
     }
@@ -438,6 +504,7 @@ actor MediaIndexActor {
     let namespaces = Set(accounts.map(PersistenceActor.mediaNamespace)).union([
       PersistenceActor.publicMediaNamespace
     ])
+    pendingTouches = pendingTouches.filter { namespaces.contains($0.value.namespace) }
     let candidates = try configuration.files.removalCandidates { !namespaces.contains($0) }
     if let db = try RoostCacheDatabase.existing(root: configuration.cacheRoot) {
       let deleted: Int = try db.write { conn in
@@ -455,7 +522,6 @@ actor MediaIndexActor {
         return count
       }
       if deleted > 0 {
-        mediaCommits += 1
         db.incrementalVacuum()
       }
     }
@@ -475,8 +541,7 @@ actor MediaIndexActor {
       var orphans = try configuration.files.removeSweepCandidates(
         work.candidates, references: [], now: now, grace: policy.orphanGrace)
       orphans += try await removeRetired(work.retiredDirectories, files: configuration.files)
-      return MediaCacheCleanup(
-        removedEntries: 0, removedOrphans: orphans, indexedBytes: 0, skipped: false)
+      return MediaCacheCleanup(removedEntries: 0, removedOrphans: orphans, skipped: false)
     }
     if !force {
       let lastCleanup: Double? = try db.read { conn in
@@ -486,14 +551,12 @@ actor MediaIndexActor {
       if let lastCleanup {
         let last = Date(timeIntervalSince1970: lastCleanup)
         if now >= last && now.timeIntervalSince(last) < policy.cleanupInterval {
-          return MediaCacheCleanup(
-            removedEntries: 0, removedOrphans: 0, indexedBytes: nil, skipped: true)
+          return MediaCacheCleanup(removedEntries: 0, removedOrphans: 0, skipped: true)
         }
       }
     }
     let cutoff = now.timeIntervalSince1970 - policy.retention
-    let outcome: (removed: Int, dropped: [MediaBlobIdentity], indexedBytes: Int) = try db.write {
-      conn in
+    let outcome: (removed: Int, dropped: [MediaBlobIdentity]) = try db.write { conn in
       try applyPendingTouches(conn)
       var removed = 0
       var dropped: [MediaBlobIdentity] = []
@@ -522,11 +585,8 @@ actor MediaIndexActor {
           ON CONFLICT(key) DO UPDATE SET date_value = excluded.date_value
           """,
         arguments: [now.timeIntervalSince1970])
-      let totalBytes =
-        try Int.fetchOne(conn, sql: "SELECT COALESCE(SUM(byte_count), 0) FROM media_blob") ?? 0
-      return (removed, dropped, totalBytes)
+      return (removed, dropped)
     }
-    mediaCommits += 1
     if !outcome.dropped.isEmpty {
       try configuration.files.remove(Set(outcome.dropped))
       db.incrementalVacuum()
@@ -542,61 +602,7 @@ actor MediaIndexActor {
     }
     orphans += try await removeRetired(work.retiredDirectories, files: configuration.files)
     return MediaCacheCleanup(
-      removedEntries: outcome.removed, removedOrphans: orphans, indexedBytes: outcome.indexedBytes,
-      skipped: false)
-  }
-
-  /// Debug/test helper returning exact `(entryCount, totalBytes)` from SQLite.
-  func indexedBudget(cacheRoot: URL) throws -> (count: Int, bytes: Int64) {
-    guard let db = try RoostCacheDatabase.existing(root: cacheRoot) else { return (0, 0) }
-    return try db.read { conn in
-      let count = try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM media_entry") ?? 0
-      let bytes =
-        try Int64.fetchOne(conn, sql: "SELECT COALESCE(SUM(byte_count), 0) FROM media_blob") ?? 0
-      return (count, bytes)
-    }
-  }
-
-  /// Bulk-seeds `count` distinct keys referencing one shared blob in a single SQLite transaction
-  /// so `@testable` persistence tests can benchmark 20,000-row budgets without importing GRDB.
-  func seedSharedBlobEntries(
-    cacheRoot: URL, scope: MediaCacheScope, data: Data, count: Int, storedAt: Date,
-    expiresAt: Date
-  ) throws {
-    let files = MediaCacheFiles(root: cacheRoot)
-    let namespace = MediaByteKey(scope: scope, resource: "", variant: "").namespaceDigest
-    let hash = MediaCacheFiles.digest(data)
-    try files.write(data, namespace: namespace, blob: hash)
-    let db = try RoostCacheDatabase.shared(root: cacheRoot)
-    let storedTs = storedAt.timeIntervalSince1970
-    let expiresTs = expiresAt.timeIntervalSince1970
-    let byteCount = Int64(data.count)
-    try db.write { conn in
-      try conn.execute(
-        sql: """
-          INSERT INTO media_blob (namespace, content_hash, byte_count, ref_count)
-          VALUES (?, ?, ?, ?)
-          ON CONFLICT(namespace, content_hash) DO UPDATE SET ref_count = excluded.ref_count
-          """,
-        arguments: [namespace, hash, byteCount, count])
-      for index in 0..<count {
-        let key = MediaByteKey(scope: scope, resource: "seed-\(index)", variant: "original").digest
-        try conn.execute(
-          sql: """
-            INSERT OR REPLACE INTO media_entry (
-              key_digest, namespace, content_hash, byte_count, stored_at, expires_at, access_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-          arguments: [key, namespace, hash, byteCount, storedTs, expiresTs, Int64(index + 1)])
-      }
-      try conn.execute(
-        sql: """
-          INSERT INTO cache_meta (key, int_value) VALUES ('media_access_seq', ?)
-          ON CONFLICT(key) DO UPDATE SET int_value = MAX(cache_meta.int_value, excluded.int_value)
-          """,
-        arguments: [Int64(count)])
-    }
-    localSequence = nil
+      removedEntries: outcome.removed, removedOrphans: orphans, skipped: false)
   }
 
   private func referencedBlobs(db: RoostCacheDatabase) throws -> Set<MediaBlobIdentity> {

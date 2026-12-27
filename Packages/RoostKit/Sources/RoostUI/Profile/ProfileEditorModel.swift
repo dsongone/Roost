@@ -12,6 +12,7 @@ public final class ProfileEditorModel {
   }
   public private(set) var phase: Phase = .loading
   public private(set) var baseline: OwnProfileSnapshot?
+  public private(set) var pendingReceipt: ProfileEditReceipt?
   public var fields = OwnProfileFields(name: "", bio: "", location: "", website: "")
   public private(set) var cacheSaved = true
   public let owner: AccountRef
@@ -30,8 +31,13 @@ public final class ProfileEditorModel {
   public var canEditFields: Bool { phase == .ready || phase == .saved || phase == .notSaved }
   /// Invalid edits also need protection; save eligibility is not a dirty-state check.
   public var hasUnsavedChanges: Bool {
-    // An uncertain write already has a durable receipt. Closing does not discard that intent.
-    phase != .uncertain && baseline.map { fields != $0.fields } == true
+    guard let baseline else { return false }
+    if phase == .uncertain, let pendingReceipt, pendingReceipt.action == .text {
+      // A text-save receipt durably preserves `pendingReceipt.fields`; only additional edits
+      // beyond that receipt would be lost on close. Image receipts do NOT preserve typed text.
+      return fields != baseline.fields && fields != pendingReceipt.fields
+    }
+    return fields != baseline.fields
   }
   public var avatarAvailable: Bool { editor.imagesAvailable }
   public var bannerAvailable: Bool { editor.bannerAvailable }
@@ -51,6 +57,7 @@ public final class ProfileEditorModel {
     guard phase != .saving else { return }
     let previous = baseline
     let edited = fields
+    let hadUnsavedText = previous.map { edited != $0.fields } == true
     generation += 1
     let token = generation
     phase = .loading
@@ -59,8 +66,19 @@ public final class ProfileEditorModel {
       let fresh = try await editor.read(username: username, owner: owner)
       guard generation == token, !Task.isCancelled else { return }
       baseline = fresh
-      fields = pending?.fields ?? (previous?.matchesBaseline(fresh) == true ? edited : fresh.fields)
-      phase = pending == nil ? .ready : .uncertain
+      pendingReceipt = pending
+      if let pending {
+        if pending.action == .text {
+          fields = pending.fields
+        } else {
+          // Image/banner receipts only carry pre-image baseline text; preserve user-typed text.
+          fields = hadUnsavedText ? edited : fresh.fields
+        }
+        phase = .uncertain
+      } else {
+        fields = previous?.matchesBaseline(fresh) == true ? edited : fresh.fields
+        phase = .ready
+      }
     } catch {
       guard generation == token, !Task.isCancelled else { return }
       phase = .unavailable
@@ -73,24 +91,33 @@ public final class ProfileEditorModel {
     do {
       let result = try await editor.save(desired, baseline: baseline)
       self.baseline = result.snapshot
+      pendingReceipt = nil
       fields = result.snapshot.fields
       cacheSaved = result.cacheSaved
       phase = .saved
     } catch ProfileEditingError.changed {
+      pendingReceipt = nil
       phase = .changed
     } catch {
       let pending = try? await editor.pending(owner: owner)
+      pendingReceipt = pending
       phase = pending != nil ? .uncertain : .notSaved
     }
   }
   public func useCurrent() async {
     guard phase == .uncertain else { return }
+    let previous = baseline
+    let edited = fields
+    let preserveEditedText =
+      pendingReceipt.map { $0.action != .text } == true
+      && previous.map { edited != $0.fields } == true
     phase = .loading
     do {
       let fresh = try await editor.useCurrent(username: username, owner: owner)
       guard !Task.isCancelled else { return }
       baseline = fresh
-      fields = fresh.fields
+      pendingReceipt = nil
+      fields = preserveEditedText ? edited : fresh.fields
       phase = .ready
     } catch { phase = .uncertain }
   }
@@ -107,12 +134,17 @@ public final class ProfileEditorModel {
     do {
       let result = try await editor.saveImage(change, baseline: baseline)
       self.baseline = result.snapshot
+      pendingReceipt = nil
       // Unsaved text stays in the form; only the saved picture changed the baseline.
       fields = textEdited ? edited : result.snapshot.fields
       cacheSaved = result.cacheSaved
       phase = .saved
-    } catch ProfileEditingError.changed { phase = .changed } catch {
+    } catch ProfileEditingError.changed {
+      pendingReceipt = nil
+      phase = .changed
+    } catch {
       let pending = try? await editor.pending(owner: owner)
+      pendingReceipt = pending
       phase = pending != nil ? .uncertain : .notSaved
     }
   }

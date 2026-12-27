@@ -343,6 +343,57 @@ class CurrentIOSResultsTests(unittest.TestCase):
         unit_selected = self.root / '.build/evidence/Roost-Unit-selected.json'
         self.assertTrue(json.loads(unit_selected.read_text())['passed'])
 
+    def test_passing_unit_run_succeeds_when_regular_simulator_roost_app_is_running(self):
+        args = SimpleNamespace(plan='Roost-Unit', only_testing=None, result_root=None,
+                               diagnostics='on-failure', enable_code_coverage=False)
+        subprocess_run = ios_tests.subprocess.run
+
+        def capture(command):
+            if command[:3] == ['git', 'rev-parse', 'HEAD']:
+                return 'synthetic-commit'
+            if command[:3] == ['xcrun', 'swift', 'package']:
+                return json.dumps({'targets': [{'name': 'SyntheticPackageTests', 'type': 'test'}]})
+            kind = command[command.index('test-results') + 1]
+            if kind == 'summary':
+                return json.dumps({'result': 'Passed', 'totalTestCount': 2, 'passedTests': 2})
+            return json.dumps({'testNodes': [
+                {'nodeType': 'Unit test bundle', 'name': 'RoostTests',
+                 'children': [{'nodeType': 'Test Case', 'name': 'Suite/test()',
+                               'nodeIdentifier': 'Suite/test()', 'result': 'Passed'}]},
+                {'nodeType': 'Unit test bundle', 'name': 'SyntheticPackageTests',
+                 'children': [{'nodeType': 'Test Case', 'name': 'Suite/test()',
+                               'nodeIdentifier': 'Suite/test()', 'result': 'Passed'}]},
+            ]})
+
+        def compiler(command, **kwargs):
+            if command[0] == '/bin/rm':
+                return subprocess_run(command, **kwargs)
+            Path(command[command.index('-resultBundlePath') + 1]).mkdir()
+            return SimpleNamespace(returncode=0)
+
+        regular_roost = [
+            ['/Users/test/Library/Developer/CoreSimulator/Devices/11111111-2222-4333-8444-555555555555/'
+             'data/Containers/Bundle/Application/22222222-3333-4444-8555-666666666666/Roost.app/Roost']
+        ]
+        # Do NOT stub simulator_candidates or assert_idle: verify a regular Roost.app Simulator
+        # process without --roost-ui-test never crashes a passing Roost-Unit run in finally:.
+        with patch.object(ios_tests, 'ROOT', self.root), \
+                patch.object(ios_tests, 'EVIDENCE', self.root / '.build/evidence'), \
+                patch.object(ios_tests, 'arguments', return_value=(args, [], {}, 'fixed-destination')), \
+                patch.object(ios_tests, 'capture', side_effect=capture), \
+                patch.object(ios_tests, 'input_digests', return_value={'sourceDigest': 's', 'specDigest': 'p', 'mappingDigest': 'm'}), \
+                patch.object(ios_tests, 'execution_environment', return_value={'platform': 'iOS Simulator', 'configuration': 'Debug', 'toolchain': 'Synthetic Xcode'}), \
+                patch.object(ios_tests, 'normalize_catalogs'), \
+                patch.object(ios_tests.subprocess, 'run', side_effect=compiler), \
+                patch.object(ios_tests.artifacts, 'processes', return_value=regular_roost), \
+                patch.object(ios_tests.artifacts, 'check_budget'), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ios_tests.main()
+
+        current = json.loads((self.root / '.build/evidence/Roost-Unit.json').read_text())
+        self.assertTrue(current['passed'])
+        self.assertEqual(current['state'], 'finished')
+
 
 class CurrentHostResultsTests(unittest.TestCase):
     def setUp(self):

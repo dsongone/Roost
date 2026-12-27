@@ -304,8 +304,13 @@
           text: Binding(
             get: { model.text(for: itemID) },
             set: {
-              editorText.value = $0
               model[partText: itemID] = $0
+              let actual = model.text(for: itemID)
+              if actual == $0 {
+                editorText.value = actual
+              } else {
+                adoptOutsideText(actual)
+              }
             }), selection: $selection,
           isComposing: Binding(
             get: { isComposing },

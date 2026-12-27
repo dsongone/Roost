@@ -493,7 +493,6 @@ public actor ChatCoordinator {
   }
 
   public static func evaluateKeyring(_ versions: [ChatKeyPairStatus]) -> ChatKeyringState {
-    guard !versions.isEmpty else { return .unavailable }
     let sorted = versions.sorted { $0.version < $1.version }
     guard let latest = sorted.last else { return .unavailable }
     if latest.isHealthy {

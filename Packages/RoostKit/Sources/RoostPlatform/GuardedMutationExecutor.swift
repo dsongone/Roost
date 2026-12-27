@@ -30,10 +30,6 @@ package nonisolated final class GuardedMutationExecutor<
     state.withLock { $0.unknown[key] != nil }
   }
 
-  package func unknownResult(for key: Key) -> PostActionResult<Value>? {
-    state.withLock { $0.unknown[key]?.result }
-  }
-
   package func unknownFence(for key: Key) -> RequestObservation? {
     state.withLock { $0.unknown[key]?.fence }
   }
@@ -62,7 +58,6 @@ package nonisolated final class GuardedMutationExecutor<
     key: Key, owner: AccountRef, observations: RequestObservationClock,
     requireObservationFence: Bool = false,
     allowRetryUnknown: Bool = false,
-    storeUnknownBarrier: Bool = true,
     run: (PostActionDispatch) async -> PostActionResult<Value>
   ) async -> PostActionResult<Value> {
     let gate: PostActionResult<Value>? = state.withLock { current in
@@ -77,11 +72,9 @@ package nonisolated final class GuardedMutationExecutor<
     let dispatch = PostActionDispatch()
     let result = await run(dispatch)
     if result.outcome == .unknown {
-      if storeUnknownBarrier {
-        let fence = try? observations.begin(owner)
-        if !requireObservationFence || fence != nil {
-          state.withLock { $0.unknown[key] = Barrier(result: result, fence: fence) }
-        }
+      let fence = try? observations.begin(owner)
+      if !requireObservationFence || fence != nil {
+        state.withLock { $0.unknown[key] = Barrier(result: result, fence: fence) }
       }
     } else if allowRetryUnknown, case .confirmed = result.outcome {
       state.withLock { $0.unknown[key] = nil }

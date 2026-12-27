@@ -253,7 +253,7 @@ extension NormalizationState {
           taggedUsers: Self.taggedUsers(item),
           sourceVideo: Self.sourceVideo(item),
           allowDownload: Self.downloadPermission(value, item: item, rawID: rawID),
-          downloadPermissionIsComplete: context.query.timeline == .post && rawID != nil
+          downloadPermissionIsComplete: isFreshReadingDetail(post) && rawID != nil
             && preview != nil && !variants.isEmpty
             && value.at(["legacy", "full_text"])?.stringValue != nil
             && value.at(["core", "user_results", "result", "rest_id"])?.stringValue != nil))

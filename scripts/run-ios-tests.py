@@ -109,7 +109,6 @@ def arguments():
 
 
 def run(args, selection, environment, destination):
-    (ROOT / '.build').mkdir(exist_ok=True)
     normalize_catalogs()
     inputs = input_digests()
     actual_environment = execution_environment('iOS Simulator')
@@ -224,7 +223,6 @@ def main():
                     finished = True
             if finished:
                 artifacts.assert_idle()
-                artifacts.clean(artifacts.simulator_candidates(), apply=True)
                 artifacts.check_budget(root=ROOT)
 
 

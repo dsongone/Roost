@@ -120,7 +120,6 @@
       if let observer = memoryObserver {
         NotificationCenter.default.removeObserver(observer)
       }
-      buckets.removeAll(keepingCapacity: false)
     }
 
     func dequeue(bucket: String) -> BoundedPostControl {

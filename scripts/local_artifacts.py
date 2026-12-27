@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import plistlib
+import re
 import shlex
 import shutil
 import sqlite3
@@ -37,6 +38,25 @@ LOG_FILES = {name + '.log' for name in [
 BUILD_ITEMS = CANONICAL_CACHES | {
     'results', 'exports', 'evidence', 'logs', 'response-reading-benchmark',
     'artifact-roots.json', 'artifacts.lock', 'acceptance-status.md'}
+DERIVED_DATA_DIRS = {
+    'Build', 'CompilationCache.noindex', 'Index', 'Index.noindex', 'Logs',
+    'ModuleCache', 'ModuleCache.noindex', 'SDKExplicitPrecompiledModules',
+    'SDKStatCaches.noindex', 'SourcePackages', 'SymbolCache.noindex',
+    'TestResults', 'TextIndex'}
+DERIVED_DATA_FILES = {'info.plist', '.DS_Store'}
+BUILD_SUBDIR_DIRS = {'Intermediates', 'Intermediates.noindex', 'Products', 'ProfileData', 'XCBuildData'}
+SWIFTPM_CACHE_DIRS = {
+    'artifacts', 'checkouts', 'index-build', 'out', 'plugins', 'repositories',
+    'registry', 'symbol-graphs', 'debug', 'release', 'apple', 'Build',
+    'Intermediates.noindex', 'Products', 'Index.noindex', 'ModuleCache.noindex'}
+SWIFTPM_CACHE_FILES = {
+    'CACHEDIR.TAG', 'workspace-state.json', 'build.db', 'build.db-shm', 'build.db-wal',
+    'debug.yaml', 'release.yaml', 'description.json', 'plugin-tools.yaml',
+    'manifest.db', 'manifest.pif', '.lock', '.DS_Store'}
+SWIFTPM_TRIPLE_RE = re.compile(r'[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_.]+')
+ARCHIVE_SLOT_FILES = {
+    'release-source.json', 'release-validation.json', 'archive.log', 'artifact-run.json', '.DS_Store'}
+PROTECTED_EXPORT_SUFFIXES = {'.ipa', '.pkg', '.mobileprovision', '.p12', '.cer'}
 SYNTHETIC_ACCOUNTS = {('x', '100001', 'roost_account', 'Synthetic Account'),
                       ('x', '100002', 'roost_account_two', 'Synthetic Account Two'),
                       # DevelopmentRuntimeObservations seeds these before profile enrichment.
@@ -190,6 +210,9 @@ def output_slot(purpose, root=ROOT, output_root=None, pid=None, before_replace=N
             raise ValueError('Refusing to replace unowned output contents')
     if path.is_symlink() or any(running(p) for p in previous):
         raise ValueError('Output is linked or a run is still active')
+    if purpose == 'release':
+        for existing in {*(previous), *([path] if path.exists() else [])}:
+            assert_unsigned_release_slot(existing, root)
     assert_idle()
     if before_replace:
         before_replace()
@@ -205,11 +228,16 @@ def output_slot(purpose, root=ROOT, output_root=None, pid=None, before_replace=N
     return path
 
 
-def finish_output(path, status, root=ROOT):
+def owned_output_record(path, root=ROOT):
     record = read_json(path / 'artifact-run.json')
     if path.is_symlink() or record.get('project') != str(root.resolve()) \
             or record.get('purpose') != path.name:
         raise ValueError('Only owned current output can be finalized')
+    return record
+
+
+def finish_output(path, status, root=ROOT):
+    record = owned_output_record(path, root)
     record.update(state='finished', finishedAt=timestamp(), passed=status == 0, exitCode=status)
     atomic_json(path / 'artifact-run.json', record)
 
@@ -243,6 +271,130 @@ def unsigned_archive(path, root=ROOT):
         return False
 
 
+def has_protected_archive(path, root=ROOT):
+    if not path.is_dir() or path.is_symlink():
+        return False
+    if (path / 'export').exists() or (path / 'Roost.xcarchive').is_symlink():
+        return True
+    if (path / 'Roost.xcarchive/Info.plist').exists() and not unsigned_archive(path, root):
+        return True
+    root_archive = path / 'Roost.xcarchive'
+    for directory, names, files in os.walk(path, followlinks=False):
+        parent = Path(directory)
+        for name in names:
+            entry = parent / name
+            if name in {'export', 'exports'}:
+                return True
+            if name.endswith('.xcarchive') and entry != root_archive:
+                return True
+        for name in files:
+            if Path(name).suffix.lower() in PROTECTED_EXPORT_SUFFIXES:
+                return True
+    return False
+
+
+def assert_unsigned_release_slot(path, root=ROOT):
+    if has_protected_archive(path, root):
+        raise ValueError('Signed/exported archives are never removed by validation cleanup')
+
+
+def has_preserved_descendant(path, protected, allow_root_archive=False):
+    if any(a == path or a.is_relative_to(path) or path.is_relative_to(a) for a in protected):
+        return True
+    root_archive = path / 'Roost.xcarchive' if allow_root_archive else None
+    for directory, names, files in os.walk(path, followlinks=False):
+        parent = Path(directory)
+        for name in names:
+            entry = parent / name
+            if any(a == entry or a.is_relative_to(entry) for a in protected):
+                return True
+            if name in {'export', 'exports'}:
+                return True
+            if name.endswith('.xcarchive') and entry != root_archive:
+                return True
+        for name in files:
+            entry = parent / name
+            if any(a == entry or a.is_relative_to(entry) for a in protected):
+                return True
+            if entry.suffix.lower() in PROTECTED_EXPORT_SUFFIXES:
+                return True
+    return False
+
+
+def is_exclusive_derived_data(path, protected):
+    if not (path / 'Build/Products').is_dir() or (path / 'Build').is_symlink():
+        return False
+    for child in path.iterdir():
+        if child.name == '.DS_Store':
+            continue
+        if child.is_symlink():
+            return False
+        if child.is_dir():
+            if child.name not in DERIVED_DATA_DIRS:
+                return False
+        elif child.is_file():
+            if child.name not in DERIVED_DATA_FILES:
+                return False
+        else:
+            return False
+    return not has_preserved_descendant(path, protected)
+
+
+def is_exclusive_build_subdir(path, protected):
+    if path.name != 'Build' or not (path / 'Products').is_dir() or (path / 'Products').is_symlink():
+        return False
+    for child in path.iterdir():
+        if child.name == '.DS_Store':
+            continue
+        if child.is_symlink() or not child.is_dir() or child.name not in BUILD_SUBDIR_DIRS:
+            return False
+    return not has_preserved_descendant(path, protected)
+
+
+def is_exclusive_swiftpm_cache(path, protected):
+    has_marker = (path.name == '.build'
+                  or (path / 'build.db').is_file()
+                  or (path / 'debug.yaml').is_file()
+                  or swiftpm_cache(path))
+    if not has_marker:
+        return False
+    for child in path.iterdir():
+        if child.name == '.DS_Store' or child.name.startswith('.buildSystem_'):
+            continue
+        if child.is_symlink():
+            if child.name in {'debug', 'release'} and child.resolve().is_relative_to(path.resolve()):
+                continue
+            return False
+        if child.is_dir():
+            if child.name not in SWIFTPM_CACHE_DIRS and not SWIFTPM_TRIPLE_RE.fullmatch(child.name):
+                return False
+        elif child.is_file():
+            if child.name not in SWIFTPM_CACHE_FILES:
+                return False
+        else:
+            return False
+    return not has_preserved_descendant(path, protected)
+
+
+def is_exclusive_unsigned_archive(path, protected, root):
+    if not unsigned_archive(path, root):
+        return False
+    for child in path.iterdir():
+        if child.name == '.DS_Store':
+            continue
+        if child.is_symlink():
+            return False
+        if child.is_dir():
+            if child.name != 'Roost.xcarchive':
+                return False
+        elif child.is_file():
+            if child.name not in ARCHIVE_SLOT_FILES:
+                return False
+        else:
+            return False
+    return not has_preserved_descendant(path, protected, allow_root_archive=True)
+
+
 def legacy_candidates(root=ROOT):
     build = root / '.build'
     protected = protected_results(root) | set(result_paths(root))
@@ -255,30 +407,29 @@ def legacy_candidates(root=ROOT):
                     or parent == build and name in {*CANONICAL_CACHES, 'evidence', 'exports', 'results', 'logs'}:
                 names.remove(name)
                 continue
-            if name.endswith('.xcarchive') or parent == build and name.startswith('archive.') \
-                    and not unsigned_archive(path, root):
-                names.remove(name)  # Never descend into signed or unknown archives.
+            if name.endswith('.xcarchive') or name in {'export', 'exports'} \
+                    or parent == build and name.startswith('archive.') and not unsigned_archive(path, root):
+                names.remove(name)  # Never descend into signed, exported or unknown archives.
                 continue
-            is_cache = (name == '.build'
-                        or (path / 'Build/Products').is_dir()
-                        or (path / 'build.db').is_file()
-                        or (path / 'debug.yaml').is_file()
-                        or swiftpm_cache(path))
-            if parent == build and name.startswith('archive.') and unsigned_archive(path, root):
-                reason = 'unsigned validation archive'
-            elif parent == build and name.startswith('ios-tests.'):
+            if parent == build and name.startswith('archive.'):
+                if is_exclusive_unsigned_archive(path, protected, root):
+                    candidates.append((path, build, 'unsigned validation archive'))
+                names.remove(name)  # Never descend into archive.* directories.
+                continue
+            if parent == build and name.startswith('ios-tests.'):
                 names.remove(name)  # Unowned old runs require consolidation before manual removal.
                 continue
-            elif is_cache:
-                reason = 'duplicate build cache'
-            elif name.endswith('.xcresult'):
-                reason = 'old standalone result bundle'
-            else:
+            if is_exclusive_derived_data(path, protected) \
+                    or is_exclusive_build_subdir(path, protected) \
+                    or is_exclusive_swiftpm_cache(path, protected):
+                candidates.append((path, build, 'duplicate build cache'))
+                names.remove(name)
                 continue
-            if any(a.is_relative_to(path) for a in protected):
-                continue  # Keep the referenced bundle, but still inspect its siblings.
-            candidates.append((path, build, reason))
-            names.remove(name)
+            if name.endswith('.xcresult'):
+                if not has_preserved_descendant(path, protected):
+                    candidates.append((path, build, 'old standalone result bundle'))
+                    names.remove(name)
+                continue
         for name in files:
             path = parent / name
             if not path.is_symlink() and not any(a == path or path.is_relative_to(a) for a in protected) \
@@ -438,6 +589,8 @@ def check_output(path, purposes, root):
         valid = child.is_file() and child.name in files or child.is_dir() and child.name in directories
         if child.is_symlink() or not valid:
             raise ValueError('Unexpected work layer inside output: ' + str(child))
+    if purpose == 'release':
+        assert_unsigned_release_slot(path, root)
 
 
 def check_layout(root=ROOT):
@@ -498,6 +651,9 @@ def finish_task(root=ROOT, apply=False):
     if any(running(path) for path in paths + exports):
         raise ValueError('A verification run is active; its records cannot be discarded')
     build = root / '.build'
+    for release_slot in {*(p for p in paths if p.name == 'release'), build / 'results/release'}:
+        if release_slot.exists():
+            assert_unsigned_release_slot(release_slot, root)
     candidates = [(path, path.parent, 'temporary external result') for path in paths
                   if not path.is_relative_to(build)]
     for name in ['results', 'logs', 'response-reading-benchmark',
@@ -540,20 +696,23 @@ def prepare(root=ROOT):
 def finish_archive(path, status, root=ROOT):
     if path != root.resolve() / '.build/results/release' or path.is_symlink():
         raise ValueError('Only the current unsigned release output can be finalized')
-    if (path / 'export').exists() or (path / 'Roost.xcarchive/Info.plist').exists() \
-            and not unsigned_archive(path, root):
-        raise ValueError('Signed/exported archives are never removed by validation cleanup')
+    assert_unsigned_release_slot(path, root)
+    owned_output_record(path, root)
+    source = read_json(path / 'release-source.json')
     if status == 0:
         if not unsigned_archive(path, root):
             raise ValueError('Refusing to remove a signed, exported or unknown archive')
-        if read_json(path / 'release-validation.json').get('status') != 'passed' \
-                or not read_json(path / 'release-source.json').get('sourceDigest'):
-            raise ValueError('Release validation/source summary must exist before removing an archive')
-        for name in ['release-source.json', 'release-validation.json']:
-            atomic_json(root / '.build/evidence' / name, read_json(path / name))
+        validation = read_json(path / 'release-validation.json')
+        source_digest = source.get('sourceDigest')
+        validation_digest = validation.get('sourceDigest')
+        if validation.get('status') != 'passed' \
+                or not isinstance(source_digest, str) or not source_digest \
+                or not isinstance(validation_digest, str) or validation_digest != source_digest:
+            raise ValueError('Release validation/source summary must exist and match before removing an archive')
+        for name, data in [('release-source.json', source), ('release-validation.json', validation)]:
+            atomic_json(root / '.build/evidence' / name, data)
         remove(path / 'Roost.xcarchive', path)
     else:
-        source = read_json(path / 'release-source.json')
         atomic_json(root / '.build/evidence/release-validation.json', {
             'sourceDigest': source.get('sourceDigest'), 'status': 'failed', 'exitCode': status,
             'recordedAt': timestamp(),

@@ -247,3 +247,73 @@ class FixtureRedactionTests(unittest.TestCase):
         self.assertIsNone(issue(base + 'clip.mp4', b'\x00\x00\x00\x18ftypmp42moov'))
         self.assertEqual(issue(base + 'clip.mov', b'moov...com.apple.quicktime.location.ISO6709'), 'media_metadata')
         self.assertEqual(issue(base + 'photo.JPG', b'\xff\xd8\xff\xe1..Exif\x00\x00MM'), 'media_metadata')
+
+    def test_numeric_identity_map_keys_are_redacted_correlated_and_validated(self):
+        user_id = '98765432101234567'
+        other_id = '12345678901234568'
+        salt = b'synthetic-test-salt'
+        raw = {
+            'session': {'user_id': user_id},
+            'entities': {
+                'users': {
+                    'entities': {
+                        user_id: {
+                            'id_str': user_id,
+                            'name': 'Private Owner Name',
+                            'screen_name': 'private_owner',
+                        },
+                        other_id: {
+                            'id_str': other_id,
+                            'name': 'Private Other Name',
+                            'screen_name': 'private_other',
+                        },
+                    }
+                }
+            },
+        }
+        cleaned = redactor.redact(raw, salt)
+        redacted_user = cleaned['session']['user_id']
+        redacted_other = redactor.pseudonym(other_id, salt)
+        entities = cleaned['entities']['users']['entities']
+        self.assertEqual(set(entities), {redacted_user, redacted_other})
+        self.assertEqual(entities[redacted_user]['id_str'], redacted_user)
+        self.assertEqual(entities[redacted_user]['name'], redactor.REDACTED)
+        self.assertEqual(entities[redacted_user]['screen_name'], redactor.REDACTED)
+        self.assertEqual(entities[redacted_other]['id_str'], redacted_other)
+        self.assertNotIn(user_id, str(cleaned))
+        self.assertNotIn(other_id, str(cleaned))
+        self.assertEqual(redactor.violations(cleaned), [])
+
+        # An unredacted numeric map key must be rejected even when all values are redacted.
+        leaked = {
+            'entities': {
+                'users': {
+                    'entities': {
+                        user_id: {'id_str': redacted_user, 'name': redactor.REDACTED},
+                    }
+                }
+            }
+        }
+        self.assertIn('unredacted_identifier_key', redactor.violations(leaked))
+        self.assertIn('unredacted_identifier_key', redactor.fixture_violations({
+            'provenance': 'redacted-capture', 'contractID': 'X-WEB-03', 'payload': leaked,
+        }))
+
+        # Ambiguous non-schema keys and redaction key collisions must be rejected without echoing.
+        ambiguous = {'entities': {'@private_handle': {'id_str': user_id}}}
+        with self.assertRaises(ValueError) as ctx:
+            redactor.redact(ambiguous, salt)
+        self.assertNotIn('private_handle', str(ctx.exception))
+        self.assertIn('unredacted_key', redactor.violations(ambiguous))
+
+        embedded = {'user_' + user_id: {'name': 'Private'}}
+        with self.assertRaises(ValueError) as ctx:
+            redactor.redact(embedded, salt)
+        self.assertNotIn(user_id, str(ctx.exception))
+        self.assertIn('unredacted_key', redactor.violations(embedded))
+
+        colliding = {user_id: {'id_str': user_id}, redacted_user: {'id_str': user_id}}
+        with self.assertRaises(ValueError) as ctx:
+            redactor.redact(colliding, salt)
+        self.assertNotIn(user_id, str(ctx.exception))
+        self.assertNotIn(redacted_user, str(ctx.exception))

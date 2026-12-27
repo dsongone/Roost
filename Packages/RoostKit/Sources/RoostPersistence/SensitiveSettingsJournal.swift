@@ -18,14 +18,6 @@ public actor SensitiveSettingsJournal: SensitiveSettingsJournaling {
     files = AtomicCacheFile()
     self.fence = fence
   }
-  init(
-    root: ApplicationSupportRoot, fence: DurableAccountReceipts? = nil,
-    write: @escaping AtomicCacheFile.StageWriter
-  ) {
-    self.root = root.url.appendingPathComponent("sensitive-media-changes-v1")
-    files = AtomicCacheFile(stage: write)
-    self.fence = fence
-  }
   private func path(_ owner: AccountID) -> URL {
     let key = SHA256.hash(data: Data(owner.storageKey.utf8)).lowercaseHex
     return root.appendingPathComponent(key + ".json")
@@ -58,11 +50,7 @@ public actor SensitiveSettingsJournal: SensitiveSettingsJournaling {
       }
       let data = try JSONEncoder().encode(attempt)
       guard data.count <= Self.maximumBytes else { throw SensitiveSettingsJournalError.unreadable }
-      if let stage = self.files.stage {
-        try stage(data, temporary)
-      } else {
-        try AtomicCacheFile.writeStage(data, temporary)
-      }
+      try AtomicCacheFile.writeStage(data, temporary)
       try Task.checkCancellation()
       if let fence = self.fence, !fence.isAdmitted(owner: attempt.owner) {
         throw OwnershipError.superseded
@@ -89,21 +77,59 @@ public actor SensitiveSettingsJournal: SensitiveSettingsJournaling {
       if attempt.phase == .unknown { self.active.removeValue(forKey: attempt.id) }
     }
     if let fence {
-      try fence.withWrite(owner: attempt.owner, perform)
+      do {
+        try fence.withWrite(owner: attempt.owner, perform)
+      } catch OwnershipError.superseded {
+        if attempt.phase == .unknown {
+          self.active.removeValue(forKey: attempt.id)
+        }
+        throw OwnershipError.superseded
+      }
     } else {
       try perform()
     }
   }
-  public func finish(_ attempt: SensitiveSettingsAttempt) throws {
+  public func finish(_ attempt: SensitiveSettingsAttempt) async throws {
+    try await finish(attempt, authorizedBy: attempt.owner)
+  }
+  /// Finishes (removes) `attempt` when authorized by `owner` under the session write fence.
+  /// A verified newer generation for the same `AccountID` may settle an older generation's
+  /// non-in-flight receipt after exact comparison against the on-disk attempt, while stale
+  /// generations, cross-account callers, replaced attempts, and removed accounts are rejected.
+  public func finish(
+    _ attempt: SensitiveSettingsAttempt, authorizedBy owner: AccountRef
+  ) async throws {
+    guard owner.id == attempt.owner.id else { throw OwnershipError.superseded }
+    let crossGeneration = owner != attempt.owner
+    if crossGeneration {
+      guard owner.sessionGeneration > attempt.owner.sessionGeneration else {
+        throw OwnershipError.superseded
+      }
+      guard active[attempt.id] == nil else {
+        throw SensitiveSettingsJournalError.locked
+      }
+    }
     let perform: () throws -> Void = {
-      guard let current = try self.pending(owner: attempt.owner.id), current.id == attempt.id,
-        current.owner == attempt.owner, current.desired == attempt.desired
-      else { throw SensitiveSettingsJournalError.changed }
+      guard let current = try self.pending(owner: attempt.owner.id) else {
+        throw SensitiveSettingsJournalError.changed
+      }
+      if crossGeneration {
+        guard self.active[attempt.id] == nil else {
+          throw SensitiveSettingsJournalError.locked
+        }
+        guard current == attempt else {
+          throw SensitiveSettingsJournalError.changed
+        }
+      } else {
+        guard current.id == attempt.id,
+          current.owner == attempt.owner, current.desired == attempt.desired
+        else { throw SensitiveSettingsJournalError.changed }
+      }
       try FileManager.default.removeItem(at: self.path(attempt.owner.id))
       self.active.removeValue(forKey: attempt.id)
     }
     if let fence {
-      try fence.withWrite(owner: attempt.owner, perform)
+      try fence.withWrite(owner: owner, perform)
     } else {
       try perform()
     }
@@ -117,7 +143,12 @@ public actor SensitiveSettingsJournal: SensitiveSettingsJournaling {
       self.active.removeValue(forKey: attempt.id)
     }
     if let fence {
-      try fence.withWrite(owner: attempt.owner, perform)
+      do {
+        try fence.withWrite(owner: attempt.owner, perform)
+      } catch OwnershipError.superseded {
+        self.active.removeValue(forKey: attempt.id)
+        throw OwnershipError.superseded
+      }
     } else {
       try perform()
     }

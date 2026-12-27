@@ -87,7 +87,6 @@ import SwiftUI
     updates.deleted(post, replyTo: row.replyTo, quote: row.quote?.id, owner: owner)
   }
 
-  package func retain(_ owners: Set<AccountRef>) { cacheWriteFailures.formIntersection(owners) }
   func dismissCacheFailure(for owner: AccountRef) { cacheWriteFailures.remove(owner) }
 }
 

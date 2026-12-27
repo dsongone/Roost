@@ -92,16 +92,6 @@ nonisolated struct TimelinePresentation: Sendable {
   let localRowVersions: [EntryIdentity: UUID]
   let facts: TimelinePageFacts
 
-  func keyboardPost(for id: EntryIdentity) -> PostRowModel? {
-    guard let index = indices[id] else { return nil }
-    return keyboardTargets.post(in: rows, at: index)
-  }
-
-  func keyboardRoute(for id: EntryIdentity) -> AppRoute? {
-    guard let index = indices[id] else { return nil }
-    return keyboardTargets.route(in: rows, at: index)
-  }
-
   @concurrent static func prepare(_ input: TimelinePresentationInput) async throws -> Self {
     try Task.checkCancellation()
     let query = input.snapshot.binding.query
@@ -442,7 +432,6 @@ nonisolated struct TimelinePresentation: Sendable {
         oldRow.notificationSources == newRow.notificationSources,
         oldRow.focalChildID == newRow.focalChildID,
         oldRow.occurrences == newRow.occurrences,
-        deduplicationPostID(of: oldRow) == deduplicationPostID(of: newRow),
         preservesHomeInteractionRowStructure(from: oldRow, to: newRow)
       else { return nil }
 
@@ -515,7 +504,6 @@ nonisolated struct TimelinePresentation: Sendable {
     var singleRowOptions = options
     singleRowOptions.deduplicate = false
     let reading = ReadingProjection(hardLaborProjected.rows, options: singleRowOptions)
-    guard reading.rows.count <= 1 else { return nil }
     return reading.rows.first
   }
 
@@ -703,10 +691,6 @@ nonisolated struct TimelineExposureSnapshot: Sendable {
   ) {
     self.contents = contents
     self.statuses = statuses
-  }
-
-  init(rows: [TimelineEntryRow], snapshot: TimelineSnapshot) {
-    self = Self.make(rows: rows, snapshot: snapshot, includeStatuses: true) {}
   }
 
   static func build(

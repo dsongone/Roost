@@ -123,7 +123,6 @@
         generate()
       }
       .onChange(of: options) {
-        guard !model.saving, !model.sharing, model.file == nil else { return }
         generate()
       }
       .sheet(

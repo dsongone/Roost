@@ -18,7 +18,6 @@
     @ViewBuilder let addMenu: AddMenu
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// A thumbnail's side.
     static var thumbnail: CGFloat { 96 }
 
     var body: some View {
@@ -402,7 +401,7 @@
     let attachment: DraftAttachment
 
     var body: some View {
-      if Self.warningMediaTypes.contains(attachment.contentType ?? "") {
+      if attachment.supportsSensitiveWarnings {
         Group {
           ReadingMenu {
             ForEach(MediaSensitiveWarning.allCases) { warning in
@@ -433,6 +432,26 @@
           .listRowInsets(.vertical, ReadingStyle.inlineGap)
           .accessibilityIdentifier("composer-warning-" + attachment.id.uuidString)
         }
+      } else if !attachment.sensitiveWarnings.isEmpty {
+        // Legacy saved drafts may carry warnings on a remote GIF; allow clearing them without
+        // permitting new warnings that X's GIF metadata endpoint cannot submit.
+        ReadingMenu {
+          Button(role: .destructive) {
+            model.setWarnings([], for: attachment.id)
+          } label: {
+            Label("Remove", systemImage: "trash")
+          }
+          .accessibilityIdentifier("composer-warning-remove")
+        } label: {
+          MenuPickerLabel {
+            Label("Content warning", systemImage: "exclamationmark.triangle")
+          } value: {
+            Text(summary)
+          }
+        }
+        .disabled(model.postState == .posting || model.mediaIntentLocked)
+        .listRowInsets(.vertical, ReadingStyle.inlineGap)
+        .accessibilityIdentifier("composer-warning-" + attachment.id.uuidString)
       }
     }
 
@@ -450,11 +469,6 @@
       case .other: "Sensitive"
       }
     }
-
-    private static let warningMediaTypes: Set<String> = [
-      "image/png", "image/jpeg", "image/heic", "image/heif", "image/gif", "video/mp4",
-      "video/quicktime",
-    ]
   }
 
   /// People tagged in a photo, each removable in place, and the way to tag more.

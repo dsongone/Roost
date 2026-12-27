@@ -126,6 +126,15 @@ public struct DraftAttachment: Sendable, Equatable, Codable, Identifiable {
     guard !isRemote else { return false }
     return ["image/jpeg", "image/png", "image/heic", "image/heif"].contains(contentType ?? "")
   }
+  /// Content warnings apply to locally uploaded photos, local GIFs, and videos. Server-pulled
+  /// remote GIFs use X's GIF metadata route, which has no sensitive-warning parameter.
+  public var supportsSensitiveWarnings: Bool {
+    guard !isRemote else { return false }
+    return [
+      "image/png", "image/jpeg", "image/heic", "image/heif", "image/gif", "video/mp4",
+      "video/quicktime",
+    ].contains(contentType ?? "")
+  }
   public init(
     id: UUID = UUID(), relativePath: String, contentType: String?, byteCount: Int?,
     upload: UploadedMedia? = nil, altText: String? = nil, edit: DraftMediaEdit? = nil,

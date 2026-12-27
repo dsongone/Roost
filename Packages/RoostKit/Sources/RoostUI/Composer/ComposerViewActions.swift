@@ -250,12 +250,9 @@
 
     func requestPost() {
       guard !model.hasMarkedText else { return }
-      let text = model.text
-      let target = model.target
-      let attachments = model.attachments
-      let poll = model.poll
+      let intent = ComposerSendIntent(model)
       let destination: String
-      switch target {
+      switch intent.target {
       case .newPost: destination = String(localized: "Post")
       case .reply: destination = String(localized: "Reply") + " " + (model.context?.author ?? "")
       case .quote:
@@ -264,16 +261,16 @@
       }
       let identity = account?.username.map { "@" + $0 } ?? account?.name ?? ""
       let summary =
-        identity + "\n" + destination + "\n" + String(text.prefix(180)) + "\n"
-        + String(localized: "Attachments: \(attachments.count)")
+        identity + "\n" + destination + "\n" + String(intent.text.prefix(180)) + "\n"
+        + String(localized: "Attachments: \(intent.attachments.count)")
       postConfirmation.request(
-        owner: model.owner, title: String(localized: "Publish post"), message: summary,
+        owner: intent.owner, title: String(localized: "Publish post"), message: summary,
         required: preferences?.confirmPost == true && (preferences?.postSendDelay ?? .off) == .off
       ) {
-        guard model.canPost, model.text == text, model.target == target,
-          model.attachments == attachments, model.poll == poll
-        else { return }
-        model.requestPost(after: preferences?.postSendDelay ?? .off) { dismissConfirmedPost() }
+        guard model.canPost, ComposerSendIntent(model) == intent else { return }
+        model.requestPost(intent: intent, after: preferences?.postSendDelay ?? .off) {
+          dismissConfirmedPost()
+        }
       }
     }
 
@@ -336,7 +333,6 @@
         "X accepted the post, but its media order and descriptions still need a fresh check. This draft is kept."
     }
 
-    /// What posting will do or did: the characters left, why it cannot yet, and a failure.
     @ViewBuilder var publicationFeedback: some View {
       if model.postState == .posting {
         if let publication = model.publication {

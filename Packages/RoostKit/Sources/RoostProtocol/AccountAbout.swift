@@ -105,7 +105,6 @@ extension FollowingContextPage {
     result.followers = known(patch.followers, old.followers)
     result.following = known(patch.following, old.following)
     result.posts = known(patch.posts, old.posts)
-    result.visibility = known(patch.visibility, old.visibility)
     return result
   }
 }

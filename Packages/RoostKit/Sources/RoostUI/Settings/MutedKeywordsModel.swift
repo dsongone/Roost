@@ -122,7 +122,6 @@ public import RoostIdentity
         read.observation.map { pending?.recoveryFence?.precedes($0) == true } ?? false
       self.discouraged = discouraged
       loaded = true
-      // A confirmation stays shown only while the fresh list still holds what X returned.
       let stillConfirmed =
         result?.outcome == .confirmed(.ack)
         && result?.value?.allSatisfy { read.value.contains($0) } == true
@@ -142,8 +141,6 @@ public import RoostIdentity
     let ticket = UUID()
     generation = ticket
     busy = true
-    loading = false
-    failed = false
     defer { if generation == ticket { busy = false } }
     let changed = await source.change(operation, intent: intent, target: target, owner: owner)
     guard generation == ticket, self.owner == owner else { return }
@@ -175,7 +172,6 @@ public import RoostIdentity
     let ticket = UUID()
     generation = ticket
     busy = true
-    failed = false
     defer { if generation == ticket { busy = false } }
     do {
       try await source.resolve(candidateID: candidateID, owner: owner)

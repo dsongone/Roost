@@ -153,15 +153,6 @@ struct LiveCommunityPublisher: Sendable {
 
   func createPhotoVideoCommunityPost(
     text: String, target: CommunityDraftTarget, media: [PostMediaEvidence], owner: AccountRef,
-    beforeSend: @escaping @Sendable () async throws -> Void
-  ) async throws -> PostIdentity {
-    try await createPhotoVideoCommunityPost(
-      text: text, target: target, media: media, owner: owner, beforeSend: beforeSend,
-      onDispatched: nil)
-  }
-
-  func createPhotoVideoCommunityPost(
-    text: String, target: CommunityDraftTarget, media: [PostMediaEvidence], owner: AccountRef,
     beforeSend: @escaping @Sendable () async throws -> Void,
     onDispatched: (@Sendable () -> Void)?
   ) async throws -> PostIdentity {
@@ -240,14 +231,6 @@ struct LiveCommunityPublisher: Sendable {
             data, requestedID: id, owner: owner.id),
           membershipIsConfirmed: CommunityPostingProtocol.membershipIsConfirmed(data))
       })
-  }
-
-  func createCommunityPost(
-    text: String, target: CommunityDraftTarget, owner: AccountRef,
-    beforeSend: @escaping @Sendable () async throws -> Void
-  ) async throws -> PostIdentity {
-    try await createCommunityPost(
-      text: text, target: target, owner: owner, beforeSend: beforeSend, onDispatched: nil)
   }
 
   func createCommunityPost(

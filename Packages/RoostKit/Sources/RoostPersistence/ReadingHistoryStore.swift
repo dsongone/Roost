@@ -137,14 +137,15 @@ extension ReadingPersistenceActor {
   }
 
   private func savePolicy(
-    _ account: AccountID, retentionDays: Int? = nil, now: Date, in conn: Database
+    _ account: AccountID, retentionDays: Int? = nil, bumpRevision: Bool = true, now: Date,
+    in conn: Database
   ) throws -> HistoryPolicy {
     var local: [AccountID: HistoryPolicy] = [:]
     let current = try loadPolicy(account, in: conn, local: &local, createIfMissing: false).policy
     let updated = HistoryPolicy(
       retentionDays: retentionDays ?? current.retentionDays,
-      revision: UUID(),
-      changedAt: now)
+      revision: bumpRevision ? UUID() : current.revision,
+      changedAt: max(current.changedAt, now))
     try conn.execute(
       sql: """
         INSERT INTO reading_history_policy (account_key, retention_days, revision, changed_at)
@@ -254,7 +255,7 @@ extension ReadingPersistenceActor {
     let existing = try Row.fetchOne(
       conn,
       sql: """
-        SELECT status, observation_order, observed_at, content, search_text, search_normalized, kinds
+        SELECT status, observation_order, observed_at
         FROM reading_history WHERE account_key = ? AND post_key = ?
         """,
       arguments: [accountKey, pKey])
@@ -520,7 +521,8 @@ extension ReadingPersistenceActor {
           arguments: [accountKey])
         deletedCount = conn.changesCount
       }
-      updatedPolicy = try savePolicy(owner.id, now: now, in: conn)
+      updatedPolicy = try savePolicy(
+        owner.id, bumpRevision: postKeyValue == nil, now: now, in: conn)
     }
     if let updatedPolicy { historyPolicies[owner.id] = updatedPolicy }
     if postKeyValue == nil {
@@ -658,7 +660,20 @@ extension ReadingPersistenceActor {
   }
 
   func retainReadingHistory(_ accounts: Set<AccountID>) async throws {
-    let active = await registeredActiveAccounts()
+    let epochBefore = installEpoch
+    var active = try await registeredActiveAccounts()
+    if installEpoch != epochBefore {
+      let refreshed = try await registeredActiveAccounts()
+      active.accounts.formUnion(refreshed.accounts)
+      for (account, generation) in refreshed.generations {
+        active.generations[account] = max(active.generations[account] ?? 0, generation)
+      }
+      for (account, entry) in installedAtEpoch
+      where entry.epoch > epochBefore && !removedHistoryAccounts.contains(account) {
+        active.accounts.insert(account)
+        active.generations[account] = max(active.generations[account] ?? 0, entry.generation)
+      }
+    }
     let effective = accounts.union(active.accounts)
     let keptKeys = Set(effective.map(\.storageKey))
     var deletedAny = false

@@ -1,9 +1,47 @@
+import Foundation
+import RoostApplication
+import RoostDomain
+import RoostIdentity
+
+nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
+  case ignore
+  case apply(dismiss: Bool)
+  case preserveLocalEdits(detachLocalCopy: Bool)
+
+  static func resolve(
+    result: UnsentTaskSnapshot,
+    editorOwner: AccountRef,
+    localID: UUID?,
+    hasUnsavedChanges: Bool,
+    currentContent: UnsentContent,
+    kind: UnsentKind,
+    currentDate: Date
+  ) -> Self {
+    guard let localID, result.id == localID, result.draft.owner == editorOwner.id else {
+      return .ignore
+    }
+    if let receipt = result.receipt, receipt.owner != editorOwner {
+      return .ignore
+    }
+    let resultContent = result.receipt?.content ?? result.draft.unsent?.content
+    let contentMatches = resultContent == nil || resultContent == currentContent
+    let dateMatches: Bool = {
+      guard kind == .scheduled,
+        let seconds = result.receipt?.operation.executeAtSeconds
+      else { return true }
+      let target = Date(timeIntervalSince1970: Double(seconds))
+      return abs(currentDate.timeIntervalSince(target)) < 1
+    }()
+    if !hasUnsavedChanges && contentMatches && dateMatches {
+      return .apply(dismiss: result.outcome == .confirmed)
+    }
+    let shouldDetach = result.outcome == .confirmed || result.draft.unsent?.locksSending == true
+    return .preserveLocalEdits(detachLocalCopy: shouldDetach)
+  }
+}
+
 #if canImport(UIKit)
-  import Foundation
   import Observation
-  import RoostDomain
-  import RoostIdentity
-  import RoostApplication
   import SwiftUI
   import UIKit
 
@@ -243,6 +281,7 @@
     @State private var zoneRevision = UUID()
     @State private var discarding = false
     @State private var deleting = false
+    @State private var ownOperationInFlight = false
     @State private var operation: LocalizedStringKey = "Saving…"
     /// The thread part with the keyboard; nil while the first post has it.
     @State private var focusedThreadPart: UUID?
@@ -385,10 +424,20 @@
         .onChange(of: model.owner) { metrics.reset() }
         .onChange(of: threadPartIDs) { metrics.syncThreadPartIDs(threadPartIDs) }
         .onChange(of: model.last) {
-          guard let result = model.last, result.id == local?.id else { return }
-          snapshot = result
-          local = result.draft
-          if result.outcome == .confirmed { dismiss() }
+          guard !ownOperationInFlight, let result = model.last else { return }
+          switch UnsentEditorExternalUpdate.resolve(
+            result: result, editorOwner: model.owner, localID: local?.id,
+            hasUnsavedChanges: hasChanges, currentContent: content, kind: kind, currentDate: date
+          ) {
+          case .ignore:
+            break
+          case .apply(let shouldDismiss):
+            snapshot = result
+            local = result.draft
+            if shouldDismiss { dismiss() }
+          case .preserveLocalEdits(let detachLocalCopy):
+            if detachLocalCopy { local = nil }
+          }
         }
       }.accessibilityIdentifier("unsent-editor")
     }
@@ -568,6 +617,8 @@
       finishInput()
       Task {
         guard !isDisplaySaveDisabled() else { return }
+        ownOperationInFlight = true
+        defer { ownOperationInFlight = false }
         if let result = await model.save(
           content: content, source: post, at: kind == .scheduled ? date : nil, local: local)
         {
@@ -603,6 +654,8 @@
             canPublish: canPublishSavedDraft, content: content, partIDs: threadPartIDs)
         else { return }
         snapshot = nil
+        ownOperationInFlight = true
+        defer { ownOperationInFlight = false }
         if let result = await model.publish(post, local: local) {
           snapshot = result
           local = result.draft
@@ -705,7 +758,10 @@
             .font(.footnote).accessibilityIdentifier("composer-unsent-unavailable")
           }
         }
-        if let snapshot = model.last, snapshot.id == composer.draft.id {
+        if model.owner == composer.owner, let snapshot = model.last,
+          snapshot.id == composer.draft.id,
+          !composer.edited
+        {
           UnsentTaskStatus(model: model, snapshot: snapshot)
         }
       }
@@ -713,9 +769,10 @@
         if scheduling { scheduleRange = ScheduleTime.range(now: .now) }
       }
       .onChange(of: model.last) {
-        guard let result = model.last, result.id == composer.draft.id else { return }
-        composer.applyUnsent(result)
-        if result.outcome == .confirmed { dismiss() }
+        guard model.owner == composer.owner,
+          let result = model.last, result.id == composer.draft.id
+        else { return }
+        if composer.applyUnsent(result), result.outcome == .confirmed { dismiss() }
       }
     }
   }

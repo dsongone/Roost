@@ -18,9 +18,6 @@ public struct ReviewedPollVoteCatalog: Sendable {
     records = Dictionary(
       uniqueKeysWithValues: EndpointRegistry.bundled.reviewed.map { ($0.id, $0) })
   }
-  init(reviewedRecords: [ReviewedEndpoint]) {
-    records = Dictionary(uniqueKeysWithValues: reviewedRecords.map { ($0.id, $0) })
-  }
   public func profile(browser: BrowserProfile, poll: PostPoll? = nil) throws
     -> PollVoteRequestProfile?
   {

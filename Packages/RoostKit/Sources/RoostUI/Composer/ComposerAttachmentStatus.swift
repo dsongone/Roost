@@ -28,7 +28,12 @@ public nonisolated enum ComposerAttachmentUploadState: Sendable, Equatable {
       return false
     }
     if attachment.isRemote {
+      guard attachment.sensitiveWarnings.isEmpty,
+        let description = PhotoAltText.normalized(attachment.altText)
+      else { return false }
       return upload.gifOrigin?.assetID == attachment.remoteGif?.assetID
+        && upload.altText == .confirmed(description)
+        && upload.warning == nil
     }
     let description = PhotoAltText.normalized(attachment.altText)
     return upload.altText?.text == description

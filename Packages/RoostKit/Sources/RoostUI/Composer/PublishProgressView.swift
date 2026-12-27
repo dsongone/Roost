@@ -28,12 +28,6 @@ struct PublishProgressView: View {
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
 
-  init(snapshot: PublishTaskSnapshot, date: Date? = nil, cancel: @escaping () -> Void) {
-    self.snapshot = snapshot
-    self.date = date
-    self.cancel = cancel
-  }
-
   /// The status, then " · 5m" when the row has a time.
   private func dated(_ message: Text) -> Text {
     guard let date else { return message }

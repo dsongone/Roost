@@ -8,7 +8,6 @@ import RoostMedia
 import RoostNetworking
 import RoostPersistence
 import RoostPlatform
-import RoostShare
 import RoostUI
 
 /// Builds the media saver and its platform adapters on first use, when a save or share starts.

@@ -31,7 +31,6 @@
 
     let exposureSlot = UUID()
     var isDisplayed = false
-    var isHalfVisible = false
     var isTenthVisible = false
     var lastReportedExposureVisible = false
     var lastExposureOccurrence: OccurrenceIdentity?
@@ -91,12 +90,9 @@
     var linkCardView: NativePostLinkCardView?
     let actionBarView = NativePostActionBarView()
     private let bookmarkRemovedLabel = UILabel()
-    /// "Deleting…" with a spinner at the top of the content column, the row's one sign of a
-    /// deletion under way, as `TimelinePostView` shows it.
     private let deletingInlineView = UILabel()
     private let deletingSpinner = UIActivityIndicatorView(style: .medium)
     private let dividerView = UIView()
-    private var tapGesture: UITapGestureRecognizer!
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -220,7 +216,6 @@
       tap.delegate = self
       tap.cancelsTouchesInView = false
       contentView.addGestureRecognizer(tap)
-      tapGesture = tap
 
       let contextMenu = UIContextMenuInteraction(delegate: self)
       contentView.addInteraction(contextMenu)
@@ -271,26 +266,11 @@
         TimelineRowStateKey(item: stateItem, placement: .quote($0.id))
       }
 
-      // Track For You recommendation feedback context
-      if let feedback = environment.postActions.timelineFeedback, feedback.available,
-        let (position, tree) = dependencies.model.feedbackContext(
-          entry: payload.row.id, child: occurrence?.childID)
-      {
-        self.feedbackContext = (position, tree)
-        if feedback.needsRestore(position) {
-          let token = reuseGeneration
-          feedbackRestoreTask?.cancel()
-          feedbackRestoreTask = Task { @MainActor [weak self] in
-            await feedback.restore(position)
-            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
-            self.setNeedsUpdateProperties()
-          }
-        }
-      } else {
-        self.feedbackContext = nil
-        feedbackRestoreTask?.cancel()
-        feedbackRestoreTask = nil
-      }
+      // Reset recommendation feedback tracking; `applyObservableProperties` resolves the live
+      // feedback context so refresh generation updates are observed dynamically.
+      self.feedbackContext = nil
+      feedbackRestoreTask?.cancel()
+      feedbackRestoreTask = nil
 
       // Auto-reveal media warning under Debug diagnostics if requested
       if environment.readingDiagnostics.shouldAutoRevealMediaWarning {
@@ -304,7 +284,6 @@
       applyStaticVisualConfiguration(
         payload: payload, post: post, dependencies: dependencies, environment: environment)
       cachedLayout = nil
-      cachedLayoutWidth = 0
       cachedTranslationSnapshot = nil
       cachedQuoteTranslationSnapshot = nil
 
@@ -414,14 +393,43 @@
       applyObservableProperties(allowHeightInvalidation: true, initialConfigure: false)
     }
 
+    func currentFeedbackContext() -> (position: FeedbackPosition, tree: TimelineFeedback)? {
+      guard let payload, let dependencies, let environment,
+        let feedback = environment.postActions.timelineFeedback, feedback.available
+      else { return nil }
+      return dependencies.model.feedbackContext(
+        entry: payload.row.id, child: occurrence?.childID)
+    }
+
     func applyObservableProperties(
       allowHeightInvalidation: Bool, initialConfigure: Bool
     ) {
       guard let post, let environment, let dependencies, let rowStateKey else { return }
 
-      // 1. Check For You feedback state: if active controls appear, switch cell to hosted!
+      // 1. Resolve live For You feedback context so refresh generation changes never leave
+      //    native cells stuck on a stale generation, and switch to hosted if active controls
+      //    appear.
+      let liveFeedback = currentFeedbackContext()
+      if liveFeedback?.position != feedbackContext?.position {
+        feedbackContext = liveFeedback
+        feedbackRestoreTask?.cancel()
+        feedbackRestoreTask = nil
+        if let feedback = environment.postActions.timelineFeedback,
+          let position = liveFeedback?.position,
+          feedback.needsRestore(position)
+        {
+          let token = reuseGeneration
+          feedbackRestoreTask = Task { @MainActor [weak self] in
+            await feedback.restore(position)
+            guard let self, !Task.isCancelled, self.reuseGeneration == token else { return }
+            self.setNeedsUpdateProperties()
+          }
+        }
+      } else if liveFeedback?.tree != feedbackContext?.tree {
+        feedbackContext = liveFeedback
+      }
       if let feedback = environment.postActions.timelineFeedback,
-        let feedbackCtx = feedbackContext
+        let feedbackCtx = liveFeedback
       {
         let state = feedback.state(at: feedbackCtx.position)
         let activeControls =
@@ -602,7 +610,6 @@
         }()
         let oldHeight = cachedLayout?.totalHeight
         cachedLayout = nil
-        cachedLayoutWidth = 0
         if allowHeightInvalidation, bounds.width > 0,
           let nextLayout = resolveLayout(forWidth: bounds.width)
         {
@@ -750,9 +757,7 @@
       lastObservedCardAspect = nil
       lastActionMeasurements = []
       cachedLayout = nil
-      cachedLayoutWidth = 0
       isDisplayed = false
-      isHalfVisible = false
       isTenthVisible = false
 
       focusBackgroundView.backgroundColor = .clear

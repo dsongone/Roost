@@ -105,12 +105,6 @@ extension PlaybackPlan {
 }
 
 extension InlinePlaybackSession {
-  func observeAccessLog(
-    surface: PlaybackSurface, kind: PlaybackMediaKind,
-    onSample: @escaping @MainActor @Sendable (VideoPlaybackAccessSample) -> Void
-  ) {}
-  func pause() { player?.pause() }
-  func update(_ plan: PlaybackPlan) {}
   var position: Double? { player?.currentTime().seconds }
   func seek(to seconds: Double) async {
     guard let player else { return }

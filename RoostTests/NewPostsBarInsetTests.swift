@@ -5,7 +5,6 @@ import RoostApplication
 import RoostDomain
 import RoostIdentity
 import RoostMedia
-import RoostPlatform
 import RoostText
 import SwiftUI
 import Testing
@@ -55,7 +54,6 @@ private actor NewPostsScriptedSource: TimelineDataSource {
   }
 
   func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
 }
 
 private actor NewPostsStubImages: ImageLoading {

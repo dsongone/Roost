@@ -16,21 +16,6 @@ struct PreferenceToggle: View {
   let key: RoostDomain.PreferenceKey
   let preferences: PreferencesModel
   let owner: AccountRef?
-  init(
-    _ title: LocalizedStringKey, key: RoostDomain.PreferenceKey, preferences: PreferencesModel,
-    owner: AccountRef? = nil
-  ) {
-    self.init(title: Text(title), key: key, preferences: preferences, owner: owner)
-  }
-  init(
-    title: Text, key: RoostDomain.PreferenceKey, preferences: PreferencesModel,
-    owner: AccountRef? = nil
-  ) {
-    self.title = title
-    self.key = key
-    self.preferences = preferences
-    self.owner = owner
-  }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     // A row the switch brings with it (a stepper, a picker) slides in or out with the switch.
@@ -512,7 +497,6 @@ struct PlaybackSettingsView: View {
         }.disabled(!preferences.canWrite(.imageQuality)).accessibilityIdentifier(
           "setting-image-quality")
       } footer: {
-        // One group of choices, one footer: a line for each choice, in their order.
         SettingsFooterLines {
           Text("Videos start muted. Autoplay pauses in Low Power and Low Data Mode.")
           Text("Streaming adjusts to your connection. Saved videos keep the download quality.")

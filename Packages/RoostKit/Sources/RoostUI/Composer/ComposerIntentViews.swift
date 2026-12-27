@@ -251,6 +251,9 @@ import SwiftUI
         )
         .lineLimit(1...4)
         .composerField()
+        .disabled(
+          model.postState == .posting || model.mediaIntentLocked || model.checkingPublication
+        )
         .accessibilityIdentifier("composer-gif-alt")
       }
     }

@@ -4,13 +4,6 @@ public import RoostIdentity
 import RoostText
 
 extension ComposerModel {
-  /// One reviewed shape at a time: photo tags, a GIF from X's search, another post's video.
-  public var creationIntent: DraftCreationIntent {
-    if videoSource != nil { return .sourceVideo }
-    if attachments.contains(where: { $0.isRemote }) { return .remoteGif }
-    if attachments.contains(where: { !$0.tags.isEmpty }) { return .taggedPhotos }
-    return .plain
-  }
 
   public var hasUnsupportedMediaIntents: Bool {
     [
@@ -91,6 +84,14 @@ extension ComposerModel {
 
   public var remoteGif: DraftAttachment? {
     attachments.first { $0.isRemote }
+  }
+
+  public var hasRemoteGifMissingAltText: Bool {
+    remoteGif.map { PhotoAltText.normalized($0.altText) == nil } ?? false
+  }
+
+  public var hasUnsupportedRemoteGifWarning: Bool {
+    attachments.contains { $0.isRemote && !$0.sensitiveWarnings.isEmpty }
   }
 
   /// The observed GIF metadata always stated a description, so an empty field is an invalid

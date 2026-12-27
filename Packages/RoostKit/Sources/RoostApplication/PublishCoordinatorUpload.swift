@@ -46,13 +46,7 @@ extension PublishCoordinator {
       uploaded.attachments[index].upload = UploadedMedia(
         mediaID: mediaID, byteCount: 0, sha256: gif.assetID, uploadedAt: Date(),
         category: category(attachment, .post))
-      do {
-        current = try await saveForPublish(uploaded, owner: owner, threadRun: nil)
-      } catch {
-        throw PublishFailure(
-          stage: .uploading, draft: current, cause: PublishFailure.classify(error),
-          attachmentID: attachment.id)
-      }
+      current = try await saveForPublish(uploaded, owner: owner, threadRun: nil)
       try await progress?(
         PublishProgress(stage: .uploading, draft: current, attachmentID: attachment.id))
       return current
@@ -240,8 +234,14 @@ extension PublishCoordinator {
       let gif = current.attachments[index].remoteGif
       guard let uploaded = current.attachments[index].upload else { continue }
       let attachmentID = current.attachments[index].id
+      if gif != nil {
+        guard let description, PhotoAltText.remaining(description) >= 0, warning.isEmpty else {
+          throw PublishFailure(
+            stage: .preparing, draft: current, cause: .invalidInput, attachmentID: attachmentID)
+        }
+      }
       let altPending = description.map { uploaded.altText != .confirmed($0) } ?? false
-      let warningPending = !warning.isEmpty && uploaded.warning != .confirmed(warning)
+      let warningPending = gif == nil && !warning.isEmpty && uploaded.warning != .confirmed(warning)
       let gifPending =
         gif != nil
         && (altPending
@@ -257,7 +257,9 @@ extension PublishCoordinator {
           PublishProgress(stage: .metadata, draft: current, attachmentID: attachmentID))
         var pending = current
         if let description { pending.attachments[index].upload?.altText = .pending(description) }
-        if !warning.isEmpty { pending.attachments[index].upload?.warning = .pending(warning) }
+        if gif == nil, !warning.isEmpty {
+          pending.attachments[index].upload?.warning = .pending(warning)
+        }
         if let gif {
           pending.attachments[index].upload?.gifOrigin = UploadedGifOrigin(
             provider: gif.provider, assetID: gif.assetID)
@@ -276,7 +278,7 @@ extension PublishCoordinator {
         if let description {
           confirmed.attachments[index].upload?.altText = .confirmed(description)
         }
-        if !warning.isEmpty {
+        if gif == nil, !warning.isEmpty {
           confirmed.attachments[index].upload?.warning = .confirmed(warning)
         }
         current = try await saveForPublish(confirmed, owner: owner, threadRun: threadRun)

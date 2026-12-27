@@ -125,7 +125,6 @@
 
   extension DraftRow where Accessory == EmptyView {
     init(draft: Draft) { self.init(draft: draft) { EmptyView() } }
-    init(thread: ThreadDraft) { self.init(thread: thread) { EmptyView() } }
     init(unsent post: UnsentPost) { self.init(unsent: post) { EmptyView() } }
   }
 #endif

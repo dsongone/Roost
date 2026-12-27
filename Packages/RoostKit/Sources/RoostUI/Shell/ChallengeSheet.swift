@@ -9,7 +9,6 @@
 
   @MainActor @Observable
   final class ChallengeSession {
-    let presentation: ChallengePresentation
     let controller: ChallengeWebController
     private(set) var saving = false
 
@@ -17,7 +16,6 @@
       guard let context = service.webContext(for: presentation.account),
         let profile = service.browserProfile(for: presentation.account)
       else { return nil }
-      self.presentation = presentation
       controller = ChallengeWebController(
         contextID: context, page: presentation.page, profile: profile)
       controller.onCleared = { [weak self, weak center, weak service] cookies in

@@ -161,20 +161,14 @@ public struct LoadedImage: Sendable {
   public let decoded: DecodedImage
   public let candidate: ImageCandidate
   public let source: ImageLoadSource
-  private let initialCacheWriteFailed: Bool
-  public let cacheWrite: ImageCacheWrite?
-  public var cacheWriteFailed: Bool { initialCacheWriteFailed || cacheWrite?.state == .failed }
-  public var cacheWritePending: Bool { cacheWrite?.state == .pending }
   public let isStale: Bool
   public init(
     decoded: DecodedImage, candidate: ImageCandidate, source: ImageLoadSource,
-    cacheWriteFailed: Bool = false, isStale: Bool = false, cacheWrite: ImageCacheWrite? = nil
+    isStale: Bool = false
   ) {
     self.decoded = decoded
     self.candidate = candidate
     self.source = source
-    initialCacheWriteFailed = cacheWriteFailed
-    self.cacheWrite = cacheWrite
     self.isStale = isStale
   }
 }

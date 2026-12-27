@@ -135,29 +135,4 @@ nonisolated enum TimelineNativeRowEligibility {
     return (.nativePost, .eligible)
   }
 
-  static func isNativeEligible(
-    row: TimelineEntryRow,
-    query: QueryIdentity,
-    section: TimelineRowSection = .full,
-    mediaGrid: Bool = false,
-    showsWindowGaps: Bool = true,
-    revealedPosts: Set<String> = [],
-    isAccessibilitySize: Bool = false,
-    editHistoryAvailable: Bool = false,
-    hasActiveFeedbackControls: Bool = false,
-    capabilities: TimelineNativeRowCapabilities = .full
-  ) -> Bool {
-    classify(
-      row: row,
-      query: query,
-      section: section,
-      mediaGrid: mediaGrid,
-      showsWindowGaps: showsWindowGaps,
-      revealedPosts: revealedPosts,
-      isAccessibilitySize: isAccessibilitySize,
-      editHistoryAvailable: editHistoryAvailable,
-      hasActiveFeedbackControls: hasActiveFeedbackControls,
-      capabilities: capabilities
-    ).kind == .nativePost
-  }
 }

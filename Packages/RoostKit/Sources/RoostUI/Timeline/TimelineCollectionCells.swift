@@ -72,7 +72,6 @@
     private let backdrop = UIView()
     private static let backdropHeight: CGFloat = 400
     var configuredEnvironmentGeneration: UInt64 = 0
-    var configuredToken: AnyHashable?
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -136,7 +135,6 @@
     override func prepareForReuse() {
       super.prepareForReuse()
       configuredEnvironmentGeneration = 0
-      configuredToken = nil
       setPinned(false)
     }
 

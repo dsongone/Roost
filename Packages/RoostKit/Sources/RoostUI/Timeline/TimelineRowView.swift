@@ -56,7 +56,9 @@ struct TimelineRowView: View, Equatable {
       && ObjectIdentifier(lhs.images) == ObjectIdentifier(rhs.images)
       && lhs.environment == rhs.environment && lhs.scope === rhs.scope
       && lhs.revealedPosts == rhs.revealedPosts
-      && lhs.loads == rhs.loads && lhs.canReadEarlier == rhs.canReadEarlier
+      && lhs.loads == rhs.loads
+      && (lhs.query.timeline != .listDiscovery || lhs.readStartedAt == rhs.readStartedAt)
+      && lhs.canReadEarlier == rhs.canReadEarlier
       && lhs.windowLoading == rhs.windowLoading
       && lhs.showsWindowGaps == rhs.showsWindowGaps
       && lhs.mediaGrid == rhs.mediaGrid

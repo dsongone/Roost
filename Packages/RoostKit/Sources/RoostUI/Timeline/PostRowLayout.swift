@@ -18,7 +18,6 @@ nonisolated struct PostRowLayout {
   struct QuoteLayout {
     let cardSize: CGSize
     let hasSideThumbnail: Bool
-    let textColumnWidth: CGFloat
     let headerRect: CGRect?
     /// The translation control sits on the header line (`PostHeaderTranslation.fitsInHeader`);
     /// otherwise it keeps `translationRect`, a line of its own.
@@ -34,10 +33,7 @@ nonisolated struct PostRowLayout {
     let mediaRect: CGRect?
   }
 
-  let containerWidth: CGFloat
   let isRTL: Bool
-  let readingColumnRect: CGRect
-  let contentColumnLeadingX: CGFloat
   let contentWidth: CGFloat
 
   let pinnedRect: CGRect?
@@ -63,7 +59,6 @@ nonisolated struct PostRowLayout {
   let mediaItemSizes: [CGSize]
   let quoteRect: CGRect?
   let quoteLayout: QuoteLayout?
-  let actionBarLayoutRect: CGRect?
   let actionBarFrame: CGRect?
   let actionItemFrames: [CGRect]
   let actionBarOverflowsHorizontally: Bool
@@ -466,10 +461,7 @@ nonisolated enum PostRowLayoutCalculator {
     let totalHeight = PostRowMetrics.pixelCeil(finalY + dividerH, displayScale: scale)
 
     return PostRowLayout(
-      containerWidth: containerW,
       isRTL: input.isRTL,
-      readingColumnRect: CGRect(x: colX, y: 0, width: colW, height: totalHeight),
-      contentColumnLeadingX: contentLeadingX,
       contentWidth: contentW,
       pinnedRect: pinnedRect,
       repostedByRect: repostedByRect,
@@ -492,7 +484,6 @@ nonisolated enum PostRowLayoutCalculator {
       mediaItemSizes: mediaItemSizes,
       quoteRect: quoteRect,
       quoteLayout: quoteLayout,
-      actionBarLayoutRect: actionBarLayoutRect,
       actionBarFrame: actionBarFrame,
       actionItemFrames: actionItemFrames,
       actionBarOverflowsHorizontally: actionBarOverflows,
@@ -664,7 +655,6 @@ nonisolated enum PostRowLayoutCalculator {
     return PostRowLayout.QuoteLayout(
       cardSize: CGSize(width: availableWidth, height: totalCardH),
       hasSideThumbnail: hasSideThumbnail,
-      textColumnWidth: textColW,
       headerRect: shifted(headerRect),
       translationInHeader: translationInHeader,
       translationRect: shifted(translationRect),

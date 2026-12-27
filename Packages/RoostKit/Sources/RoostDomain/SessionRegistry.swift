@@ -216,7 +216,7 @@ public actor SessionRegistry {
     accounts[registration.id] = runtime
     logins.removeValue(forKey: lease.contextID)
     prepared.removeValue(forKey: lease.contextID)
-    try select(registration.id)
+    _ = try applySelection(registration.id)
     publish()
   }
 
@@ -239,11 +239,20 @@ public actor SessionRegistry {
   /// account. A routine switch keeps the outgoing account's session generation, so its
   /// `AccountScope` and timelines survive; re-login, removal and quarantine still rotate or end it.
   public func select(_ account: AccountID) throws(SessionError) {
+    if try applySelection(account) {
+      publish()
+    }
+  }
+
+  /// Applies active-account selection without publishing so compound mutations (`completeLogin`,
+  /// `completeRemoval`) emit a single snapshot revision per actor turn.
+  @discardableResult
+  private func applySelection(_ account: AccountID) throws(SessionError) -> Bool {
     guard initialized else { throw .notInitialized }
     guard let selected = accounts[account], selected.status != .signingOut else {
       throw .unknownAccount
     }
-    guard activeAccount != account else { return }
+    guard activeAccount != account else { return false }
     guard selectionRevision < UInt64.max else { throw .generationExhausted }
     if let old = activeAccount {
       chatLockEpochs[old, default: 0] &+= 1
@@ -255,7 +264,7 @@ public actor SessionRegistry {
     logins.removeAll()
     prepared.removeAll()
     activeAccount = account
-    publish()
+    return true
   }
 
   public func beginRequest(
@@ -318,6 +327,23 @@ public actor SessionRegistry {
     runtime.diagnostic = diagnostic
     accounts[account] = runtime
     publish()
+  }
+
+  /// Atomically quarantines `owner` only if it is still the account's current generation and
+  /// currently `.ready`. Returns `true` when this call performed the transition, or `false` when
+  /// the session was already replaced, removed, or quarantined.
+  @discardableResult
+  public func quarantine(_ owner: AccountRef, diagnostic: SessionDiagnostic) -> Bool {
+    guard var runtime = accounts[owner.id], runtime.reference == owner,
+      runtime.status == .ready, runtime.removal == nil
+    else { return false }
+    runtime.cancel()
+    windowAccounts = windowAccounts.filter { $0.value != owner.id }
+    runtime.status = .recoverableInvalidSession
+    runtime.diagnostic = diagnostic
+    accounts[owner.id] = runtime
+    publish()
+    return true
   }
 
   /// Updates the cached display name and username on an existing account's registration when newer
@@ -394,7 +420,6 @@ public actor SessionRegistry {
   public func completeRemoval(_ lease: RemovalLease) throws(SessionError) -> RemovalOutcome {
     guard accounts[lease.account]?.removal == lease else { throw .superseded }
     accounts.removeValue(forKey: lease.account)
-    windowAccounts = windowAccounts.filter { $0.value != lease.account }
     if lifecycleRevision < UInt64.max { lifecycleRevision += 1 }
     confirmedRemovals[lease.account] = lifecycleRevision
     if activeAccount == lease.account {
@@ -402,7 +427,7 @@ public actor SessionRegistry {
       if let next = accounts.values.filter({ $0.status == .ready }).map(\.registration.id).sorted(
         by: { $0.userID < $1.userID }).first
       {
-        try select(next)
+        _ = try applySelection(next)
       }
     }
     publish()

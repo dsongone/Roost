@@ -19,11 +19,11 @@ extension ThreadPostDetail {
       let type = result.at(["__typename"])?.stringValue
       let wrapped = type == "TweetWithVisibilityResults"
       let tweet = wrapped ? result.at(["tweet"]) : result
-      // A visibility-wrapped tweet omits its own __typename; the wrapper identifies it as a
-      // Tweet. It can confirm identity and content, but management stays closed because the
-      // stricter ordinary path was not observed for it.
+      // A visibility-wrapped tweet may omit its own __typename, or carry "Tweet", while an
+      // explicit non-Tweet type (such as TweetTombstone) must be rejected. Management stays
+      // closed for visibility wrappers because the stricter ordinary path was not observed.
       if let tweet,
-        tweet.at(["__typename"])?.stringValue == "Tweet" || wrapped,
+        isTweetPayload(tweet, wrapped: wrapped),
         tweet.at(["rest_id"])?.stringValue == post.postID
       {
         if candidates.isEmpty { wrappedFocal = wrapped }
@@ -143,11 +143,12 @@ extension ThreadPostDetail {
         let result = value.at(["result"]) ?? value
         if result == .null || result.objectValue?.isEmpty == true { continue }
         let type = result.at(["__typename"])?.stringValue
-        let body = type == "TweetWithVisibilityResults" ? result.at(["tweet"]) : result
-        if let id = body?.at(["rest_id"])?.stringValue, !id.isEmpty {
-          guard body?.at(["__typename"]) == .string("Tweet"),
+        let wrapped = type == "TweetWithVisibilityResults"
+        let body = wrapped ? result.at(["tweet"]) : result
+        if let body, let id = body.at(["rest_id"])?.stringValue, !id.isEmpty {
+          guard isTweetPayload(body, wrapped: wrapped),
             PostIdentity(postID: id) == declared,
-            body?.at(["legacy", "id_str"]).map({ $0 == .string(id) }) ?? true
+            body.at(["legacy", "id_str"]).map({ $0 == .string(id) }) ?? true
           else { return .missing }
         } else {
           guard type == "TweetUnavailable" || type == "TweetTombstone" else { return .missing }
@@ -156,6 +157,11 @@ extension ThreadPostDetail {
       return .value(declared)
     default: return .missing
     }
+  }
+
+  private static func isTweetPayload(_ value: JSONValue, wrapped: Bool) -> Bool {
+    let type = value.at(["__typename"])
+    return wrapped ? (type == nil || type == .string("Tweet")) : type == .string("Tweet")
   }
 
   private static func restoringText(_ text: String, legacy: JSONValue) -> String? {

@@ -211,12 +211,6 @@
         observedStorageID = nil
         observedView = nil
       }
-      func waitForPendingStyling() async {
-        await stylingTask?.value
-      }
-      func waitForPendingCaretPublish() async {
-        await caretPublishTask?.value
-      }
       func installImagePasteHandler(on view: UITextView) {
         guard parent.onImportImages != nil else { return }
         let configuration = UIPasteConfiguration(forAccepting: NSString.self)

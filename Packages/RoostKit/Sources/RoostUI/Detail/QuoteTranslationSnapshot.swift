@@ -8,15 +8,11 @@ import RoostText
 struct QuoteTranslationSnapshot: Equatable {
   let isUsingCloudTranslation: Bool
   let canTranslate: Bool
-  let effectiveAutomatic: Bool
-  let showsTranslation: Bool
-  let request: PostTranslationRequest?
   let input: PostTranslationInput
   let displayState: PostTranslationState
   let failureReason: PostTranslationError?
   let shownTranslation: RoostDomain.Translation?
   let hasTranslationControls: Bool
-  let displayMode: TranslationDisplayMode
   let displayedBody: ReadingBody?
   let bilingualTranslatedBody: ReadingBody?
 
@@ -107,15 +103,11 @@ struct QuoteTranslationSnapshot: Equatable {
     return QuoteTranslationSnapshot(
       isUsingCloudTranslation: isUsingCloud,
       canTranslate: canTranslate,
-      effectiveAutomatic: effectiveAutomatic,
-      showsTranslation: showsTranslation,
-      request: request,
       input: input,
       displayState: displayState,
       failureReason: failureReason,
       shownTranslation: shownTranslation,
       hasTranslationControls: hasTranslationControls,
-      displayMode: displayMode,
       displayedBody: displayedBody,
       bilingualTranslatedBody: bilingualTranslatedBody)
   }

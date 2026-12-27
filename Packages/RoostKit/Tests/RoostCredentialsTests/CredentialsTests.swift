@@ -381,4 +381,59 @@ struct CredentialsTests {
     #expect(try await vault.load(key) == .available(new))
   }
 
+  @Test func httpCookieRoundTripPreservesHttpOnlySecureHostOnlyAndExpiry() throws {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let expiry = Date(timeIntervalSince1970: 1_700_003_600)
+    let origin = try #require(URL(string: "https://x.com/"))
+
+    let cases: [(name: String, header: String, httpOnly: Bool, secure: Bool, hostOnly: Bool)] = [
+      (
+        "auth_token", "auth_token=SYNTHETIC-A; Domain=x.com; Path=/; Secure; HttpOnly", true, true,
+        false
+      ),
+      ("ct0", "ct0=SYNTHETIC-C; Domain=x.com; Path=/; Secure", false, true, false),
+      ("host_auth", "host_auth=SYNTHETIC-H; Path=/api/v1; Secure; HttpOnly", true, true, true),
+      ("plain", "plain=SYNTHETIC-P; Path=/; HttpOnly", true, false, true),
+    ]
+    for item in cases {
+      let parsed = CookieRecord.responseCookies(item.header, for: origin)
+      let record = try #require(parsed.first)
+      #expect(record.name == item.name)
+      #expect(record.httpOnly == item.httpOnly)
+      #expect(record.secure == item.secure)
+      #expect(record.hostOnly == item.hostOnly)
+      let rebuilt = try #require(record.httpCookie(now: now))
+      #expect(rebuilt.name == record.name)
+      #expect(rebuilt.value == record.value)
+      #expect(rebuilt.domain == (item.hostOnly ? "x.com" : ".x.com"))
+      #expect(rebuilt.path == record.path)
+      #expect(rebuilt.isHTTPOnly == item.httpOnly)
+      #expect(rebuilt.isSecure == item.secure)
+      #expect(rebuilt.expiresDate == nil)
+      #expect(try CookieRecord(rebuilt) == record)
+    }
+
+    let expiring = try CookieRecord(
+      name: "auth_token", value: "SYNTHETIC-EXP", domain: ".x.com", path: "/",
+      hostOnly: false, secure: true, httpOnly: true, expires: expiry)
+    let rebuiltExpiring = try #require(expiring.httpCookie(now: now))
+    #expect(rebuiltExpiring.isHTTPOnly)
+    #expect(rebuiltExpiring.isSecure)
+    #expect(rebuiltExpiring.domain == ".x.com")
+    #expect(rebuiltExpiring.expiresDate == expiry)
+    #expect(try CookieRecord(rebuiltExpiring) == expiring)
+    #expect(expiring.httpCookie(now: expiry) == nil)
+    #expect(expiring.httpCookie(now: expiry.addingTimeInterval(1)) == nil)
+
+    // Unrepresentable Set-Cookie attributes/values must fail closed instead of dropping flags.
+    let badPath = try CookieRecord(
+      name: "auth_token", value: "SYNTHETIC", domain: ".x.com", path: "/api; HttpOnly",
+      hostOnly: false, secure: true, httpOnly: true)
+    #expect(badPath.httpCookie(now: now) == nil)
+    let splitValue = try CookieRecord(
+      name: "auth_token", value: "a, b=c", domain: ".x.com", path: "/",
+      hostOnly: false, secure: true, httpOnly: true)
+    #expect(splitValue.httpCookie(now: now) == nil)
+  }
+
 }

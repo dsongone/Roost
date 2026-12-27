@@ -36,7 +36,6 @@
 
     func attach(player: AVPlayer?, generation: UInt64, model: InlinePlaybackModel?) {
       guard let layer = playerLayer else { return }
-      layer.videoGravity = .resizeAspect
       if layer.player !== player || observedGeneration != generation {
         readyObservation?.invalidate()
         readyObservation = nil

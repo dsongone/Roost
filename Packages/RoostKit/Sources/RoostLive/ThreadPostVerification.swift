@@ -85,22 +85,8 @@ final class SharedPostDetails: Sendable {
 }
 
 #if DEBUG
-  extension SharedPostDetails {
-    var statistics: CoalescerStatistics {
-      get async { await reads.statistics }
-    }
-    func observations() async -> AsyncStream<CoalescerStatistics> {
-      await reads.observations()
-    }
-  }
 
   extension LiveThreadPostVerifier {
-    func debugSharedFlights() async -> AsyncStream<CoalescerStatistics>? {
-      await shared?.observations()
-    }
-    func debugSharedStatistics() async -> CoalescerStatistics? {
-      await shared?.statistics
-    }
     /// Debug cleanup evidence: a fresh exact focal item with an empty tweet_results, the
     /// unavailable shape observed after deleting this run's own post. Missing roots, a missing
     /// focal item or a read error are not absence evidence.

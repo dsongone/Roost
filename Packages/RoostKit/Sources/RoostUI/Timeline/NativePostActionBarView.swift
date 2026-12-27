@@ -58,7 +58,6 @@
       symbol: String,
       visibleCount: String?,
       spokenCount: String?,
-      tint: UIColor,
       alignment: PostActionAlignment,
       identifier: String?,
       accessibilityLabel: String?,
@@ -79,7 +78,6 @@
 
       self.isContextMenuInteractionEnabled = shareMenuProvider != nil
 
-      iconView.tintColor = tint
       let image = PostMenuUIKitBuilder.symbolImage(symbol)
       if iconView.image !== image {
         iconView.image = image
@@ -197,7 +195,6 @@
     private let shareItem = NativePlainActionItem()
 
     private var activeViews: [UIView] = []
-    private var overflowsHorizontally = false
     private var resolvedActions: [PostActionBar.ResolvedAction] = []
     private var countSize = ReadingTypography().metadataSize
     private var countStyle = CountDisplay.compact
@@ -376,7 +373,6 @@
             symbol: "bubble.left",
             visibleCount: visibleCount(count, short: false),
             spokenCount: count.map(spokenCount) ?? "",
-            tint: UIColor(PostActionBar.iconColor),
             alignment: alignment,
             identifier: "reply",
             accessibilityLabel: String(localized: "Reply"),
@@ -393,7 +389,6 @@
             symbol: "bubble.left",
             visibleCount: visibleCount(count, short: false),
             spokenCount: spokenCount(count),
-            tint: UIColor(PostActionBar.iconColor),
             alignment: alignment,
             identifier: nil,
             accessibilityLabel: nil,
@@ -428,7 +423,6 @@
             symbol: PostActionBar.systemImage(for: action),
             visibleCount: visibleCount(count, short: false),
             spokenCount: spokenCount(count),
-            tint: UIColor(PostActionBar.iconColor),
             alignment: alignment,
             identifier: nil,
             accessibilityLabel: nil,
@@ -445,7 +439,6 @@
             symbol: "chart.bar",
             visibleCount: visibleCount(count, short: false),
             spokenCount: spokenCount(count),
-            tint: UIColor(PostActionBar.iconColor),
             alignment: alignment,
             identifier: "post-views",
             accessibilityLabel: timelinePostActionTitle(.views),
@@ -462,7 +455,6 @@
             symbol: "square.and.arrow.up",
             visibleCount: nil,
             spokenCount: nil,
-            tint: UIColor(PostActionBar.iconColor),
             alignment: alignment,
             identifier: "post-share",
             accessibilityLabel: String(localized: "Share post"),
@@ -632,7 +624,6 @@
       overflowsHorizontally: Bool,
       contentWidth: CGFloat
     ) {
-      self.overflowsHorizontally = overflowsHorizontally
       scrollView.isHidden = !overflowsHorizontally
       if overflowsHorizontally {
         scrollView.frame = bounds
@@ -655,7 +646,6 @@
       showsShortCounts = false
       lastMeasurements = []
       activeViews = []
-      overflowsHorizontally = false
       scrollView.isHidden = true
       scrollView.contentOffset = .zero
       repostControl.prepareForReuse()

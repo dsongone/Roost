@@ -65,13 +65,6 @@ nonisolated enum TimelineListItemID: Hashable, Sendable {
     }
   }
 
-  var isLocalSearchItem: Bool {
-    switch self {
-    case .localSearchRow, .localSearchHeader, .localSearchCommunityHeader: true
-    default: false
-    }
-  }
-
   var isOriginalContentItem: Bool {
     switch self {
     case .retainedFeedback, .row, .articleBlock, .articleTail, .ownerHeader,
@@ -129,14 +122,8 @@ nonisolated struct TimelineHeightCache: Equatable, Sendable {
     self.defaultEstimatedHeight = max(1, defaultEstimatedHeight)
   }
 
-  var measuredCount: Int { measured.count }
-
   func isMeasured(_ id: TimelineListItemID) -> Bool {
     measured[id] != nil
-  }
-
-  func cachedHeight(for id: TimelineListItemID) -> CGFloat? {
-    measured[id]
   }
 
   func height(for id: TimelineListItemID, overrideEstimate: CGFloat? = nil) -> CGFloat {
@@ -159,9 +146,6 @@ nonisolated struct TimelineHeightCache: Equatable, Sendable {
     }
     guard next.invalidatesHeights(relativeTo: current) else { return false }
     layoutKey = next
-    for (id, height) in measured {
-      fallbackEstimates[id] = height
-    }
     measured.removeAll(keepingCapacity: true)
     return true
   }
@@ -186,7 +170,6 @@ nonisolated struct TimelineHeightCache: Equatable, Sendable {
   @discardableResult
   mutating func invalidateItem(_ id: TimelineListItemID) -> Bool {
     let removed = measured.removeValue(forKey: id)
-    if let removed { fallbackEstimates[id] = removed }
     return removed != nil
   }
 
@@ -289,26 +272,24 @@ nonisolated enum TimelineAnchorCalculator {
         high = mid
       }
     }
-    if low < items.count {
-      for idx in low..<items.count {
-        let item = items[idx]
-        if preferRowsOnly, item.isDecorativeOnly { continue }
-        let frame = frames[idx]
-        if frame.maxY > threshold {
-          if item.isRowHeader,
-            isMostlyOffscreenLeadingRow(
-              frame: frame, visibleTop: effectiveVisibleTop, viewportHeight: viewportHeight),
-            let next = nextBelowRowAnchor(
-              after: idx, leadingItem: item, leadingFrame: frame, items: items, frames: frames,
-              visibleTop: effectiveVisibleTop, preferRowsOnly: preferRowsOnly)
-          {
-            return next
-          }
-          let intra = effectiveVisibleTop - frame.minY
-          let fraction = frame.height > 0 ? min(1, max(0, intra / frame.height)) : 0
-          return TimelineVisualAnchor(
-            itemID: item, intraRowOffset: intra, intraRowFraction: fraction)
+    for idx in low..<items.count {
+      let item = items[idx]
+      if preferRowsOnly, item.isDecorativeOnly { continue }
+      let frame = frames[idx]
+      if frame.maxY > threshold {
+        if item.isRowHeader,
+          isMostlyOffscreenLeadingRow(
+            frame: frame, visibleTop: effectiveVisibleTop, viewportHeight: viewportHeight),
+          let next = nextBelowRowAnchor(
+            after: idx, leadingItem: item, leadingFrame: frame, items: items, frames: frames,
+            visibleTop: effectiveVisibleTop, preferRowsOnly: preferRowsOnly)
+        {
+          return next
         }
+        let intra = effectiveVisibleTop - frame.minY
+        let fraction = frame.height > 0 ? min(1, max(0, intra / frame.height)) : 0
+        return TimelineVisualAnchor(
+          itemID: item, intraRowOffset: intra, intraRowFraction: fraction)
       }
     }
     // Fallback to the last eligible item if scrolled past the end.
@@ -439,7 +420,6 @@ nonisolated enum TimelineVisibilityCalculator {
     let overlapHeight = max(0, overlapBottom - overlapTop)
     guard overlapHeight > 0 else { return 0 }
     let denominator = min(itemFrame.height, visibleRect.height)
-    guard denominator > 0 else { return 0 }
     return min(1.0, Double(overlapHeight / denominator))
   }
 
@@ -466,7 +446,6 @@ nonisolated struct TimelineListScrollRequest: Equatable, Sendable {
     case top(animated: Bool)
     case item(TimelineListItemID, alignment: Alignment, animated: Bool)
     case anchor(ViewportAnchor)
-    case normalizedOffset(CGFloat, animated: Bool)
   }
 
   let sequence: UInt64

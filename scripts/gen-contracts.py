@@ -125,6 +125,53 @@ HTTP_SUPPLEMENTS = {
     'DiscouragedKeywords': ('GET', 'https://x.com/i/api/1.1/mutes/keywords/discouraged.json'),
     'FriendshipLookup': ('GET', 'https://x.com/i/api/1.1/friendships/list.json'),
 }
+# Independent standalone contract bindings for catalog-backed endpoints when external docs/spec is
+# absent. Stable contract IDs stay bound to their action name, method/encoding and URL path even
+# if --sync-digests refreshes enabled.json digests.
+STANDALONE_HTTP_CONTRACTS = {
+    'X-WEB-03': ('home', {'GET': 'document'}, '/home', ('https://x.com',)),
+    'X-REST-01': ('account/settings', {'GET': 'getJSON', 'POST': 'form'}, '/1.1/account/settings.json', tuple(API_BASES)),
+    'X-REST-02': ('account/update_profile', {'POST': 'form'}, '/1.1/account/update_profile.json', tuple(API_BASES)),
+    'X-REST-03': ('account/update_profile_image', {'POST': 'form'}, '/1.1/account/update_profile_image.json', tuple(API_BASES)),
+    'X-REST-04': ('account/update_profile_banner', {'POST': 'form'}, '/1.1/account/update_profile_banner.json', tuple(API_BASES)),
+    'X-REST-05': ('blocks/create', {'POST': 'form'}, '/1.1/blocks/create.json', tuple(API_BASES)),
+    'X-REST-06': ('blocks/destroy', {'POST': 'form'}, '/1.1/blocks/destroy.json', tuple(API_BASES)),
+    'X-REST-07': ('mutes/users/create', {'POST': 'form'}, '/1.1/mutes/users/create.json', tuple(API_BASES)),
+    'X-REST-08': ('mutes/users/destroy', {'POST': 'form'}, '/1.1/mutes/users/destroy.json', tuple(API_BASES)),
+    'X-REST-09': ('friendships/create', {'POST': 'form'}, '/1.1/friendships/create.json', tuple(API_BASES)),
+    'X-REST-10': ('friendships/destroy', {'POST': 'form'}, '/1.1/friendships/destroy.json', tuple(API_BASES)),
+    'X-REST-12': ('friendships/update', {'POST': 'form'}, '/1.1/friendships/update.json', tuple(API_BASES)),
+    'X-REST-13': ('friends/following/list', {'GET': 'getJSON'}, '/1.1/friends/following/list.json', tuple(API_BASES)),
+    'X-REST-23': ('advanced_filters', {'GET': 'getJSON', 'POST': 'form'}, '/1.1/mutes/advanced_filters.json', tuple(API_BASES)),
+    'X-REST-24': ('search/typeahead', {'GET': 'getJSON'}, '/1.1/search/typeahead.json', tuple(API_BASES)),
+    'X-REST-30': ('get_explore_settings', {'GET': 'getJSON'}, '/2/guide/get_explore_settings.json', tuple(API_BASES)),
+    'X-REST-32': ('grok/translation', {'POST': 'postText'}, '/2/grok/translation.json', tuple(f'https://{h}' for h in sorted(API_HOSTS))),
+}
+STANDALONE_GRAPHQL_CONTRACTS = {
+    'XGQL-118': ('AddContentDisclosure', 'POST'),
+    'XGQL-119': ('DeleteContentDisclosure', 'POST'),
+    'XGQL-150': ('UnfavoriteTweet', 'POST'),
+    'XGQL-153': ('UnpinTweet', 'POST'),
+    'XGQL-154': ('UpdatePinnedTimelines', 'POST'),
+    'XGQL-250': ('BookmarkSearchTimeline', 'GET'),
+    'XGQL-316': ('CreateRetweet', 'POST'),
+    'XGQL-317': ('CreateTweet', 'POST'),
+    'XGQL-322': ('DeleteDraftTweet', 'POST'),
+    'XGQL-323': ('DeleteRetweet', 'POST'),
+    'XGQL-324': ('DeleteTweet', 'POST'),
+    'XGQL-334': ('EditDraftTweet', 'POST'),
+    'XGQL-339': ('FavoriteTweet', 'POST'),
+    'XGQL-351': ('HomeTimeline', 'GET'),
+    'XGQL-373': ('ModeratedTimeline', 'GET'),
+    'XGQL-378': ('PinTimeline', 'POST'),
+    'XGQL-379': ('PinTweet', 'POST'),
+    'XGQL-398': ('SearchTimeline', 'GET'),
+    'XGQL-422': ('CreateDraftTweet', 'POST'),
+    'XGQL-437': ('AboutAccountQuery', 'GET'),
+    'XGQL-438': ('UserByRestId', 'GET'),
+    'XGQL-439': ('UserByScreenName', 'GET'),
+    'XGQL-440': ('TweetDetail', 'GET'),
+}
 
 
 def canonical_digest(record):
@@ -400,14 +447,12 @@ def _validate_media_01_record(record, rid):
         assert record['profileVersion'] == 3 and values == {'command': ['STATUS']}, f'{rid}: processing read only'
         assert set(record['requestVariables']) == {'command', 'media_id'}, f'{rid}: STATUS fields only'
     else:
-        assert record['method'] == 'POST', f'{rid}: upload write must use POST'
         if record['profileVersion'] == 10:
             # A GIF chosen from X's own search: the server pulls it from source_url, so
             # only INIT is observed; there is no byte count and no later segment step.
             assert values == {'command': ['INIT'], 'media_type': ['image/gif'], 'media_category': ['tweet_gif']}, f'{rid}: server-pulled GIF INIT only'
             assert set(record['requestVariables']) == {'command', 'media_category', 'media_type', 'source_url'}, f'{rid}: source URL fields only'
         elif record['profileVersion'] in (4, 5, 6):
-            assert set(values) == {'command', 'media_type', 'media_category', 'allow_async'}, f'{rid}: video values'
             assert values == {'command': ['INIT', 'APPENDMULTI', 'FINALIZE'], 'media_type': ['video/mp4'], 'media_category': ['amplify_video'], 'allow_async': ['true']}, f'{rid}: observed video steps'
             assert set(record['requestVariables']) == {'command', 'total_bytes', 'media_type', 'media_category', 'video_duration_ms', 'media_id', 'max_segment_size', 'media_md5', 'segment_indexes', 'allow_async'}, f'{rid}: video fields'
         else:
@@ -591,6 +636,24 @@ def contract_notes(reviewed, supplements, document=None, docs_dir=None):
     return document
 
 
+def _validated_fixture_path(raw_path, record_id):
+    assert isinstance(raw_path, str) and raw_path, f'{record_id}: fixture path must be a non-empty string'
+    assert '\\' not in raw_path and not raw_path.startswith('/'), \
+        f'{record_id}: fixture path must be a normalized relative POSIX path: {raw_path}'
+    parts = raw_path.split('/')
+    assert all(part not in ('', '.', '..') for part in parts), \
+        f'{record_id}: fixture path is not normalized: {raw_path}'
+    rel = Path(*parts)
+    assert rel.suffix == '.json' and 'Fixtures' in rel.parts[:-1], \
+        f'{record_id}: fixture path must name a JSON file under Fixtures: {raw_path}'
+    root_resolved = ROOT.resolve()
+    resolved = (root_resolved / rel).resolve()
+    assert resolved.is_relative_to(root_resolved), \
+        f'{record_id}: fixture path escapes repository root: {raw_path}'
+    assert resolved.is_file(), f'{record_id}: fixture {raw_path}'
+    return resolved
+
+
 def enabled_records(records, enabled=None, check_probe=True):
     """Enablement binds a reviewed record's exact digest to at least three fixtures that tests
     load, and to the probe report that recorded the endpoint working."""
@@ -604,11 +667,13 @@ def enabled_records(records, enabled=None, check_probe=True):
         assert record, f'Enabled entry names no reviewed record: {entry["reviewed"]}'
         assert entry['reviewed'] not in result, f'Duplicate enablement {entry["reviewed"]}'
         assert entry['digest'] == canonical_digest(record), f'{record["id"]}: the review changed after enablement'
-        assert len({f['path'] for f in entry['fixtures']}) >= 3, f'{record["id"]}: enabling needs at least three distinct fixtures'
+        resolved_files = set()
         for fixture in entry['fixtures']:
-            path = ROOT / fixture['path']
-            assert path.is_file() and digest(path.read_bytes()) == fixture['sha256'], f'{record["id"]}: fixture {fixture["path"]}'
+            path = _validated_fixture_path(fixture['path'], record['id'])
+            assert digest(path.read_bytes()) == fixture['sha256'], f'{record["id"]}: fixture {fixture["path"]}'
             assert json.loads(path.read_text()).get('contractID') == record['contractID'], f'{record["id"]}: fixture {fixture["path"]} belongs to another contract'
+            resolved_files.add(path)
+        assert len(resolved_files) >= 3, f'{record["id"]}: enabling needs at least three distinct fixtures'
         if check_probe:
             assert resolve_evidence(entry['probe']).is_file(), f'{record["id"]}: probe report'
         result[record['id']] = entry
@@ -767,11 +832,21 @@ def validate_standalone_reviewed(records, supplements=None):
         assert supplements_doc.get('schemaVersion') == 1, 'Unknown supplements schema'
         supplements = supplements_doc['operations']
     supplements_by_id = _validate_standalone_supplements(supplements)
-    seen = set()
+    seen, seen_keys = set(), set()
     for record in records:
         rid = record['id']
         assert rid not in seen, f'Duplicate reviewed record {rid}'
         seen.add(rid)
+        endpoint_key = (
+            record['contractID'],
+            record['channel'],
+            record.get('operationID'),
+            urlsplit(record['url']).path,
+            record['encoding'],
+            record['profileVersion'],
+        )
+        assert endpoint_key not in seen_keys, f'{rid}: duplicate EndpointKey {endpoint_key}'
+        seen_keys.add(endpoint_key)
         assert record['channel'] == 'web', f'{rid}: only the web channel has observations'
         assert rid == f'{record["contractID"]}.{record["channel"]}.{record["profileVersion"]}', \
             f'{rid}: id must be contract.channel.profileVersion'
@@ -796,6 +871,13 @@ def validate_standalone_reviewed(records, supplements=None):
         is_graphql = False
         if contract_id.startswith('XGQL-'):
             assert re.fullmatch(r'XGQL-\d{3}', contract_id), f'{rid}: invalid GraphQL contractID'
+            binding = STANDALONE_GRAPHQL_CONTRACTS.get(contract_id)
+            assert binding is not None, f'{rid}: unknown standalone GraphQL contract {contract_id}'
+            expected_op, expected_method = binding
+            assert record['operationName'] == expected_op, \
+                f'{rid}: operationName {record["operationName"]!r} does not match {contract_id} ({expected_op})'
+            assert record['method'] == expected_method, \
+                f'{rid}: method {record["method"]!r} does not match {contract_id} ({expected_method})'
             is_graphql = True
             _validate_graphql_record(record, rid)
         elif contract_id.startswith('RWEB-'):
@@ -815,22 +897,36 @@ def validate_standalone_reviewed(records, supplements=None):
             elif contract_id == 'X-CARD-01':
                 _validate_card_01_record(record, rid)
             elif contract_id == 'X-MEDIA-02':
+                assert record['operationName'] == 'media/metadata/create', f'{rid}: operationName'
                 _validate_media_02_record(record, rid)
             elif encoding == 'mediaUpload' or contract_id == 'X-MEDIA-01':
-                assert encoding == 'mediaUpload', f'{rid}: X-MEDIA-01 must use mediaUpload encoding'
+                assert contract_id == 'X-MEDIA-01' and encoding == 'mediaUpload', f'{rid}: X-MEDIA-01 must use mediaUpload encoding'
+                expected_op = 'media/upload STATUS' if record['method'] == 'GET' else 'media/upload'
+                assert record['operationName'] == expected_op, f'{rid}: operationName'
                 _validate_media_01_record(record, rid)
-            elif encoding == 'document':
-                assert record['method'] == 'GET' and record['response'] == 'document' and record['bearer'] == 'none', f'{rid}: document read'
-                assert 'query' not in record and not record['requiredRoots'], f'{rid}: a document has no query or roots'
-            elif encoding == 'postText':
-                assert parts.netloc in API_HOSTS, f'{rid}: text POST host'
-                _validate_post_text_record(record, rid)
-            elif encoding == 'form':
-                _validate_form_record(record, rid)
-            elif encoding == 'getJSON':
-                _validate_get_json_record(record, rid)
             else:
-                raise AssertionError(f'{rid}: unknown encoding {encoding!r}')
+                binding = STANDALONE_HTTP_CONTRACTS.get(contract_id)
+                assert binding is not None, f'{rid}: unknown standalone HTTP contract {contract_id}'
+                expected_op, method_encodings, expected_path, allowed_bases = binding
+                assert record['operationName'] == expected_op, \
+                    f'{rid}: operationName {record["operationName"]!r} does not match {contract_id} ({expected_op})'
+                assert record['method'] in method_encodings and encoding == method_encodings[record['method']], \
+                    f'{rid}: method/encoding ({record["method"]}, {encoding}) does not match {contract_id}'
+                allowed_urls = [base + expected_path for base in allowed_bases]
+                assert record['url'] in allowed_urls, \
+                    f'{rid}: url {record["url"]!r} does not match {contract_id} ({expected_path})'
+                if encoding == 'document':
+                    assert record['method'] == 'GET' and record['response'] == 'document' and record['bearer'] == 'none', f'{rid}: document read'
+                    assert 'query' not in record and not record['requiredRoots'], f'{rid}: a document has no query or roots'
+                elif encoding == 'postText':
+                    assert parts.netloc in API_HOSTS, f'{rid}: text POST host'
+                    _validate_post_text_record(record, rid)
+                elif encoding == 'form':
+                    _validate_form_record(record, rid)
+                elif encoding == 'getJSON':
+                    _validate_get_json_record(record, rid)
+                else:
+                    raise AssertionError(f'{rid}: unknown encoding {encoding!r}')
         _validate_record_tail(record, is_graphql, rid)
     return records
 

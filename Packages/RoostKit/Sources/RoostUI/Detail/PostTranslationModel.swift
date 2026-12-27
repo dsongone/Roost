@@ -389,14 +389,12 @@ struct PostTranslationSnapshot: Equatable {
   let isUsingCloudTranslation: Bool
   let canTranslate: Bool
   let effectiveAutomatic: Bool
-  let showsTranslation: Bool
   let request: PostTranslationRequest?
   let input: PostTranslationInput
   let displayState: PostTranslationState
   let failureReason: PostTranslationError?
   let shownTranslation: RoostDomain.Translation?
   let hasTranslationControls: Bool
-  let displayMode: TranslationDisplayMode
   let shownBody: ReadingBody?
   let bilingualTranslatedBody: ReadingBody?
   let copyableFocalTranslation: String?
@@ -492,14 +490,12 @@ struct PostTranslationSnapshot: Equatable {
       isUsingCloudTranslation: isUsingCloud,
       canTranslate: canTranslate,
       effectiveAutomatic: effectiveAutomatic,
-      showsTranslation: showsTranslation,
       request: request,
       input: input,
       displayState: displayState,
       failureReason: failureReason,
       shownTranslation: shownTranslation,
       hasTranslationControls: hasTranslationControls,
-      displayMode: displayMode,
       shownBody: shownBody,
       bilingualTranslatedBody: bilingualTranslatedBody,
       copyableFocalTranslation: copyableFocalTranslation)

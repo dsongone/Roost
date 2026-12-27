@@ -63,7 +63,6 @@ public nonisolated enum ComposerSuggestionLayout {
 
     if spaceBelow >= minimumUsableHeight {
       let height = min(maxAllowedHeight, spaceBelow)
-      guard height >= minimumUsableHeight else { return .inlineFallback }
       let originY = visibleCaret.maxY + verticalGap
       return .anchored(
         frame: CGRect(x: originX, y: originY, width: width, height: height),
@@ -71,7 +70,6 @@ public nonisolated enum ComposerSuggestionLayout {
     }
     if spaceAbove >= minimumUsableHeight {
       let height = min(maxAllowedHeight, spaceAbove)
-      guard height >= minimumUsableHeight else { return .inlineFallback }
       let originY = visibleCaret.minY - verticalGap - height
       return .anchored(
         frame: CGRect(x: originX, y: originY, width: width, height: height),

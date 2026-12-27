@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RoostIdentity
 
@@ -30,15 +31,18 @@ struct MediaCacheFiles: Sendable {
     return file
   }
   /// Blobs are named by their content digest, so an existing blob of the same size is kept.
+  /// Returns `true` when this call published a new/replaced blob file, or `false` when an
+  /// existing equal-size blob was reused.
   /// The disposable cache is not synchronized to storage: a sibling temporary file is renamed
   /// into place, which never exposes torn bytes, and a lost write is only a later cache miss.
-  func write(_ data: Data, namespace: String, blob: String) throws {
+  @discardableResult
+  func write(_ data: Data, namespace: String, blob: String) throws -> Bool {
     let file = try location(namespace: namespace, blob: blob)
     let manager = FileManager.default
     if let size = (try? manager.attributesOfItem(atPath: file.path))?[.size] as? NSNumber,
       size.intValue == data.count
     {
-      return
+      return false
     }
     if !manager.fileExists(atPath: root.path) {
       try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -65,6 +69,7 @@ struct MediaCacheFiles: Sendable {
         // A concurrent writer published the same content-addressed blob first.
         _ = try manager.replaceItemAt(file, withItemAt: temporary, options: .usingNewMetadataOnly)
       }
+      return true
     } catch {
       try? manager.removeItem(at: temporary)
       throw error
@@ -88,6 +93,14 @@ struct MediaCacheFiles: Sendable {
     if FileManager.default.fileExists(atPath: file.path) {
       try FileManager.default.removeItem(at: file)
     }
+  }
+  func removeNamespaceDirectoryIfEmpty(_ namespace: String) {
+    guard Self.validDigest(namespace) else { return }
+    let directory = root.appendingPathComponent(namespace, isDirectory: false)
+    guard (try? rejectSymlink(root)) != nil, (try? rejectSymlink(directory)) != nil else {
+      return
+    }
+    _ = unsafe Darwin.rmdir(directory.path)
   }
   func remove(_ blobs: some Sequence<MediaBlobIdentity>) throws {
     let manager = FileManager.default
@@ -374,13 +387,6 @@ struct MediaCacheFiles: Sendable {
       }
     }
     return SweepWork(candidates: candidates, retiredDirectories: retiredDirectories)
-  }
-
-  @concurrent
-  func findSweepCandidates(
-    references: Set<MediaBlobIdentity>, now: Date, grace: TimeInterval
-  ) async throws -> [SweepCandidate] {
-    try await findSweepWork(references: references, now: now, grace: grace).candidates
   }
 
   /// Serially re-verifies each candidate against the latest references and filesystem boundaries

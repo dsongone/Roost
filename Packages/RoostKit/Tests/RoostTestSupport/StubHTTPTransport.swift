@@ -16,18 +16,6 @@ public actor StubHTTPTransport: HTTPTransport {
     scripted = responses.map { .success($0) }
   }
 
-  public init(_ responses: [NetworkResponse]) {
-    scripted = responses.map { .success($0) }
-  }
-
-  public init(results: [Result<NetworkResponse, any Error>]) {
-    scripted = results
-  }
-
-  public init(routing responses: [NetworkResponse]) {
-    scripted = responses.map { .success($0) }
-  }
-
   public init(handler: @escaping Handler) {
     scripted = []
     self.handler = handler
@@ -35,14 +23,6 @@ public actor StubHTTPTransport: HTTPTransport {
 
   public func append(_ response: NetworkResponse) {
     scripted.append(.success(response))
-  }
-
-  public func append(error: any Error) {
-    scripted.append(.failure(error))
-  }
-
-  public func setHandler(_ handler: Handler?) {
-    self.handler = handler
   }
 
   public func send(_ request: URLRequest, maximumBytes: Int) async throws -> NetworkResponse {

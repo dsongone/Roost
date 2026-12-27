@@ -6,7 +6,6 @@ import RoostDomain
 import RoostIdentity
 import RoostMedia
 import RoostPersistence
-import RoostPlatform
 import RoostText
 import SwiftUI
 import Testing
@@ -37,7 +36,6 @@ private actor PageBarScriptedSource: TimelineDataSource {
   }
 
   func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
 }
 
 /// Answers each read with the next of its pages, then keeps answering the last.
@@ -64,7 +62,6 @@ private actor PageBarSequencedSource: TimelineDataSource {
   }
 
   func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
 }
 
 private actor PageBarStubImages: ImageLoading {

@@ -205,7 +205,6 @@
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The page's host, the account and any notice sit over the web page as status bars.
         .pageStatusBars(edge: .top) {
           VStack(spacing: 0) {
             // The host is what a person checks before typing a password: the label colour, not
@@ -272,7 +271,6 @@
       }
     }
 
-    /// The sign-in page's host, then the account being signed in again.
     private var hostLine: String {
       guard presentation.lease.target != nil, let target = presentation.targetLabel else {
         return presentation.webState.host

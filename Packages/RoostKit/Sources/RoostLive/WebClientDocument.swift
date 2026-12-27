@@ -174,7 +174,7 @@ public enum WebClientDocument {
     guard let marker = page.range(of: "window.__INITIAL_STATE__="),
       let object = balancedObject(in: page[marker.upperBound...])
     else { return nil }
-    return try? JSONValue.parse(Data(object.utf8))
+    return try? JSONValue.parse(object)
   }
 
   /// The signed-in account's feature configuration from the page's initial state
@@ -192,33 +192,39 @@ public enum WebClientDocument {
   }
 
   /// The JSON object starting at the first `{`, ending at its matching brace; strings and
-  /// escapes are respected. Nil if it does not close within a bounded length.
-  private static func balancedObject(in text: Substring) -> String? {
-    guard let start = text.firstIndex(of: "{") else { return nil }
+  /// escapes are respected. Scans UTF-8 bytes rather than extended grapheme clusters so a raw
+  /// combining mark immediately after `"` or `\` cannot merge with the syntax token and invert
+  /// string parity. Nil if it does not close within a bounded byte length.
+  private static func balancedObject(in text: Substring) -> Data? {
+    let utf8 = text.utf8
+    guard let start = utf8.firstIndex(of: UInt8(ascii: "{")) else { return nil }
     var depth = 0
     var inString = false
     var escaped = false
     var index = start
     var scanned = 0
-    while index < text.endIndex, scanned < 8 * 1024 * 1024 {
-      let character = text[index]
+    while index < utf8.endIndex, scanned < 8 * 1024 * 1024 {
+      let byte = utf8[index]
       if inString {
         if escaped {
           escaped = false
-        } else if character == "\\" {
+        } else if byte == UInt8(ascii: "\\") {
           escaped = true
-        } else if character == "\"" {
+        } else if byte == UInt8(ascii: "\"") {
           inString = false
         }
-      } else if character == "\"" {
+      } else if byte == UInt8(ascii: "\"") {
         inString = true
-      } else if character == "{" {
+      } else if byte == UInt8(ascii: "{") {
         depth += 1
-      } else if character == "}" {
+      } else if byte == UInt8(ascii: "}") {
         depth -= 1
-        if depth == 0 { return String(text[start...index]) }
+        if depth == 0 {
+          let end = utf8.index(after: index)
+          return Data(utf8[start..<end])
+        }
       }
-      index = text.index(after: index)
+      index = utf8.index(after: index)
       scanned += 1
     }
     return nil

@@ -91,10 +91,6 @@ import Foundation
     cacheHitCount = 0
   }
 
-  func clear() {
-    entries.removeAll(keepingCapacity: false)
-  }
-
   private func trimToHalfCapacity() {
     evictOldest(targetCount: capacity / 2)
   }

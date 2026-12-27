@@ -7,14 +7,12 @@ import UIKit
 /// into a draft for the account in use the next time it opens.
 /// The extension holds no account, credential or database, and never posts or sends.
 final class ShareViewController: UIViewController {
-  private var model: ShareSheetModel?
   private var openHostHandler: ((URL) -> Void)?
 
   override func viewDidLoad() {
     super.viewDidLoad()
     let model = ShareSheetModel(
       inbox: ShareInbox.shared(),
-      initialDestination: .draft,
       complete: { [weak self] in
         self?.extensionContext?.completeRequest(returningItems: nil)
       },
@@ -25,7 +23,6 @@ final class ShareViewController: UIViewController {
       openURL: { [weak self] url in
         self?.openHostHandler?(url)
       })
-    self.model = model
     let host = UIHostingController(
       rootView: ShareView(
         model: model,

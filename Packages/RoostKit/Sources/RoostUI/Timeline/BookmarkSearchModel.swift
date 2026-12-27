@@ -79,7 +79,6 @@ public enum BookmarkSearchSource: Sendable, Equatable {
       state.earlierWindow == nil,
       state.laterWindow == nil,
       server.rows.isEmpty,
-      !server.containsPost,
       !TimelineContinuation.hasMore(in: state)
     else { return false }
     return !state.entries.contains { entry in

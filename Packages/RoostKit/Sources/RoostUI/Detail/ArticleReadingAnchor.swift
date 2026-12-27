@@ -39,13 +39,6 @@ nonisolated struct ArticleParagraphAnchor: Equatable, Sendable {
       intraRowFraction: fractionInBlock)
   }
 
-  func resolvedIntraItemOffset(itemHeight: CGFloat, useFraction: Bool) -> CGFloat {
-    let height = itemHeight.isFinite ? max(0, itemHeight) : 0
-    if useFraction {
-      return fractionInBlock * height
-    }
-    return height > 0 ? min(offsetInBlock, height) : offsetInBlock
-  }
 }
 
 /// Account- and query-scoped memory of the most recent mid-article paragraph anchor so returning
@@ -100,12 +93,8 @@ nonisolated struct TimelineArticleSplitPlan: Equatable, Sendable {
     }
   }
 
-  let rowIdentity: TimelineRowRenderingIdentity
-  let articleID: String
   let focalChildIndex: Int?
   let segments: [Segment]
-
-  var itemIDs: [TimelineListItemID] { segments.map(\.itemID) }
 
   /// Splits a formal `TimelineEntryRow` when it is the focal post on a `.post` detail page, is
   /// available, is not currently hidden by a filter, and carries an expanded `ArticleBody`.
@@ -162,8 +151,6 @@ nonisolated struct TimelineArticleSplitPlan: Equatable, Sendable {
     }
     segments.append(.tail(.articleTail(row: rowIdentity, articleID: article.id)))
     return Self(
-      rowIdentity: rowIdentity,
-      articleID: article.id,
       focalChildIndex: focalChildIndex,
       segments: segments)
   }

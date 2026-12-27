@@ -15,7 +15,6 @@ extension EnvironmentValues {
 
   var timelineExposureEnabled: Bool { timelinePageVisible && !timelineOverlayPresented }
 }
-/// Opens the editor for a reply or a quote; posting itself stays unavailable.
 struct ComposeOpener {
   let open: @MainActor (DraftTarget, ComposeContext) -> Void
   /// Post Video: the composer opens with the source video attached and no target post.

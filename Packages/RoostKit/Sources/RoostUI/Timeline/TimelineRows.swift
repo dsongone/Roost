@@ -182,27 +182,6 @@ public nonisolated struct QuoteRowModel: Sendable, Equatable, TranslationLanguag
     }
   }
 
-  var resolvedSourceLanguage: String? {
-    if let known = TranslationLanguageDetector.knownSourceLanguage(
-      declared: language, embeddedSource: translation?.sourceLanguage)
-    {
-      return known
-    }
-    return resolvedSourceLanguage { declared, embeddedSource, text in
-      TranslationLanguageDetector.resolveSourceLanguage(
-        declared: declared, embeddedSource: embeddedSource, text: text)
-    }
-  }
-  func resolvedSourceLanguage(
-    using resolve: (_ declared: String?, _ embeddedSource: String?, _ text: String?) -> String?
-  ) -> String? {
-    if let cached = box.derived.withLock({ $0.sourceLanguage.value }) { return cached }
-    let raw = text.map { String($0.characters) }
-    let resolved = resolve(language, translation?.sourceLanguage, raw)
-    box.derived.withLock { $0.sourceLanguage = .resolved(resolved) }
-    return resolved
-  }
-
   public init(
     id: PostIdentity?,
     author: String?,
@@ -246,12 +225,6 @@ public nonisolated struct QuoteRowModel: Sendable, Equatable, TranslationLanguag
         possiblySensitive: possiblySensitive, settings: settings)
   }
 
-  func interactionPost(owner: AccountRef) -> PostRowModel {
-    PostRowModel(
-      id: id, owner: owner, revision: revision, author: nil, text: text,
-      createdAt: nil, counts: counts, media: [], quote: nil, repostedBy: nil,
-      article: nil, available: available, viewer: viewer, restrictions: restrictions)
-  }
 }
 /// Why a post is collapsed: the matching rule, where it came from and what it matched.
 public nonisolated struct FilterNotice: Sendable, Equatable {
@@ -573,26 +546,6 @@ public nonisolated struct PostRowModel: Sendable, Equatable, TranslationLanguage
     }
   }
 
-  var resolvedSourceLanguage: String? {
-    if let known = TranslationLanguageDetector.knownSourceLanguage(
-      declared: language, embeddedSource: translation?.sourceLanguage)
-    {
-      return known
-    }
-    return resolvedSourceLanguage { declared, embeddedSource, text in
-      TranslationLanguageDetector.resolveSourceLanguage(
-        declared: declared, embeddedSource: embeddedSource, text: text)
-    }
-  }
-  func resolvedSourceLanguage(
-    using resolve: (_ declared: String?, _ embeddedSource: String?, _ text: String?) -> String?
-  ) -> String? {
-    if let cached = box.derived.withLock({ $0.sourceLanguage.value }) { return cached }
-    let raw = text.map { String($0.characters) }
-    let resolved = resolve(language, translation?.sourceLanguage, raw)
-    box.derived.withLock { $0.sourceLanguage = .resolved(resolved) }
-    return resolved
-  }
   /// Normalized searchable text of visible post body, author, article preview, available quote,
   /// and link card text; built lazily only when loaded-post search inspects this available post.
   func loadedSearchDocument(
@@ -604,9 +557,6 @@ public nonisolated struct PostRowModel: Sendable, Equatable, TranslationLanguage
       box.derived.withLock { $0.loadedSearchDocument = built }
     }
     return built
-  }
-  var hasLoadedSearchDocument: Bool {
-    box.derived.withLock { $0.loadedSearchDocument != nil }
   }
   var draggingLink: URL? { available && !readOnlyHistory ? canonicalLink : nil }
   public var readingMedia: [Media] {

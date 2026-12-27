@@ -50,6 +50,7 @@ public struct NormalizationContext: Sendable {
 struct NormalizationState {
   let profile: NormalizationProfile
   let context: NormalizationContext
+  let isFreshDetailSource: Bool
   var entities = EntityDelta()
   var issues: [DecodeIssue] = []
   var cursors: [CursorPosition: FieldInput<TimelineCursor>] = [:]
@@ -62,6 +63,15 @@ struct NormalizationState {
   var restrictedPosts: Set<PostIdentity> = []
   var dateParser = NormalizationDateParser()
   var isoDateParser = NormalizationISO8601DateParser()
+
+  init(
+    profile: NormalizationProfile, context: NormalizationContext,
+    isFreshDetailSource: Bool = true
+  ) {
+    self.profile = profile
+    self.context = context
+    self.isFreshDetailSource = isFreshDetailSource
+  }
 
   mutating func issue(_ reason: DecodeIssue.Reason, _ path: [String]) {
     issues.append(DecodeIssue(path: path, reason: reason))

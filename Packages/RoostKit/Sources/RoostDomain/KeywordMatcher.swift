@@ -2,7 +2,6 @@ import Foundation
 
 /// Immutable literal substring search for a validated KeywordFilterList. Both sides use NFC
 /// followed by one single-scalar fold, exactly as FilterPattern's case-insensitive literals.
-/// Folding's idempotence is checked over every Unicode scalar in KeywordMatcherTests.
 public struct KeywordMatcher: Sendable {
   // TimelineFilters travels through the view hierarchy. Keep its immutable tables behind
   // one reference and use the same failure links even for a single pattern.

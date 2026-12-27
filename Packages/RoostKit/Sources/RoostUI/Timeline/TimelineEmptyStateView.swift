@@ -96,7 +96,6 @@ struct TimelineEmptyStateView: View {
         refreshing: refreshing, searching: searching, recovers: sessionRecovery != nil,
         failure: refreshFailure, entriesRemain: entriesRemain))
   }
-  /// Everything the state above is chosen from.
   nonisolated private struct StateKey: Equatable {
     let postDeleted: Bool
     let listDeleted: Bool

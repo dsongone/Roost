@@ -81,7 +81,11 @@ class StandaloneContractsTests(unittest.TestCase):
                 dest = protocol_dst / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(swift_file, dest)
-            (root / 'Packages/RoostKit/Tests').symlink_to(ROOT / 'Packages/RoostKit/Tests', target_is_directory=True)
+            enabled_seed = json.loads((root / 'Contracts/enabled.json').read_text())
+            for rel_fixture in sorted({f['path'] for e in enabled_seed['endpoints'] for f in e['fixtures']}):
+                dest = root / rel_fixture
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel_fixture, dest)
             output_dir = root / 'Packages/RoostKit/Sources/RoostContracts/Generated'
             reviewed_path = root / 'Contracts/reviewed.json'
             enabled_path = root / 'Contracts/enabled.json'
@@ -132,6 +136,155 @@ class StandaloneContractsTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 run_sync()
             self.assertEqual(enabled_path.read_bytes(), synced_enabled)
+
+            # 5. Swapping follow/unfollow action URLs fails even under --sync-digests and never writes.
+            doc4 = json.loads((ROOT / 'Contracts/reviewed.json').read_text())
+            follow = next(r for r in doc4['endpoints'] if r['id'] == 'X-REST-09.web.1')
+            unfollow = next(r for r in doc4['endpoints'] if r['id'] == 'X-REST-10.web.1')
+            follow['url'], unfollow['url'] = unfollow['url'], follow['url']
+            reviewed_path.write_text(json.dumps(doc4, indent=2, ensure_ascii=False) + '\n')
+            with self.assertRaisesRegex(AssertionError, 'does not match X-REST-09'):
+                run_sync()
+            self.assertEqual(enabled_path.read_bytes(), synced_enabled)
+
+    def test_standalone_contract_bindings_reject_swapped_or_mismatched_action_paths(self):
+        document = json.loads((ROOT / 'Contracts/reviewed.json').read_text())
+        supplements = json.loads((ROOT / 'Contracts/supplements.json').read_text())['operations']
+
+        # Swapping opposite action pairs must fail in standalone validation.
+        for first_id, second_id in [
+            ('X-REST-09.web.1', 'X-REST-10.web.1'),  # follow / unfollow
+            ('X-REST-05.web.1', 'X-REST-06.web.1'),  # block / unblock
+            ('X-REST-07.web.1', 'X-REST-08.web.1'),  # mute / unmute
+        ]:
+            altered = copy.deepcopy(document)['endpoints']
+            a = next(r for r in altered if r['id'] == first_id)
+            b = next(r for r in altered if r['id'] == second_id)
+            a['url'], b['url'] = b['url'], a['url']
+            with self.subTest(swap=(first_id, second_id)), self.assertRaises(AssertionError):
+                gen.validate_standalone_reviewed(altered, supplements)
+
+        # Swapping GraphQL opposite action names/URLs must also fail in standalone validation.
+        altered_gql = copy.deepcopy(document)['endpoints']
+        fav = next(r for r in altered_gql if r['id'] == 'XGQL-339.web.1')
+        unfav = next(r for r in altered_gql if r['id'] == 'XGQL-150.web.1')
+        fav['operationName'], unfav['operationName'] = unfav['operationName'], fav['operationName']
+        fav['url'] = f'https://x.com/i/api/graphql/{fav["operationID"]}/{fav["operationName"]}'
+        unfav['url'] = f'https://x.com/i/api/graphql/{unfav["operationID"]}/{unfav["operationName"]}'
+        with self.assertRaisesRegex(AssertionError, 'does not match XGQL-339'):
+            gen.validate_standalone_reviewed(altered_gql, supplements)
+
+        # GET, postText, document, and non-approved host bases must all remain bound.
+        for record_id, changes in [
+            ('X-REST-01.web.1', dict(url='https://api.x.com/1.1/account/update_profile.json')),
+            ('X-REST-01.web.1', dict(url='https://x.com/1.1/account/settings.json')),
+            ('X-REST-24.web.1', dict(url='https://x.com/i/api/1.1/friends/following/list.json')),
+            ('X-REST-32.web.1', dict(url='https://api.x.com/2/grok/other.json')),
+            ('X-REST-32.web.1', dict(url='https://x.com/i/api/2/grok/translation.json')),
+            ('X-WEB-03.web.1', dict(url='https://x.com/explore')),
+            ('X-REST-09.web.1', dict(url='https://x.com/1.1/friendships/create.json')),
+            ('X-REST-09.web.1', dict(operationName='friendships/destroy')),
+        ]:
+            altered = copy.deepcopy(document)['endpoints']
+            next(r for r in altered if r['id'] == record_id).update(changes)
+            with self.subTest(record_id=record_id, changes=changes), self.assertRaises(AssertionError):
+                gen.validate_standalone_reviewed(altered, supplements)
+
+        # Approved API base variant (api.x.com <-> x.com/i/api) for the same path remains accepted.
+        base_variant = copy.deepcopy(document)['endpoints']
+        next(r for r in base_variant if r['id'] == 'X-REST-09.web.1')['url'] = 'https://api.x.com/1.1/friendships/create.json'
+        next(r for r in base_variant if r['id'] == 'X-REST-01.web.1')['url'] = 'https://x.com/i/api/1.1/account/settings.json'
+        gen.validate_standalone_reviewed(base_variant, supplements)
+
+    def test_standalone_enablement_requires_exact_digest_and_three_canonical_distinct_fixtures(self):
+        import shutil
+        import tempfile
+        from unittest.mock import patch
+
+        document = json.loads((ROOT / 'Contracts/reviewed.json').read_text())
+        records = gen.validate_standalone_reviewed(document['endpoints'])
+        record = next(r for r in records if r['id'] == 'XGQL-351.web.1')
+        xgql_351_paths = [
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-web.json',
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-roost-older-1.json',
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-roost-older-2.json',
+        ]
+        valid = {
+            'reviewed': record['id'],
+            'digest': gen.canonical_digest(record),
+            'probe': 'timelines',
+            'fixtures': [{'path': p, 'sha256': gen.digest((ROOT / p).read_bytes())} for p in xgql_351_paths],
+        }
+        # 1. Valid three XGQL-351 fixtures pass standalone enablement.
+        enabled = gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [valid]}, check_probe=False)
+        self.assertIn('XGQL-351.web.1', enabled)
+
+        # 2. Only changing digest on the valid entry fails specifically on digest mismatch.
+        stale = dict(valid, digest='0' * 64)
+        with self.assertRaisesRegex(AssertionError, 'the review changed after enablement'):
+            gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [stale]}, check_probe=False)
+
+        # 3. Borrowed fixtures from another contract fail specifically on contract mismatch.
+        directory = 'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-053/'
+        others = [directory + name + '.json' for name in ['normal', 'partial', 'malformed']]
+        borrowed = dict(valid, fixtures=[{'path': p, 'sha256': gen.digest((ROOT / p).read_bytes())} for p in others])
+        with self.assertRaisesRegex(AssertionError, 'belongs to another contract'):
+            gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [borrowed]}, check_probe=False)
+
+        # 4. Path aliases (./, //, .., absolute) to 1 file must fail.
+        first = xgql_351_paths[0]
+        first_sha = gen.digest((ROOT / first).read_bytes())
+        for alias_paths in [
+            [first, './' + first, first.replace('/', '//', 1)],
+            [first, 'Packages/RoostKit/../RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-web.json', first],
+            [str((ROOT / first).resolve()), xgql_351_paths[1], xgql_351_paths[2]],
+        ]:
+            aliased = dict(valid, fixtures=[{'path': p, 'sha256': first_sha} for p in alias_paths])
+            with self.subTest(aliases=alias_paths), self.assertRaises(AssertionError):
+                gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [aliased]}, check_probe=False)
+
+        # 5. Three relative symlinks inside ROOT resolving to one canonical file fail; three distinct files with identical content pass; escaping symlinks fail.
+        with tempfile.TemporaryDirectory() as td:
+            temp_root = Path(td).resolve()
+            fixtures_dir = temp_root / 'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351'
+            fixtures_dir.mkdir(parents=True)
+            real_one = fixtures_dir / 'one.json'
+            shutil.copy2(ROOT / first, real_one)
+            link_a = fixtures_dir / 'alias-a.json'
+            link_b = fixtures_dir / 'alias-b.json'
+            link_a.symlink_to(real_one)
+            link_b.symlink_to(real_one)
+            real_two = fixtures_dir / 'two.json'
+            real_three = fixtures_dir / 'three.json'
+            shutil.copy2(ROOT / first, real_two)
+            shutil.copy2(ROOT / first, real_three)
+            escape_link = fixtures_dir / 'escape.json'
+            escape_link.symlink_to(ROOT / first)
+
+            def make_entry(paths):
+                return dict(valid, fixtures=[{'path': p, 'sha256': first_sha} for p in paths])
+
+            base_rel = 'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/'
+            with patch.object(gen, 'ROOT', temp_root):
+                with self.assertRaisesRegex(AssertionError, 'at least three distinct fixtures'):
+                    gen.enabled_records(
+                        records,
+                        {'schemaVersion': 2, 'endpoints': [make_entry([base_rel + 'one.json', base_rel + 'alias-a.json', base_rel + 'alias-b.json'])]},
+                        check_probe=False,
+                    )
+                with self.assertRaisesRegex(AssertionError, 'escapes repository root'):
+                    gen.enabled_records(
+                        records,
+                        {'schemaVersion': 2, 'endpoints': [make_entry([base_rel + 'escape.json', base_rel + 'two.json', base_rel + 'three.json'])]},
+                        check_probe=False,
+                    )
+                # Three distinct files with identical bytes remain valid.
+                ok = gen.enabled_records(
+                    records,
+                    {'schemaVersion': 2, 'endpoints': [make_entry([base_rel + 'one.json', base_rel + 'two.json', base_rel + 'three.json'])]},
+                    check_probe=False,
+                )
+                self.assertIn('XGQL-351.web.1', ok)
 
 
 @unittest.skipIf(docs_root(ROOT) is None, 'external docs/spec directory not present')
@@ -402,23 +555,30 @@ class ReviewedContractTests(unittest.TestCase):
     def test_enablement_needs_the_exact_digest_and_three_loaded_fixtures(self):
         records = gen.reviewed_records(self.operations, self.http, self.document)
         record = next(r for r in records if r['id'] == 'XGQL-351.web.1')
-        fixture = 'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-web.json'
-        entry = {'reviewed': record['id'], 'digest': gen.canonical_digest(record), 'probe': 'timelines',
-                 'fixtures': [{'path': fixture, 'sha256': gen.digest((ROOT / fixture).read_bytes())}]}
-        with self.assertRaises(AssertionError):
+        xgql_351_paths = [
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-web.json',
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-roost-older-1.json',
+            'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-351/home-roost-older-2.json',
+        ]
+        valid = {'reviewed': record['id'], 'digest': gen.canonical_digest(record), 'probe': 'timelines',
+                 'fixtures': [{'path': p, 'sha256': gen.digest((ROOT / p).read_bytes())} for p in xgql_351_paths]}
+        self.assertIn(record['id'], gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [valid]}))
+        entry = dict(valid, fixtures=valid['fixtures'][:1])
+        with self.assertRaisesRegex(AssertionError, 'at least three distinct fixtures'):
             gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [entry]})
         # The same fixture three times is still one fixture.
         repeated = dict(entry, fixtures=entry['fixtures'] * 3)
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, 'at least three distinct fixtures'):
             gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [repeated]})
         # Fixtures of another contract do not count.
         directory = 'Packages/RoostKit/Tests/RoostProtocolTests/Fixtures/XGQL-053/'
         others = [directory + name + '.json' for name in ['normal', 'partial', 'malformed']]
         borrowed = dict(entry, fixtures=[{'path': p, 'sha256': gen.digest((ROOT / p).read_bytes())} for p in others])
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, 'belongs to another contract'):
             gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [borrowed]})
-        stale = dict(borrowed, digest='0' * 64)
-        with self.assertRaises(AssertionError):
+        # A stale digest must fail specifically on digest mismatch with valid matching fixtures.
+        stale = dict(valid, digest='0' * 64)
+        with self.assertRaisesRegex(AssertionError, 'the review changed after enablement'):
             gen.enabled_records(records, {'schemaVersion': 2, 'endpoints': [stale]})
 
 

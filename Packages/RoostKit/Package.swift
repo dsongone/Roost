@@ -172,8 +172,9 @@ let package = Package(
     .testTarget(
       name: "RoostPresentationTests",
       dependencies: [
-        "RoostApplication", "RoostComposition", "RoostDomain", "RoostIdentity", "RoostLive",
-        "RoostPersistence", "RoostTestSupport", "RoostText", "RoostUI",
+        "RoostAppleBridges", "RoostApplication", "RoostComposition", "RoostDiagnostics",
+        "RoostDomain", "RoostIdentity", "RoostLive", "RoostMedia", "RoostPersistence",
+        "RoostPlatform", "RoostTestSupport", "RoostText", "RoostUI",
       ],
       swiftSettings: core),
     .testTarget(name: "RoostIdentityTests", dependencies: ["RoostIdentity"], swiftSettings: core),

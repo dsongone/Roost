@@ -410,7 +410,7 @@
             ? String(localized: "The latest status couldn't be loaded. No new change was sent.")
             : unknownMessage(target),
           busy: retrying || actions.interactions.isChecking(target),
-          action: .init(title: "Check result", perform: { checkPost() }),
+          action: .init(title: "Check result", perform: { checkPost(target: target) }),
           tone: .unknown,
           dismiss: {
             if actions.interactions.failure == target { actions.interactions.failure = nil }
@@ -419,9 +419,12 @@
         )
         .id(target).accessibilityIdentifier("interaction-unknown")
       } else if let target = actions.interactions.failure, target.owner == account {
+        let revision = actions.interactions.failureRevision
         FeedbackBanner(
           message: retryMessage(interactionMessage(target), retried: retriedPost == target),
-          busy: retrying, action: .init(title: "Retry", perform: { retryPost() }),
+          busy: retrying,
+          action: .init(
+            title: "Retry", perform: { retryPost(target: target, revision: revision) }),
           dismiss: {
             if actions.interactions.failure == target { actions.interactions.failure = nil }
           },
@@ -429,11 +432,14 @@
         )
         .id(target).accessibilityIdentifier("interaction-failure")
       } else if let target = actions.follows.failure, target.owner == account {
+        let revision = actions.follows.failureRevision
         FeedbackBanner(
           message: retryMessage(
             String(localized: "Following couldn't be updated."),
             retried: retriedFollow == target),
-          busy: retrying, action: .init(title: "Retry", perform: { retryFollow() }),
+          busy: retrying,
+          action: .init(
+            title: "Retry", perform: { retryFollow(target: target, revision: revision) }),
           dismiss: { if actions.follows.failure == target { actions.follows.failure = nil } },
           noticeID: target
         )
@@ -514,8 +520,10 @@
       }
     }
     /// Reads X's state for an unknown result; nothing is written.
-    private func checkPost() {
-      guard current, !retrying, let target = actions.interactions.failure else { return }
+    private func checkPost(target: PostInteractionTarget) {
+      guard current, !retrying, target.owner == account,
+        actions.interactions.failure == target
+      else { return }
       retryAttempt &+= 1
       let captured = scope
       retrying = true
@@ -524,7 +532,7 @@
       retryTask = Task {
         let settled = await actions.interactions.checkResult(
           target, read: { try await reader.postInteractionState($0) },
-          isCurrent: { captured.valid && current && !Task.isCancelled })
+          isCurrent: { captured.valid && current && target.owner == account && !Task.isCancelled })
         if captured.valid {
           retrying = false
           retryReadFailed = !settled
@@ -540,32 +548,40 @@
         ? String(localized: "The change still couldn't be completed after retrying. \(message)")
         : message
     }
-    private func retryPost() {
-      guard current, !retrying else { return }
+    private func retryPost(target: PostInteractionTarget, revision: UInt64) {
+      guard current, !retrying, target.owner == account,
+        actions.interactions.failure == target,
+        actions.interactions.failureRevision == revision
+      else { return }
       retryAttempt &+= 1
       let captured = scope
       retrying = true
       retryReadFailed = false
-      retriedPost = actions.interactions.failure
+      retriedPost = target
       retryTask = Task {
         let succeeded = await actions.interactions.retryFailure(
-          isCurrent: { captured.valid && current && !Task.isCancelled })
+          target: target, revision: revision,
+          isCurrent: { captured.valid && current && target.owner == account && !Task.isCancelled })
         if captured.valid {
           retrying = false
           retryReadFailed = !succeeded
         }
       }
     }
-    private func retryFollow() {
-      guard current, !retrying else { return }
+    private func retryFollow(target: FollowTarget, revision: UInt64) {
+      guard current, !retrying, target.owner == account,
+        actions.follows.failure == target,
+        actions.follows.failureRevision == revision
+      else { return }
       retryAttempt &+= 1
       let captured = scope
       retrying = true
       retryReadFailed = false
-      retriedFollow = actions.follows.failure
+      retriedFollow = target
       retryTask = Task {
         let succeeded = await actions.follows.retryFailure(
-          isCurrent: { captured.valid && current && !Task.isCancelled })
+          target: target, revision: revision,
+          isCurrent: { captured.valid && current && target.owner == account && !Task.isCancelled })
         if captured.valid {
           retrying = false
           retryReadFailed = !succeeded
@@ -573,8 +589,4 @@
       }
     }
   }
-/// A community's posts in the account's chosen order, or its media; switching the order
-/// saves the preference, while Media is chosen only for this visit.
-/// A community's page as a profile's is: its header, then its sections (Latest, Top and
-/// Media), then the posts. Media's rows carry no header, so the page shows the one it read.
 #endif

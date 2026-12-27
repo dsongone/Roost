@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,8 +52,9 @@ class OpeningRoutesCorpusTests(unittest.TestCase):
     def test_action_js_runtime_execution_matches_corpus(self):
         node = shutil.which('node')
         if not node:
-            return
-        corpus = json.loads(CORPUS_PATH.read_text(encoding='utf-8'))
+            if os.environ.get('GITHUB_ACTIONS', '').strip().lower() == 'true':
+                self.fail('node is required in CI to execute RoostActionExtension/Action.js')
+            self.skipTest('node is not available')
         script = f"""
 const fs = require('fs');
 const vm = require('vm');
@@ -99,6 +102,16 @@ if (slashRes.href !== null) {{
 """
         completed = subprocess.run([node, '-e', script], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr or completed.stdout)
+
+    def test_missing_node_skips_locally_and_fails_in_ci(self):
+        with patch.object(shutil, 'which', return_value=None), \
+                patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
+            with self.assertRaisesRegex(unittest.SkipTest, 'node is not available'):
+                self.test_action_js_runtime_execution_matches_corpus()
+        with patch.object(shutil, 'which', return_value=None), \
+                patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}):
+            with self.assertRaisesRegex(AssertionError, 'node is required in CI'):
+                self.test_action_js_runtime_execution_matches_corpus()
 
 
 if __name__ == '__main__':

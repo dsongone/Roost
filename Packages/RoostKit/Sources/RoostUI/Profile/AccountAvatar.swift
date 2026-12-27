@@ -6,23 +6,15 @@ public import RoostIdentity
 public import RoostMedia
 import RoostPlatform
 
-#if canImport(UIKit)
-  public import UIKit
-#endif
-
-/// The signed-in account's own profile picture, cut to a circle for the Me tab. A picture
+/// The signed-in account's own profile picture, cut to a circle for the account avatar. A picture
 /// belongs to one account session: another account never shows it, not even while its own
 /// loads, and a load that finishes after the account or address changed is dropped.
 @MainActor @Observable
 public final class AccountAvatarModel {
-  /// The picture's width and height in points, about the size of the other tabs' symbols.
+  /// The picture's width and height in points, about the size of the toolbar symbols.
   public static let diameter: CGFloat = 26
-  /// Nil until this account's picture has loaded; the tab shows a person symbol meanwhile.
+  /// Nil until this account's picture has loaded; callers show a person symbol meanwhile.
   public private(set) var picture: CGImage?
-  #if canImport(UIKit)
-    /// The picture as the tab bar draws it: in its own colours, never tinted like a symbol.
-    public private(set) var icon: UIImage?
-  #endif
   private struct Source: Equatable {
     let owner: AccountRef
     let url: URL?
@@ -47,7 +39,7 @@ public final class AccountAvatarModel {
       owner: owner, url: url, scale: max(1, scale), environment: environment,
       loader: ObjectIdentifier(loader))
     guard next != source else { return }
-    if source?.owner != owner { setPicture(nil, scale: next.scale) }
+    if source?.owner != owner { picture = nil }
     source = next
     self.loader = loader
     load()
@@ -69,7 +61,7 @@ public final class AccountAvatarModel {
     source = nil
     loader = nil
     waitingForPath = false
-    setPicture(nil, scale: 1)
+    picture = nil
   }
   private func load() {
     work?.cancel()
@@ -77,7 +69,7 @@ public final class AccountAvatarModel {
     waitingForPath = false
     guard let source, let loader else { return }
     guard let url = source.url, let resource = try? ImageVariantResolver.resolve(url) else {
-      setPicture(nil, scale: source.scale)
+      picture = nil
       return
     }
     let pixels = max(1, Int((Self.diameter * source.scale).rounded(.up)))
@@ -110,20 +102,12 @@ public final class AccountAvatarModel {
     guard source == self.source else { return }
     if final { work = nil }
     // A picture that cannot be drawn leaves the one shown, if any.
-    if let picture { setPicture(picture, scale: source.scale) }
+    if let picture { self.picture = picture }
   }
   private func failed(for source: Source, withoutPath: Bool) {
     guard source == self.source else { return }
     work = nil
     waitingForPath = withoutPath
-  }
-  private func setPicture(_ picture: CGImage?, scale: CGFloat) {
-    self.picture = picture
-    #if canImport(UIKit)
-      icon = picture.map {
-        UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal)
-      }
-    #endif
   }
   private nonisolated static func withoutPath(_ error: any Error) -> Bool {
     ApplicationErrors.awaitsNetworkPath(error)

@@ -42,7 +42,6 @@ extension ExploreStory {
     try ExploreWire.object(data)
     guard ExploreWire.identifier(id), let result = data.at(["ai_trend_by_rest_id", "result"]),
       result.at(["rest_id"])?.stringValue == id, let page = result.at(["page"]),
-      page.objectValue != nil,
       let raw = page.at(["post_timelines"])?.arrayValue, raw.count <= 32
     else { throw ExploreError.incomplete }
     let timelines = try raw.map { row in

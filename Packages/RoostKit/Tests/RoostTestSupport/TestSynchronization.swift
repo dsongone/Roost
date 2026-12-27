@@ -1,5 +1,4 @@
 import Observation
-import Synchronization
 
 public enum TestWaitFailure: Error { case timedOut }
 
@@ -63,43 +62,5 @@ public struct TestEvents<Value: Sendable>: Sendable {
       if matches(value) { return value }
     }
     throw CancellationError()
-  }
-}
-
-/// Holds synthetic work until release or cancellation, without a fake wall-clock delay.
-public final class TestSuspension: Sendable {
-  private struct State {
-    var result: Result<Void, CancellationError>?
-    var waiting: [CheckedContinuation<Void, any Error>] = []
-  }
-  private let state = Mutex(State())
-  public init() {}
-  public func wait() async throws {
-    try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      try await withCheckedThrowingContinuation { continuation in
-        let result = state.withLock { state in
-          guard let result = state.result else {
-            state.waiting.append(continuation)
-            return nil as Result<Void, CancellationError>?
-          }
-          return result
-        }
-        if let result { continuation.resume(with: result.mapError { $0 as any Error }) }
-      }
-    } onCancel: {
-      self.finish(.failure(CancellationError()))
-    }
-  }
-  public func release() { finish(.success(())) }
-  private func finish(_ result: Result<Void, CancellationError>) {
-    let waiting = state.withLock { state in
-      guard state.result == nil else { return [] as [CheckedContinuation<Void, any Error>] }
-      state.result = result
-      let waiting = state.waiting
-      state.waiting.removeAll()
-      return waiting
-    }
-    for continuation in waiting { continuation.resume(with: result.mapError { $0 as any Error }) }
   }
 }

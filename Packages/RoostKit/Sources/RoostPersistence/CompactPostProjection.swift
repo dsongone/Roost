@@ -123,11 +123,6 @@ struct CompactPostProjection: Sendable, Equatable, Codable {
     try projection.encode(to: encoder)
   }
 
-  var isCompact: Bool {
-    if case .compact = storage { return true }
-    return false
-  }
-
   var postID: PostIdentity {
     switch storage {
     case .compact(let fields): fields.postID

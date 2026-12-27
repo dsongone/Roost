@@ -503,18 +503,6 @@ public actor TimelineProjector {
       return TimelineChildRow(id: child.id, content: .post(post))
     }
   }
-  nonisolated static func filter(_ child: TimelineChildRow, rules: FilterRuleSet)
-    -> TimelineChildRow?
-  {
-    guard case .post(var post) = child.content, post.available else { return child }
-    switch filterOutcome(for: post, rules: rules) {
-    case .pass: return child
-    case .hide: return nil
-    case .warn(let notice):
-      post.filtered = notice
-      return TimelineChildRow(id: child.id, content: .post(post))
-    }
-  }
   private nonisolated static func filterOutcome(for post: PostRowModel, rules: FilterRuleSet)
     -> CachedFilterOutcome
   {
@@ -637,11 +625,15 @@ public actor TimelineProjector {
       wantsReposts: relationships[id]?.fields[.wantsReposts])
   }
   private func body(_ projection: PostProjection) -> AttributedString? {
+    body(projection, textDocument: textDocument(for: projection.post))
+  }
+  private func body(_ projection: PostProjection, textDocument: TextDocument?) -> AttributedString?
+  {
     let document: TextDocument
     switch projection.post.content {
     case .plain, .note:
-      guard let text = textDocument(for: projection.post) else { return nil }
-      document = text
+      guard let textDocument else { return nil }
+      document = textDocument
     case .article(let preview):
       return AttributedString(preview.title ?? preview.preview ?? String(localized: "Article"))
     case nil: return nil
@@ -705,36 +697,40 @@ public actor TimelineProjector {
           id: effective?.content?.post.id ?? reference.identity, author: nil, text: nil,
           available: false, restrictions: effective)
       }
+      let quotedAuthor = quoted.post.author.map {
+        user($0, records: snapshot.users, relationships: snapshot.relationships)
+      }
+      let quotedDocument = textDocument(for: quoted.post)
+      let quotedBody = body(quoted, textDocument: quotedDocument)
       return QuoteRowModel(
         id: quoted.post.id,
-        author: quoted.post.author.map { user($0, records: snapshot.users).name },
-        text: body(quoted), available: true,
+        author: quotedAuthor?.name,
+        text: quotedBody, available: true,
         username: quoted.post.author.flatMap { snapshot.users[$0]?.username },
         createdAt: quoted.post.createdAt, revision: quoted.revision,
         counts: quoted.post.counts, viewer: quoted.viewer.fields,
         exportContent: PostImageContent(
           id: quoted.post.id,
-          author: quoted.post.author.map {
-            user($0, records: snapshot.users, relationships: snapshot.relationships)
-          }, text: body(quoted), createdAt: quoted.post.createdAt,
+          author: quotedAuthor, text: quotedBody, createdAt: quoted.post.createdAt,
           media: quoted.post.media ?? [], card: quoted.post.card,
           article: quoted.post.articlePreview, available: true,
           deeperQuote: quoted.post.quote != nil),
         mediaWarning: effective.warning, possiblySensitive: effective.possiblySensitive,
         restrictions: effective,
-        authorAvatar: quoted.post.author.flatMap { user($0, records: snapshot.users).avatar },
-        authorVerified: quoted.post.author.flatMap { user($0, records: snapshot.users).verified },
+        authorAvatar: quotedAuthor?.avatar,
+        authorVerified: quotedAuthor?.verified,
         media: quoted.post.media ?? [],
         translatable: quoted.post.translatable,
         translation: quoted.post.translation,
-        textDocument: textDocument(for: quoted.post),
+        textDocument: quotedDocument,
         language: quoted.post.language)
     }
+    let postDocument = textDocument(for: value)
     return PostRowModel(
       id: value.id, owner: snapshot.binding.account, revision: projection.revision,
       author: value.author.map {
         user($0, records: snapshot.users, relationships: snapshot.relationships)
-      }, text: body(projection),
+      }, text: body(projection, textDocument: postDocument),
       createdAt: value.createdAt,
       counts: value.counts,
       media: value.media ?? [], quote: quote,
@@ -743,7 +739,7 @@ public actor TimelineProjector {
       viewer: projection.viewer.fields, translatable: value.translatable,
       translation: value.translation,
       language: value.language,
-      textDocument: textDocument(for: value),
+      textDocument: postDocument,
       card: value.card, replyTo: value.replyTo,
       replyAuthor: value.replyAuthor,
       replyHandle: value.replyAuthor.flatMap { snapshot.users[$0]?.username },

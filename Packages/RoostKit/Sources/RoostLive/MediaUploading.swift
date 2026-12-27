@@ -128,7 +128,6 @@ public struct ReviewedChoiceImageUploadCatalog: MediaUploadRequestCatalog {
 public struct LiveMediaUploadCommands: MediaUploadCommands {
   private let sender: LiveRequestSender
   private let catalog: (any MediaUploadRequestCatalog)?
-  private let challenges: ChallengeCoordinator
 
   /// Without a catalog no step can be sent (local test accounts never reach X).
   public init(
@@ -137,7 +136,6 @@ public struct LiveMediaUploadCommands: MediaUploadCommands {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   public func initialize(totalBytes: Int, mediaType: String, category: String, owner: AccountRef)

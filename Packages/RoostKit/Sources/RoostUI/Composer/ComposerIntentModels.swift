@@ -109,7 +109,6 @@ public final class GifSearchModel {
       guard token == captured, self.query == query else { return }
       if reset {
         items = []
-        failed = false
       }
       let known = Set(items.map(\.assetID))
       for item in page.items where !known.contains(item.assetID) {
@@ -198,7 +197,6 @@ public final class PhotoTagModel {
         try Task.checkCancellation()
         guard let self, self.token == captured, let source = self.source else { return }
         self.loading = true
-        self.failed = false
         defer { if self.token == captured { self.loading = false } }
         let results = try await source.typeahead(
           context: .photoTagging, text: "@" + trimmed, owner: self.owner)

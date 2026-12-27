@@ -40,12 +40,38 @@ public enum MediaTaskState: Sendable, Equatable {
 public actor MediaTaskCenter {
   /// Expiry can be signalled synchronously before the host's `begin` returns. Record it before
   /// hopping back to the actor, so no work starts in the interval between those two events.
+  /// Also tracks monotonic progress and active stream listener count under one lock so progress
+  /// ticks never spawn unstructured tasks when no `updates(for:)` listener is subscribed.
   private final class Attempt: Sendable {
+    private struct State: Sendable {
+      var interruption: MediaTaskState?
+      var latestProgress: UploadProgress?
+      var progressListeners = 0
+    }
     let id = UUID()
-    private let storage = Mutex<MediaTaskState?>(nil)
-    var interruption: MediaTaskState? { storage.withLock { $0 } }
+    private let storage = Mutex(State())
+    var interruption: MediaTaskState? { storage.withLock { $0.interruption } }
+    var latestProgress: UploadProgress? { storage.withLock { $0.latestProgress } }
     func interrupt(with state: MediaTaskState) {
-      storage.withLock { if $0 == nil { $0 = state } }
+      storage.withLock { if $0.interruption == nil { $0.interruption = state } }
+    }
+    func addProgressListener() {
+      storage.withLock { $0.progressListeners += 1 }
+    }
+    func removeProgressListener() {
+      storage.withLock { $0.progressListeners = max(0, $0.progressListeners - 1) }
+    }
+    func clearProgressListeners() {
+      storage.withLock { $0.progressListeners = 0 }
+    }
+    func recordProgress(_ progress: UploadProgress) -> Bool {
+      storage.withLock { state in
+        guard state.interruption == nil, progress.follows(state.latestProgress) else {
+          return false
+        }
+        state.latestProgress = progress
+        return state.progressListeners > 0
+      }
     }
   }
 
@@ -56,16 +82,26 @@ public actor MediaTaskCenter {
     var state: MediaTaskState
     var task: Task<Void, Never>?
     var listeners: [UUID: AsyncStream<MediaTaskState>.Continuation] = [:]
+    var finalWaiters: [CheckedContinuation<MediaTaskState, Never>] = []
   }
   private let host: any BackgroundExecutionHost
   private var jobs: [UUID: Job] = [:]
 
   public init(host: any BackgroundExecutionHost) { self.host = host }
 
-  public func state(of id: UUID) -> MediaTaskState? { jobs[id]?.state }
+  private func currentState(of job: Job) -> MediaTaskState {
+    if case .running = job.state {
+      return .running(job.attempt.latestProgress)
+    }
+    return job.state
+  }
+
+  public func state(of id: UUID) -> MediaTaskState? {
+    jobs[id].map(currentState(of:))
+  }
 
   public func tasks(owner: AccountRef) -> [UUID: MediaTaskState] {
-    jobs.filter { $0.value.owner == owner }.mapValues(\.state)
+    jobs.filter { $0.value.owner == owner }.mapValues(currentState(of:))
   }
 
   /// Every state from the current one on; the stream ends with the final state.
@@ -75,12 +111,15 @@ public actor MediaTaskCenter {
       continuation.finish()
       return stream
     }
-    continuation.yield(job.state)
-    if job.state.isFinal {
+    let snapshot = currentState(of: job)
+    jobs[id]?.state = snapshot
+    continuation.yield(snapshot)
+    if snapshot.isFinal {
       continuation.finish()
     } else {
       let listener = UUID()
       let attempt = job.attempt.id
+      job.attempt.addProgressListener()
       jobs[id]?.listeners[listener] = continuation
       continuation.onTermination = { [weak self] _ in
         Task { await self?.removeListener(listener, task: id, attempt: attempt) }
@@ -126,17 +165,20 @@ public actor MediaTaskCenter {
         return try Self.result(from: initial)
       }
       guard jobs[id]?.attempt.id == attempt.id else { throw CancellationError() }
-      // Bind the stream while still on the actor. Looking up only the public task ID inside
-      // the later waiter could accidentally subscribe to a retry that replaced this attempt.
-      let stream = updates(for: id)
-      // Unstructured observation intentionally survives cancellation of the awaiting caller.
-      let waiter = Task {
-        for await state in stream where state.isFinal {
-          return try Self.result(from: state)
+      // `withCheckedContinuation` intentionally survives caller cancellation and resumes only
+      // when `finish` runs after the underlying upload task unwinds and ends its assertion.
+      let finalState: MediaTaskState = await withCheckedContinuation { continuation in
+        guard let job = jobs[id], job.attempt.id == attempt.id else {
+          continuation.resume(returning: .cancelled)
+          return
         }
-        throw CancellationError()
+        if job.state.isFinal {
+          continuation.resume(returning: job.state)
+        } else {
+          jobs[id]?.finalWaiters.append(continuation)
+        }
       }
-      return try await waiter.value
+      return try Self.result(from: finalState)
     } onCancel: {
       attempt.interrupt(with: .cancelled)
       Task { await self.interrupt(id, attempt: attempt.id, with: .cancelled) }
@@ -162,7 +204,7 @@ public actor MediaTaskCenter {
       guard existing.owner == owner else {
         return .failed(UploadFailure(stage: .preparing, reason: .invalidRequest))
       }
-      return existing.state
+      return currentState(of: existing)
     }
     jobs[id] = Job(attempt: attempt, owner: owner, state: .running(nil))
     let assertion = await host.begin(
@@ -195,6 +237,7 @@ public actor MediaTaskCenter {
         try Task.checkCancellation()
         guard attempt.interruption == nil else { throw CancellationError() }
         let result = try await work { progress in
+          guard attempt.recordProgress(progress) else { return }
           Task { await self.report(id, attempt: attempt.id, progress) }
         }
         guard result.task == id, result.owner == owner else {
@@ -239,10 +282,12 @@ public actor MediaTaskCenter {
     }
   }
 
-  /// Progress arrives through separate tasks. Neither a prior attempt nor a delayed stage may
-  /// overwrite current progress; progress after an interruption is ignored altogether.
+  /// Progress arrives through separate tasks only while progress listeners exist. Neither a prior
+  /// attempt nor a delayed stage may overwrite current progress; progress after an interruption
+  /// is ignored altogether.
   private func report(_ id: UUID, attempt: UUID, _ progress: UploadProgress) {
     guard let job = jobs[id], job.attempt.id == attempt, job.attempt.interruption == nil,
+      !job.listeners.isEmpty,
       case .running(let current) = job.state, progress.follows(current)
     else { return }
     publish(id, .running(progress))
@@ -254,15 +299,24 @@ public actor MediaTaskCenter {
   }
 
   private func removeListener(_ listener: UUID, task id: UUID, attempt: UUID) {
-    guard jobs[id]?.attempt.id == attempt else { return }
-    jobs[id]?.listeners[listener] = nil
+    guard let job = jobs[id], job.attempt.id == attempt,
+      jobs[id]?.listeners.removeValue(forKey: listener) != nil
+    else { return }
+    job.attempt.removeProgressListener()
   }
 
   private func finish(_ id: UUID, _ state: MediaTaskState) {
     publish(id, state)
-    for listener in jobs[id]?.listeners.values ?? [:].values { listener.finish() }
-    jobs[id]?.listeners = [:]
-    jobs[id]?.task = nil
+    guard var job = jobs[id] else { return }
+    job.attempt.clearProgressListeners()
+    let listeners = job.listeners.values
+    let waiters = job.finalWaiters
+    job.listeners = [:]
+    job.finalWaiters = []
+    job.task = nil
+    jobs[id] = job
+    for listener in listeners { listener.finish() }
+    for waiter in waiters { waiter.resume(returning: state) }
   }
 
   private func publish(_ id: UUID, _ state: MediaTaskState) {

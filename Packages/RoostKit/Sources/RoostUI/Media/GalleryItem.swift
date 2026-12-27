@@ -56,9 +56,6 @@ import RoostIdentity
   }
   var media: Media { collection.first { $0.id == selectedID } ?? collection[0] }
   var index: Int { collection.firstIndex { $0.id == selectedID } ?? 0 }
-  var currentZoomIdentity: ReadingZoomIdentity? {
-    zoomOrigin?.mediaIdentity(for: selectedID)
-  }
   func move(by offset: Int) {
     let next = index + offset
     guard collection.indices.contains(next) else { return }

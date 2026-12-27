@@ -114,32 +114,6 @@ nonisolated struct TimelineChromeScrollAdapter: Equatable, Sendable {
     chrome.scrollPhaseChanged(coasting: false)
   }
 
-  /// Records a safe-area / bounds change occurring outside a scroll callback so the next scroll
-  /// sample does not interpret the shifted inset as user travel.
-  mutating func observeMetricsChange(
-    rawOffsetY: Double,
-    topInset: Double,
-    bottomInset: Double,
-    boundsHeight: Double,
-    contentHeight: Double,
-    userScrolling: Bool,
-    coasting: Bool,
-    mode: HomeChrome,
-    enabled: Bool
-  ) -> Bool {
-    observe(
-      rawOffsetY: rawOffsetY,
-      topInset: topInset,
-      bottomInset: bottomInset,
-      boundsHeight: boundsHeight,
-      contentHeight: contentHeight,
-      userScrolling: userScrolling,
-      coasting: coasting,
-      mode: mode,
-      enabled: enabled,
-      forceLayoutChanged: true)
-  }
-
   /// Observes a scroll sample and returns `true` if `hidden` toggled.
   @discardableResult
   mutating func observe(
@@ -181,7 +155,6 @@ nonisolated struct TimelineChromeScrollAdapter: Equatable, Sendable {
 /// Decides whether a top safe-area inset delta should shift `contentOffset.y` to keep `visibleTop`
 /// constant or leave `contentOffset.y` fixed so the reading row moves with hiding/showing bars.
 ///
-/// Per `uikit-reading-plan.md`:
 /// - When bars hide or show while reading, UIKit keeps content coordinates invariant and the
 ///   reading row moves into the freed space.
 /// - When the reader is resting at the very top (`<= 2 pt`), or when a SwiftUI top status bar

@@ -85,7 +85,6 @@
             ))
         }
         .navigationTitle("Report on X").navigationBarTitleDisplayMode(.inline)
-        // The account that reports, under the title, as other sheets name their state.
         .navigationSubtitle(Text("Reporting with \(accountName)"))
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {

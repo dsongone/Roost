@@ -52,8 +52,6 @@ extension TimelineFileCache {
     }
   }
 
-  var hasCleanupWaiters: Bool { !cleanupState.waiters.isEmpty }
-
   private func acquireCleanupGate() async throws {
     if !cleanupState.inProgress {
       cleanupState.inProgress = true

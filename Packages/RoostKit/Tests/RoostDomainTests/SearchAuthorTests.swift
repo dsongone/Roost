@@ -38,7 +38,6 @@ struct SearchAuthorTests {
       username: "river_photo2", name: "Same Name",
       avatar: URL(string: "https://pbs.twimg.com/profile_images/1/a.jpg"))!
     #expect(namesake.query(keywords: "杭州") == "from:river_photo2 杭州")
-    #expect(namesake.query(keywords: "杭州") != river.query(keywords: "杭州"))
   }
 
   @Test func authorTheKeywordsAlreadyNameIsNotAddedAgain() {

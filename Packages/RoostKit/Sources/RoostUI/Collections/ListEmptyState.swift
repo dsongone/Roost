@@ -218,13 +218,4 @@ nonisolated enum DetailRepliesEmptyState: Equatable, Sendable {
     }
   }
 
-  static func resolve(
-    focal: PostIdentity, posts: [PostRowModel], fresh: Bool, loading: Bool, failed: Bool,
-    incomplete: Bool, revealed: Set<String>, hiddenReplies: Bool = false
-  ) -> Self? {
-    guard fresh, !loading, !failed else { return nil }
-    return Facts(focal: focal, posts: posts).resolve(
-      fresh: fresh, loading: loading, failed: failed, incomplete: incomplete,
-      revealed: revealed, hiddenReplies: hiddenReplies)
-  }
 }

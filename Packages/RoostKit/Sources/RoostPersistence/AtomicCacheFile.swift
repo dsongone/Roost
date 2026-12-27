@@ -18,25 +18,17 @@ struct AtomicCacheFile: Sendable {
     self.synchronize = synchronize
   }
 
-  func synchronizeExisting(_ url: URL) throws {
-    let file = try FileHandle(forWritingTo: url)
-    defer { try? file.close() }
-    try synchronize(file)
-  }
-
   func write(
     _ data: Data, to destination: URL, durable: Bool = true,
     createDirectoryIfMissing: Bool = true,
     stagingDirectory: URL? = nil,
     checkCancellation: Bool = true,
     onExclusiveClaim: ((FileHandle) -> Void)? = nil,
-    beforeStage: (() throws -> Void)? = nil,
     publishGate: ((() throws -> Void) throws -> Void)? = nil
   ) throws {
     let manager = FileManager.default
     let directory = destination.deletingLastPathComponent()
     let stagingParent = stagingDirectory ?? directory
-    try beforeStage?()
     if createDirectoryIfMissing {
       try manager.createDirectory(at: stagingParent, withIntermediateDirectories: true)
       if stagingParent.standardizedFileURL != directory.standardizedFileURL {

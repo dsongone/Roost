@@ -208,4 +208,56 @@ struct TextTests {
     #expect(SourceHTML.decodeEntitiesOnce("R&amp;D &lt;3 &#39;ok&#39;") == "R&D <3 'ok'")
     #expect(SourceHTML.decodeEntitiesOnce("&amp;lt; & a &b;") == "&lt; & a &b;")
   }
+
+  @Test func paragraphDirectionPartitionsCombiningMarksAstralPairsAndSeparatorsWithinUTF16Bounds() {
+    #expect(ParagraphDirection.paragraphs(in: "").isEmpty)
+
+    func assertPartition(_ text: String, expectedDirections: [ParagraphWritingDirection]) {
+      let spans = ParagraphDirection.paragraphs(in: text)
+      #expect(spans.map(\.direction) == expectedDirections)
+      let utf16Count = text.utf16.count
+      #expect(!spans.isEmpty)
+      #expect(spans.first?.utf16Range.start == 0)
+      #expect(spans.last?.utf16Range.end == utf16Count)
+      var previousEnd = 0
+      for span in spans {
+        let range = span.utf16Range
+        #expect(range.start == previousEnd)
+        #expect(0 <= range.start && range.start < range.end && range.end <= utf16Count)
+        let nsRange = NSRange(location: range.start, length: range.length)
+        #expect(Range(nsRange, in: text) != nil)
+        previousEnd = range.end
+      }
+    }
+
+    // Combining marks: Latin + combining acute, leading Arabic nonspacing mark + LTR, Arabic + Fatha.
+    assertPartition(
+      "e\u{0301}\n\u{064E}abc\nا\u{064E}",
+      expectedDirections: [.leftToRight, .leftToRight, .rightToLeft])
+
+    // Astral/surrogate pairs: emoji (2 UTF-16), ZWJ family (11 UTF-16), Phoenician RTL (U+10900),
+    // and CJK Supplementary Ideograph LTR (U+20000).
+    let astral = "😀\nمرحبا\r\n👨‍👩‍👧‍👦\u{2029}\u{10900}\n\u{20000}"
+    assertPartition(
+      astral,
+      expectedDirections: [.natural, .rightToLeft, .natural, .rightToLeft, .leftToRight])
+
+    // Single, consecutive, and trailing separators (LF, CRLF, CR, U+2029).
+    for single in ["\n", "\r\n", "\r", "\u{2029}"] {
+      assertPartition(single, expectedDirections: [.natural])
+    }
+    assertPartition(
+      "\n\n\r\n\r\u{2029}",
+      expectedDirections: [.natural, .natural, .natural, .natural, .natural])
+    assertPartition("Hello\n", expectedDirections: [.leftToRight])
+    assertPartition("مرحبا\r\n", expectedDirections: [.rightToLeft])
+    assertPartition(
+      "a\n\nb\r\n\r\n",
+      expectedDirections: [.leftToRight, .natural, .leftToRight, .natural])
+
+    // Directional isolate spans are skipped within each paragraph.
+    assertPartition(
+      "\u{2066}Hello\u{2069} مرحبا\n\u{2067}مرحبا\u{2069} Hello",
+      expectedDirections: [.rightToLeft, .leftToRight])
+  }
 }

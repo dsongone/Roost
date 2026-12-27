@@ -47,7 +47,6 @@ nonisolated enum TimelineStickyPlacement: Equatable, Sendable {
 /// updates (`O(n - index)`), and answers rect intersection queries in `O(log n + k)` even when
 /// contiguous 3-column grid rows share identical `minY` / `maxY`.
 nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
-  private(set) var items: [TimelineListItemID] = []
   private(set) var modes: [TimelineListItemLayoutMode] = []
   private(set) var frames: [CGRect] = []
   private(set) var width: CGFloat = 0
@@ -56,16 +55,11 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
   private(set) var stickyNaturalY: CGFloat = 0
   private(set) var stickyHeight: CGFloat = 0
   private var indexByID: [TimelineListItemID: Int] = [:]
-  private(set) var lastRecomputedRange: Range<Int> = 0..<0
 
   var count: Int { frames.count }
 
   var hasStickySectionControls: Bool {
     stickyPlacement != .none
-  }
-
-  func index(of id: TimelineListItemID) -> Int? {
-    indexByID[id]
   }
 
   func mode(at index: Int) -> TimelineListItemLayoutMode {
@@ -79,12 +73,6 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
 
   func frame(at index: Int) -> CGRect? {
     frames.indices.contains(index) ? frames[index] : nil
-  }
-
-  /// Natural (unpinned) frame of the sticky supplementary view, or `nil` when absent.
-  var stickyNaturalFrame: CGRect? {
-    guard stickyPlacement != .none, stickyHeight > 0 else { return nil }
-    return CGRect(x: 0, y: stickyNaturalY, width: width, height: stickyHeight)
   }
 
   /// Rebuilds frames for `items` at `width` with optional per-item modes and sticky supplementary.
@@ -117,7 +105,6 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
       resolvedPlacement == .none
       ? 0 : max(1, stickyHeight.isFinite && stickyHeight > 0 ? stickyHeight : 56)
 
-    self.items = items
     self.modes = resolvedModes
     self.width = resolvedWidth
     self.stickyPlacement = resolvedPlacement
@@ -135,7 +122,6 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
 
     var y: CGFloat = 0
     if resolvedPlacement == .atTop {
-      stickyNaturalY = 0
       y += resolvedStickyHeight
     }
 
@@ -182,7 +168,6 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
 
     finishGridRunIfNeeded()
     contentHeight = y
-    lastRecomputedRange = 0..<items.count
   }
 
   /// Updates a single full-width item's height and shifts only frames (and sticky position)
@@ -195,20 +180,16 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
     let oldHeight = frames[index].size.height
     let delta = height - oldHeight
     guard abs(delta) > 0.001 else {
-      lastRecomputedRange = index..<index
       return 0
     }
     frames[index].size.height = height
     if case .afterItem(let anchorIdx) = stickyPlacement, index <= anchorIdx {
       stickyNaturalY += delta
     }
-    if index + 1 < frames.count {
-      for j in (index + 1)..<frames.count {
-        frames[j].origin.y += delta
-      }
+    for j in (index + 1)..<frames.count {
+      frames[j].origin.y += delta
     }
     contentHeight = max(0, contentHeight + delta)
-    lastRecomputedRange = index..<frames.count
     return delta
   }
 
@@ -218,7 +199,6 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
     guard stickyPlacement != .none, height.isFinite, height > 0 else { return 0 }
     let delta = height - stickyHeight
     guard abs(delta) > 0.001 else {
-      lastRecomputedRange = 0..<0
       return 0
     }
     stickyHeight = height
@@ -231,13 +211,10 @@ nonisolated struct TimelineColumnLayoutEngine: Equatable, Sendable {
     case .afterItem(let anchorIdx):
       firstBelow = min(frames.count, anchorIdx + 1)
     }
-    if firstBelow < frames.count {
-      for j in firstBelow..<frames.count {
-        frames[j].origin.y += delta
-      }
+    for j in firstBelow..<frames.count {
+      frames[j].origin.y += delta
     }
     contentHeight = max(0, contentHeight + delta)
-    lastRecomputedRange = firstBelow..<frames.count
     return delta
   }
 

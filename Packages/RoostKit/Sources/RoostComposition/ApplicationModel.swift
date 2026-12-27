@@ -24,6 +24,11 @@
     /// A synthetic navigation seed, waiting for the root view in UI tests.
     public private(set) var pendingRoute: URL?
     public let usesSyntheticLogin: Bool
+    public var namespaceID: UUID? { testRunID }
+    public var usesIsolatedNamespace: Bool { testRunID != nil }
+    public var storageNamespacePathComponent: String {
+      testRunID.map { "Roost-UI-Tests/\($0.uuidString)" } ?? "Roost"
+    }
     #if DEBUG
       var debugLogin: CompositionDebugLoginConfiguration { configuration.debugLogin }
       var debugProbeSink: DebugProbeSink { configuration.debugProbeSink }
@@ -133,7 +138,20 @@
         let persistence = try await PersistenceActor.open(url: database)
         try Task.checkCancellation()
         startup.advance(to: .accounts)
-        let sharedChatPINStore: ChatPINStore? = testRunID == nil ? ChatPINStore() : nil
+        let sharedChatPINStore =
+          testRunID.map {
+            ChatPINStore(
+              store: KeychainStore(
+                service: RoostAppIdentity.testNamespace($0) + ".chat-pin",
+                accessibility: .foreground))
+          } ?? ChatPINStore()
+        let sharedTranslationKeyStore: (any TranslationAPIKeyStoring)? = testRunID.map {
+          TranslationAPIKeyStore(
+            store: TranslationKeychainStore(
+              store: KeychainStore(
+                service: RoostAppIdentity.testNamespace($0) + ".translation-key",
+                accessibility: .foreground)))
+        }
         let dataRoot: ApplicationSupportRoot =
           if let database {
             testRunID != nil
@@ -182,12 +200,12 @@
           let reading = try ReadingEnvironment(
             persistence: persistence, service: service, root: cacheRoot, preferences: preferences,
             options: ReadingAssemblyOptions(
-              attachmentsRoot: database?.deletingLastPathComponent(),
               dataRoot: dataRoot,
               shareInbox: shareInbox, shareItemIDs: nativeShareID.map { Set([$0]) },
               configuration: assembly, sharedChatPINStore: sharedChatPINStore,
               sharedAttachmentStore: sharedAttachmentStore,
-              sharedDurableReceipts: durableReceipts),
+              sharedDurableReceipts: durableReceipts,
+              sharedTranslationKeyStore: sharedTranslationKeyStore),
             requestAssembly: requestAssembly)
           await reading.settings.translation?.load(includeCacheCounts: false)
           try await configuration.afterReading?(metricArchive)

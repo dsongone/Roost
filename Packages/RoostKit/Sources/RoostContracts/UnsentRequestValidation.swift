@@ -55,7 +55,7 @@ enum UnsentRequestValidation {
       if let reply = fields["in_reply_to_status_id"], !validID(reply) { throw .disallowedValue }
       if let quote = fields["attachment_url"] {
         guard let text = quote.stringValue, let url = URL(string: text),
-          url.scheme == "https", ["x.com", "twitter.com"].contains(url.host() ?? ""),
+          url.scheme == "https", ["x.com", "twitter.com"].contains(url.host()?.lowercased() ?? ""),
           url.user() == nil, url.password() == nil, url.port == nil, url.query == nil,
           url.fragment == nil,
           url.path.split(separator: "/").count == 3,

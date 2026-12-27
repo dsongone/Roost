@@ -48,7 +48,6 @@ struct MutedKeywordsView: View {
             Button("I checked: no word was created") {
               Task { await model.resolve(candidateID: nil) }
             }
-            .disabled(model.loading || model.busy || !model.recoveryReadReady)
             .accessibilityIdentifier("x-keywords-no-creation")
           } else if let word = model.currentXCandidate {
             Text("Current X settings")
@@ -68,7 +67,6 @@ struct MutedKeywordsView: View {
             )
           } else if let word = model.adoptionCandidate {
             Button("Use this X word") { Task { await model.resolve(candidateID: word.id) } }
-              .disabled(model.loading || model.busy || !model.recoveryReadReady)
               .accessibilityIdentifier("x-keywords-adopt")
           } else {
             StatusRow(
@@ -148,7 +146,6 @@ struct MutedKeywordsView: View {
       }
     }.navigationTitle("X muted words")
       .task(id: owner) {
-        guard !Task.isCancelled else { return }
         await model.loadIfNeeded()
       }
       .refreshable { await model.load() }

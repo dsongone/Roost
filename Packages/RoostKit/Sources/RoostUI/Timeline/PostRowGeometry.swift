@@ -45,7 +45,6 @@ nonisolated enum PostRowMetrics {
   static let bilingualBarSpacing: CGFloat = 8
   static let bilingualTopPadding: CGFloat = 2
   static let actionBarDefaultHeight = PostActionBarGeometry.boundedMinimumDimension
-  static let actionBarSwiftUIHeight = ReadingStyle.minimumTap
   static let fallbackContentWidth: CGFloat = 320
 
   static func readingColumnWidth(containerWidth: CGFloat) -> CGFloat {
@@ -136,11 +135,6 @@ nonisolated enum PostRowMetrics {
 
   static func dividerHeight(displayScale: CGFloat) -> CGFloat {
     1.0 / max(1, displayScale)
-  }
-
-  static func pixelRound(_ value: CGFloat, displayScale: CGFloat) -> CGFloat {
-    let scale = max(1, displayScale)
-    return (value * scale).rounded() / scale
   }
 
   static func pixelCeil(_ value: CGFloat, displayScale: CGFloat) -> CGFloat {
@@ -275,10 +269,11 @@ nonisolated enum PostCardGeometry {
     guard let url = SafeTextURL.parse(card.url.absoluteString) else { return nil }
     let informative: Bool =
       if case .unknown = card.kind { false } else { true }
-    guard
-      informative || url.host?.lowercased() != "t.co" || card.title?.isEmpty == false
-        || card.summary?.isEmpty == false
-    else { return nil }
+    let hasTitle = card.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    let hasSummary = card.summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    guard informative || url.host?.lowercased() != "t.co" || hasTitle || hasSummary else {
+      return nil
+    }
     return url
   }
 
@@ -335,7 +330,6 @@ nonisolated enum PostActionBarGeometry {
   /// filled as well as coloured.
   static func iconSize(metadataSize: CGFloat) -> CGFloat { (metadataSize * 1.15).rounded() }
   static let iconWeight = Font.Weight.light
-  static let selectedIconWeight = Font.Weight.semibold
   #if canImport(UIKit)
     static func symbolConfiguration(metadataSize: CGFloat, selected: Bool = false)
       -> UIImage.SymbolConfiguration

@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import RoostMedia
 import Testing
 import UniformTypeIdentifiers
 
@@ -18,29 +17,6 @@ enum SyntheticPhotoFixture {
     let destination = try #require(
       CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, 1, nil))
     try finish(destination, image: image, metadata: metadata)
-  }
-
-  /// The same raster encoded in memory.
-  static func data(
-    type: UTType = .png, seed: Int = 1, width: Int = 16, height: Int = 8,
-    color: CGColor? = nil, filled: Bool = true
-  ) throws -> Data {
-    let image = try raster(
-      seed: seed, width: width, height: height, color: color, filled: filled)
-    let bytes = NSMutableData()
-    let destination = try #require(
-      CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil))
-    try finish(destination, image: image, metadata: false)
-    return bytes as Data
-  }
-
-  /// A valid 1200×400 list banner PNG written into `root`.
-  static func banner(in root: URL) throws -> URL {
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let file = root.appendingPathComponent("SYNTHETIC-banner.png")
-    try write(to: file, width: 1200, height: 400, color: CGColor(gray: 0.5, alpha: 1))
-    try ListBannerPreparation.validate(file)
-    return file
   }
 
   private static func raster(

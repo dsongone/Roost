@@ -45,7 +45,6 @@ nonisolated enum GalleryPhotoZoomPolicy {
     var hasNext: Bool
 
     static let none = Self(hasPrevious: false, hasNext: false)
-    var hasAny: Bool { hasPrevious || hasNext }
   }
 
   static func maximumZoomScale(isImageLoaded: Bool) -> CGFloat {

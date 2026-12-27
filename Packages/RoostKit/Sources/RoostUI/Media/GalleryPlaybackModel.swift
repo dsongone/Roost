@@ -100,6 +100,8 @@ private actor SystemGalleryAudioBackend {
   @ObservationIgnored private var positions: [MediaIdentity: SavedPosition] = [:]
   @ObservationIgnored private var resumeContext: MediaPlaybackContext?
   @ObservationIgnored private var pendingResume: MediaPlaybackPosition?
+  @ObservationIgnored private var pendingSeek: Task<Void, Never>?
+  @ObservationIgnored private var pendingStartPaused = false
   @ObservationIgnored private var loadToken = UUID()
   @ObservationIgnored private weak var pool: InlinePlaybackPool?
   @ObservationIgnored private let claimID = UUID()
@@ -149,6 +151,7 @@ private actor SystemGalleryAudioBackend {
     (@MainActor (PlaybackPlan) -> any InlinePlaybackSession)?
   @ObservationIgnored private let acquireAudio: @MainActor () async throws -> any GalleryAudioLease
   @ObservationIgnored private let supportsPiP: @MainActor () -> Bool
+  @ObservationIgnored private let probeDisplayIsLandscape: @MainActor (AVPlayer?) async -> Bool?
 
   init(
     diagnostics: Diagnostics = Diagnostics(category: .ui),
@@ -161,12 +164,14 @@ private actor SystemGalleryAudioBackend {
       #else
         false
       #endif
-    }
+    },
+    probeDisplayIsLandscape: (@MainActor (AVPlayer?) async -> Bool?)? = nil
   ) {
     self.makeSession = makeSession
     playback = PlaybackState(diagnostics: diagnostics)
     self.acquireAudio = acquireAudio
     self.supportsPiP = supportsPiP
+    self.probeDisplayIsLandscape = probeDisplayIsLandscape ?? Self.probeVideoDisplayIsLandscape
   }
 
   func start(
@@ -194,8 +199,35 @@ private actor SystemGalleryAudioBackend {
         playbackPlan = nextPlan
       }
       // Claim load ownership so a cancelled predecessor finishing seek/track probing cannot
-      // tear down the live session we chose to keep.
-      loadToken = UUID()
+      // tear down the live session we chose to keep, while still completing any in-flight seek
+      // or orientation probe under the current task.
+      let token = generation
+      let currentLoad = UUID()
+      loadToken = currentLoad
+      if let seek = pendingSeek {
+        await seek.value
+        guard generation == token, loadToken == currentLoad else { return }
+        pendingSeek = nil
+        if Task.isCancelled {
+          if !nativeFullScreen { stop(keepingPositions: true, outcome: .cancelled) }
+          return
+        }
+        let shouldPlay = scene == .active && !pendingStartPaused
+        pendingResume = nil
+        pendingStartPaused = false
+        await finishStartingSession(
+          session: session, media: media, owner: owner, context: context,
+          token: token, currentLoad: currentLoad, shouldPlay: shouldPlay)
+      } else if pendingResume != nil {
+        let shouldPlay = scene == .active && !pendingStartPaused
+        pendingResume = nil
+        pendingStartPaused = false
+        await finishStartingSession(
+          session: session, media: media, owner: owner, context: context,
+          token: token, currentLoad: currentLoad, shouldPlay: shouldPlay)
+      } else if media.kind == .video, displayIsLandscape == nil {
+        await probeOrientation(media: media, token: token, currentLoad: currentLoad)
+      }
       return
     }
     let wasPaused =
@@ -280,48 +312,80 @@ private actor SystemGalleryAudioBackend {
       // Native controls remain available unless the owning single-video gallery closes.
       self.session = session
       player = session.player
+      pendingStartPaused = wasPaused || restored?.paused == true
       if let position = restored?.seconds, position > 0 {
         // A close during restoration keeps the target, not the new player's initial zero.
         pendingResume = MediaPlaybackPosition(
-          seconds: position, paused: scene != .active || wasPaused || restored?.paused == true)
-        await session.seek(to: position)
+          seconds: position, paused: scene != .active || pendingStartPaused)
+        let seek = Task { @MainActor in
+          await session.seek(to: position)
+        }
+        pendingSeek = seek
+        await seek.value
         guard generation == token, loadToken == currentLoad else { return }
+        pendingSeek = nil
         if Task.isCancelled {
           if !nativeFullScreen { stop(keepingPositions: true, outcome: .cancelled) }
           return
         }
         pendingResume = nil
       }
-      guard context?.accepts(owner) != false else {
-        stop()
-        return
-      }
-      if scene == .active && !wasPaused && restored?.paused != true {
-        session.play()
-      } else {
-        session.pause()
-      }
-      // Orientation probing is advisory; cancelling it must never tear down an active player.
-      if media.kind == .video, let asset = player?.currentItem?.asset,
-        let track = try? await asset.loadTracks(withMediaType: .video).first,
-        let size = try? await track.load(.naturalSize),
-        let transform = try? await track.load(.preferredTransform)
-      {
-        guard generation == token, loadToken == currentLoad, !Task.isCancelled else { return }
-        let display = CGRect(origin: .zero, size: size).applying(transform).standardized
-        if display.width > 0, display.height > 0 {
-          displayIsLandscape = display.width > display.height
-        }
-      }
-      if generation == token, loadToken == currentLoad, !Task.isCancelled {
-        recordGalleryEvent("started")
-      }
+      let shouldPlay = scene == .active && !pendingStartPaused
+      pendingStartPaused = false
+      await finishStartingSession(
+        session: session, media: media, owner: owner, context: context,
+        token: token, currentLoad: currentLoad, shouldPlay: shouldPlay)
     } catch {
       guard generation == token, loadToken == currentLoad else { return }
       if Task.isCancelled && nativeFullScreen { return }
       stop(keepingPositions: true, outcome: Task.isCancelled ? .cancelled : .failed)
       if !Task.isCancelled { playback.fail() }
     }
+  }
+
+  private func finishStartingSession(
+    session: any InlinePlaybackSession,
+    media: Media,
+    owner: AccountRef,
+    context: MediaPlaybackContext?,
+    token: UUID,
+    currentLoad: UUID,
+    shouldPlay: Bool
+  ) async {
+    guard generation == token, loadToken == currentLoad else { return }
+    guard context?.accepts(owner) != false else {
+      stop()
+      return
+    }
+    if shouldPlay {
+      session.play()
+    } else {
+      session.pause()
+    }
+    await probeOrientation(media: media, token: token, currentLoad: currentLoad)
+    if generation == token, loadToken == currentLoad, !Task.isCancelled {
+      recordGalleryEvent("started")
+    }
+  }
+
+  private func probeOrientation(media: Media, token: UUID, currentLoad: UUID) async {
+    // Orientation probing is advisory; cancelling it must never tear down an active player.
+    guard media.kind == .video, let isLandscape = await probeDisplayIsLandscape(player) else {
+      return
+    }
+    guard generation == token, loadToken == currentLoad, !Task.isCancelled else { return }
+    displayIsLandscape = isLandscape
+  }
+
+  private static func probeVideoDisplayIsLandscape(_ player: AVPlayer?) async -> Bool? {
+    guard let asset = player?.currentItem?.asset,
+      let track = try? await asset.loadTracks(withMediaType: .video).first,
+      let size = try? await track.load(.naturalSize),
+      let transform = try? await track.load(.preferredTransform)
+    else { return nil }
+    let display = CGRect(origin: .zero, size: size).applying(transform).standardized
+    guard display.width > 0, display.height > 0 else { return nil }
+    return display.width > display.height
   }
 
   /// The gallery starts closing: playback pauses and the page puts the cover back at once;
@@ -342,6 +406,9 @@ private actor SystemGalleryAudioBackend {
     {
       if let pendingResume {
         self.pendingResume = MediaPlaybackPosition(seconds: pendingResume.seconds, paused: true)
+      }
+      if pendingSeek != nil || pendingResume != nil {
+        pendingStartPaused = true
       }
       session?.pause()
     }
@@ -400,9 +467,6 @@ private actor SystemGalleryAudioBackend {
     if scene != .active { session?.pause() }
     wakeRestoreWaiters()
   }
-  func restore(_ token: UUID, attached: Bool) -> Bool {
-    attached && scene == .active && pipState != .idle && accepts(token) && owner != nil
-  }
   /// The system can request restoration before the app's scene has returned to active.
   /// Accept only a live PiP request initially, then keep waiting through its terminal stop.
   func restoreWhenReady(
@@ -454,7 +518,6 @@ private actor SystemGalleryAudioBackend {
     leavePage()
   }
   func leavePage() {
-    rememberPosition()
     stop(keepingPositions: true)
   }
   private func rememberPosition() {
@@ -481,7 +544,10 @@ private actor SystemGalleryAudioBackend {
     endEvent = nil
     displayIsLandscape = nil
     playbackPlan = nil
+    pendingSeek?.cancel()
+    pendingSeek = nil
     pendingResume = nil
+    pendingStartPaused = false
     session?.stop()
     session = nil
     player = nil

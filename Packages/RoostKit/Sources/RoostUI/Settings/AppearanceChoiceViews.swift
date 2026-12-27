@@ -80,7 +80,6 @@ private struct AppearanceThemeMiniature: View {
       cornerRadius: AppearanceChoiceMetrics.cardRadius, style: .continuous)
     Group {
       if appearance == .system {
-        // Light on the leading half, dark on the trailing one.
         ZStack {
           page(.light)
           page(.dark).mask(alignment: .trailing) {

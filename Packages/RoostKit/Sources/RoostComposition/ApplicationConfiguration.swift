@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-  import RoostApplication
   public import Foundation
   public import RoostDiagnostics
   public import RoostPlatform

@@ -16,6 +16,20 @@ struct TranslationSettingsView: View {
 
   var body: some View {
     ReadingForm {
+      if translation.loadState == .loading {
+        Section {
+          StatusRow(working: Text("Loading settings…"))
+        }
+      } else if translation.loadState == .failed {
+        Section {
+          StatusRow(
+            tone: .failure,
+            Text("Saved settings could not be read. Your data has been kept."),
+            retry: RetryAction {
+              Task { await translation.load() }
+            })
+        }
+      }
       serviceSection
       if let quota = translation.quota {
         XQuotaSection(quota: quota, owner: owner)
@@ -34,7 +48,7 @@ struct TranslationSettingsView: View {
     .task {
       if translation.loadState == .idle {
         await translation.load()
-      } else {
+      } else if translation.loadState == .ready {
         await translation.refreshCacheCounts()
       }
     }
@@ -122,6 +136,7 @@ struct TranslationSettingsView: View {
       Button("Add translation service", systemImage: "plus") {
         editingService = TranslationEditorPresentation(service: nil)
       }
+      .disabled(translation.loadState != .ready || translation.saving)
       .accessibilityIdentifier("translation-add-service")
     } header: {
       Text("Post translation service")
@@ -191,6 +206,7 @@ struct TranslationSettingsView: View {
         }
       }
       .buttonStyle(.plain)
+      .disabled(translation.loadState != .ready || translation.saving)
       .accessibilityIdentifier("translation-service-" + service.id.uuidString)
 
       ReadingMenu {
@@ -220,6 +236,7 @@ struct TranslationSettingsView: View {
           .frame(width: ReadingStyle.minimumTap, height: ReadingStyle.minimumTap)
           .contentShape(Rectangle())
       }
+      .disabled(translation.loadState != .ready || translation.saving)
       .accessibilityLabel("Service options")
       .accessibilityIdentifier("translation-service-menu-" + service.id.uuidString)
     }

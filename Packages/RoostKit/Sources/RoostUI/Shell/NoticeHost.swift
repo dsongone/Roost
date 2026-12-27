@@ -20,7 +20,6 @@ struct ShellFailedDeletion {
 /// On-device drafts removed from Drafts and not yet deleted: the notice offers Undo until
 /// Drafts closes, when the removal is committed.
 struct DraftRemovalNotice {
-  let id = UUID()
   let list: DraftListModel
 }
 
@@ -97,8 +96,4 @@ struct DraftRemovalNotice {
     }
   }
 
-  func clear() {
-    active = nil
-    retryingDeletion = false
-  }
 }

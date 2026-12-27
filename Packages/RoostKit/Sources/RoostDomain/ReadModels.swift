@@ -243,10 +243,6 @@ package struct TimelinePostInteractionDelta: Sendable, Equatable {
   package let previousContentRevision: UInt64
   package let post: PostIdentity
 
-  package init(previousContentRevision: UInt64, post: PostIdentity) {
-    self.previousContentRevision = previousContentRevision
-    self.post = post
-  }
 }
 
 public struct TimelineSnapshot: Sendable {

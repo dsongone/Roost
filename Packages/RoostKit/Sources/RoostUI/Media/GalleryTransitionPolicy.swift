@@ -56,9 +56,6 @@ struct GalleryZoomOrigin {
     scope?.valid == true
   }
 
-  func isValid(for owner: AccountRef, reduceMotion: Bool) -> Bool {
-    !reduceMotion && isScopeValid && matchesOwner(owner)
-  }
 }
 
 /// Platform-independent decisions for UIKit gallery presentation, dynamic zoom-source

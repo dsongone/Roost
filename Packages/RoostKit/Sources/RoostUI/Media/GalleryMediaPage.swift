@@ -12,6 +12,7 @@ struct GalleryMediaPage: View {
   let images: any ImageLoading
   let environment: MediaEnvironment
   let playback: GalleryPlaybackModel
+  var allowed: Bool = true
   @Binding var originalQuality: Bool
   var resetZoomToken: Int = 0
   let retry: () -> Void
@@ -44,7 +45,9 @@ struct GalleryMediaPage: View {
     // Keep one page root while loading changes into a native player. A transparent Group
     // changes the paging container's child during a swipe and can strand its transition.
     ZStack {
-      if media.kind == .video || media.kind == .animatedGIF {
+      if !allowed {
+        PageState(failure: Text("Media unavailable"), systemImage: "photo")
+      } else if media.kind == .video || media.kind == .animatedGIF {
         let presenting = selected && playback.presents(media, owner: owner)
         if presenting {
           #if os(iOS)
@@ -130,7 +133,7 @@ struct GalleryMediaPage: View {
             },
             onZoomedChange: { zoomed in
               isZoomed = zoomed
-              if selected { onSelectedZoomedChange?(imageLoaded && zoomed) }
+              if selected { onSelectedZoomedChange?(allowed && imageLoaded && zoomed) }
             },
             onSingleTap: { toggleChrome?() }
           )
@@ -164,12 +167,20 @@ struct GalleryMediaPage: View {
       }
     }
     .readingHaptic(.selection, trigger: playback.activeHoldPlaybackRate)
+    .onChange(of: allowed) {
+      if !allowed {
+        playback.endHoldPlaybackRate()
+        imageLoaded = false
+        isZoomed = false
+        if selected { onSelectedZoomedChange?(false) }
+      }
+    }
     .onChange(of: selected) {
       if !selected {
         playback.endHoldPlaybackRate()
         isZoomed = false
       } else {
-        onSelectedZoomedChange?(imageLoaded && isZoomed)
+        onSelectedZoomedChange?(allowed && imageLoaded && isZoomed)
       }
     }
     .onDisappear {

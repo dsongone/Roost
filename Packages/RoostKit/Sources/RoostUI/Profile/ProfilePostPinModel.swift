@@ -16,6 +16,9 @@ public import RoostIdentity
   /// Writes under way; a read alone never holds the sheet open.
   private(set) var saving: Set<PostIdentity> = []
   private(set) var failed: Set<PostIdentity> = []
+  /// Account-wide barrier: a profile has one pin, so an unconfirmed pin write blocks all pin
+  /// changes on this account until a fresh read succeeds.
+  private(set) var unconfirmedWrite = false
   private(set) var cacheFailed: Set<PostIdentity> = []
   public init(
     manager: (any ProfilePostPinManaging)?, reader: TimelineReader? = nil,
@@ -27,6 +30,7 @@ public import RoostIdentity
     self.owner = owner
   }
   public var available: Bool { manager != nil }
+  var isWriteBlocked: Bool { unconfirmedWrite }
   package func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
@@ -35,6 +39,7 @@ public import RoostIdentity
     pending = []
     saving = []
     failed = []
+    unconfirmedWrite = false
     cacheFailed = []
   }
   func refresh(_ target: PostManagementTarget) async {
@@ -46,7 +51,8 @@ public import RoostIdentity
       guard !isInvalidated, owner == target.owner, generation == token else { return }
       guard result.target == target else { throw PostManagementError.unconfirmed }
       accept(result)
-      failed.remove(target.post)
+      unconfirmedWrite = false
+      failed.removeAll()
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return }
       failed.insert(target.post)
@@ -55,6 +61,7 @@ public import RoostIdentity
   }
   func change(_ pinning: Bool, target: PostManagementTarget) async -> Bool {
     guard let manager, !isInvalidated, owner == target.owner, pending.isEmpty,
+      !unconfirmedWrite,
       let before = values[target.post], before.target == target
     else { return false }
     let token = generation
@@ -68,6 +75,7 @@ public import RoostIdentity
         result.pin == (pinning ? .post(target.post) : .none)
       else { throw PostManagementError.unconfirmed }
       accept(result)
+      unconfirmedWrite = false
       failed.remove(target.post)
       var saved = true
       do {
@@ -82,6 +90,9 @@ public import RoostIdentity
       return true
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return false }
+      if ReplyPermissionsModel.failure(error) == .unknown {
+        unconfirmedWrite = true
+      }
       failed.insert(target.post)
       pending.remove(target.post)
       return false

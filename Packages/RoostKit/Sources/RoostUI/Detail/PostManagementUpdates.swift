@@ -111,11 +111,6 @@ import SwiftUI
     else { return nil }
     return reply
   }
-  func publishedReply(for query: QueryIdentity, owner: AccountRef, visible: Set<PostIdentity>)
-    -> PostIdentity?
-  {
-    publishedReply(for: query, owner: owner) { visible.contains($0) }
-  }
   func version(_ query: QueryIdentity, owner: AccountRef) -> UInt64 {
     guard query.account == owner.id else { return 0 }
     if query.timeline == .user {

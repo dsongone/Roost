@@ -23,13 +23,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BUILTIN = [
     ('private-ipv4', re.compile(
-        r'(?<![\d.])(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?![\d.])')),
+        r'(?<!\d)(?<!\d\.)(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?!\d|\.\d)')),
     ('private-key', re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----')),
     ('session-cookie', re.compile(r'\b(?:auth_token|ct0|kdt|twid)=(?!\[)[A-Za-z0-9%_-]{16,}')),
     ('bearer-token', re.compile(r'Bearer\s+[A-Za-z0-9%._~+/=-]{40,}')),
 ]
 SYNTHETIC = re.compile(r'(?i)synthetic|example|redacted')
 MIN_ENV_VALUE = 6
+HUNK_HEADER = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+COMBINED_HUNK_HEADER = re.compile(r'^(@{3,})(?: -\d+(?:,\d+)?)+ \+(\d+)(?:,(\d+))? \1')
 
 
 def private_list_path():
@@ -80,39 +82,127 @@ def line_hits(text, private_rules, binary=False):
             yield number, label
 
 
+def path_has_hit(path_text, private_rules):
+    if any(line_hits(path_text, private_rules)):
+        return True
+    if len(path_text) >= 2 and path_text[0] == '"' and path_text[-1] == '"':
+        unescaped = path_text[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+        return any(line_hits(unescaped, private_rules))
+    return False
+
+
 def scan_tree(private_rules, root=ROOT):
-    names = subprocess.run(['git', 'ls-files', '-z'], cwd=root, check=True,
-                           capture_output=True).stdout.decode().split('\0')
-    for name in filter(None, names):
+    names = [name for name in subprocess.run(
+        ['git', 'ls-files', '-z'], cwd=root, check=True,
+        capture_output=True).stdout.decode().split('\0') if name]
+    redacted_paths = {}
+
+    def safe_display_path(name):
+        if not path_has_hit(name, private_rules):
+            return name
+        if name not in redacted_paths:
+            redacted_paths[name] = f'<redacted-path #{len(redacted_paths) + 1}>'
+        return redacted_paths[name]
+
+    for name in names:
         path = root / name
         if not path.is_file() or path.is_symlink():
             continue
+        display = safe_display_path(name)
         data = path.read_bytes()
         binary = b'\0' in data[:8192]
         text = data.decode('latin-1' if binary else 'utf-8', errors='replace')
         for number, label in line_hits(text, private_rules, binary):
-            yield f'{name}:{number}', label
+            yield f'{display}:{number}', label
     # File names are published too.
-    for number, label in line_hits('\n'.join(filter(None, names)), private_rules):
-        yield f'tracked path #{number}', label
+    for number, name in enumerate(names, 1):
+        for _, label in line_hits(name, private_rules):
+            yield f'tracked path #{number}', label
 
 
 def diff_hits(diff, private_rules, prefix):
     """Scan the paths and added lines of a unified diff."""
     current = '?'
-    for line in diff.splitlines():
-        if line.startswith('+++ '):
-            current = line[6:] if line.startswith('+++ b/') else line[4:]
-        elif line.startswith('diff --git '):
+    in_header = True
+    expect_plus_header = False
+    saw_diff_header = False
+    old_remaining = 0
+    new_remaining = 0
+    combined_width = 0
+    redacted_paths = {}
+
+    def safe_display_path(raw_path):
+        if not path_has_hit(raw_path, private_rules):
+            return raw_path
+        if raw_path not in redacted_paths:
+            redacted_paths[raw_path] = f'<redacted-path #{len(redacted_paths) + 1}>'
+        return redacted_paths[raw_path]
+
+    for line in diff.replace('\r\n', '\n').split('\n'):
+        if old_remaining > 0 or new_remaining > 0:
+            if line.startswith('+'):
+                new_remaining = max(0, new_remaining - 1)
+                for _, label in line_hits(line[1:], private_rules):
+                    yield f'{prefix}{current}', label
+            elif line.startswith('-'):
+                old_remaining = max(0, old_remaining - 1)
+            elif line.startswith(' '):
+                old_remaining = max(0, old_remaining - 1)
+                new_remaining = max(0, new_remaining - 1)
+            elif line.startswith('\\'):
+                continue
+            continue
+
+        if line.startswith(('diff --git ', 'diff --cc ', 'diff --combined ')):
+            current = '?'
+            in_header = True
+            expect_plus_header = False
+            saw_diff_header = True
+            combined_width = 0
             for _, label in line_hits(line, private_rules):
                 yield f'{prefix}path', label
-        elif line.startswith('+'):
-            for _, label in line_hits(line[1:], private_rules):
-                yield f'{prefix}{current}', label
+            continue
+
+        if in_header:
+            if line.startswith('--- '):
+                expect_plus_header = True
+                continue
+            if expect_plus_header and line.startswith('+++ '):
+                raw = line[6:] if line.startswith('+++ b/') else line[4:]
+                if not saw_diff_header:
+                    for _, label in line_hits(raw, private_rules):
+                        yield f'{prefix}path', label
+                current = safe_display_path(raw)
+                expect_plus_header = False
+                in_header = False
+                continue
+
+        hunk = HUNK_HEADER.match(line)
+        if hunk:
+            in_header = False
+            expect_plus_header = False
+            combined_width = 0
+            old_remaining = int(hunk.group(2)) if hunk.group(2) is not None else 1
+            new_remaining = int(hunk.group(4)) if hunk.group(4) is not None else 1
+            continue
+
+        combined = COMBINED_HUNK_HEADER.match(line)
+        if combined:
+            in_header = False
+            expect_plus_header = False
+            combined_width = len(combined.group(1)) - 1
+            continue
+
+        if combined_width:
+            if line.startswith('\\'):
+                continue
+            if len(line) >= combined_width and '+' in line[:combined_width]:
+                for _, label in line_hits(line[combined_width:], private_rules):
+                    yield f'{prefix}{current}', label
 
 
 def git_diff(args, root):
-    return subprocess.run(['git', *args, '--no-ext-diff', '--no-textconv', '--unified=0'], cwd=root,
+    return subprocess.run(['git', '-c', 'core.quotePath=false', *args, '--no-ext-diff', '--no-textconv', '--unified=0'], cwd=root,
                           check=True, capture_output=True, text=True, errors='replace').stdout
 
 

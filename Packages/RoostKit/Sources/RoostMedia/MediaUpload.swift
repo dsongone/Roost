@@ -440,15 +440,11 @@ public struct MediaUploader: Sendable {
       case .succeeded?: state = .succeeded
       case .failed?: state = .failed
       default:
-        guard recovery != .confirmedResultsOnly else {
-          throw UploadFailure(stage: .processing, reason: .processingUnavailable)
-        }
         state = try await step(.processing) {
           try await commands.status(mediaID: mediaID, owner: request.owner)
         }
       }
     } else {
-      manifest.stage = .finalizing
       state = try await step(.finalizing) {
         try await commands.finalize(mediaID: mediaID, originalMD5: md5, owner: request.owner)
       }

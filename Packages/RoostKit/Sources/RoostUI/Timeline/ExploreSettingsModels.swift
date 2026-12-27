@@ -36,13 +36,6 @@ public import RoostIdentity
     self.owner = owner
     cooldown = LocalRequestCooldown()
   }
-  init(
-    source: any ExploreSettingsChanging, cooldown: LocalRequestCooldown, owner: AccountRef? = nil
-  ) {
-    self.source = source
-    self.owner = owner
-    self.cooldown = cooldown
-  }
   public var writable: Bool {
     !isInvalidated && source != nil && confirmedValue != nil && !loading && !failed
       && !cooldown.waiting && result?.outcome != .unknown
@@ -169,8 +162,6 @@ public import RoostIdentity
   ) async {
     guard !isInvalidated, !Task.isCancelled else { return }
     let ticket = generation
-    loading = false
-    failed = false
     result = nil
     await writes.submit(
       true, for: .place,

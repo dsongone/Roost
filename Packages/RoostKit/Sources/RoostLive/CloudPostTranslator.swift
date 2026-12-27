@@ -58,7 +58,6 @@ public struct CloudPostTranslator: CloudTranslationTesting {
         values += batch.texts
         detected = detected ?? batch.language
       }
-      guard values.count == sections.parts.count else { throw .invalidOutput }
       checkNumbers = zip(sections.parts, values).contains { digitsChanged($0, $1) }
       output = ProviderOutput(text: sections.join(values), detectedSource: detected)
     } else {

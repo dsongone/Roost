@@ -94,11 +94,9 @@ public enum HLSPlaylist: Sendable, Equatable {
         segmentDuration = duration
       } else if line == "#EXT-X-ENDLIST" {
         ended = true
-      } else if line.hasPrefix("#EXT-X-PART:") {
-        // Low-latency partial segments repeat the full segments listed beside them; a playlist
-        // of parts only still ends without segments below.
-        continue
       } else if line == "#EXT-X-GAP" || (line == "#EXT-X-DISCONTINUITY" && !segments.isEmpty) {
+        // Low-latency #EXT-X-PART: tags repeat full segments and are ignored as unknown `#` tags;
+        // a playlist of parts only still ends without segments below.
         throw HLSFailure.unsupportedLayout
       } else if !line.hasPrefix("#") {
         let url = try resolve(line, base: base)

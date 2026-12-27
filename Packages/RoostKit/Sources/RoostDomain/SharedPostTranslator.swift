@@ -18,11 +18,17 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
     var readers = 0
   }
 
+  private struct ActiveWrite {
+    let providerKey: String
+    let task: Task<Void, Never>
+  }
+
   /// The most recent translations, least recently used first. Behind a lock rather than the
   /// actor so a row can draw one in its first frame (`cachedTranslation(for:)`).
   private struct Memory {
     var values: [TranslationCacheKey: Translation] = [:]
     var order: [TranslationCacheKey] = []
+    var retiredGenerations: [AccountID: UInt64] = [:]
 
     mutating func remove(where predicate: (TranslationCacheKey) -> Bool) {
       for key in order where predicate(key) { values.removeValue(forKey: key) }
@@ -32,9 +38,15 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
 
   private let source: any PostTranslating
   private let persistentCache: (any TranslationCaching)?
+  private let credentialAuthority: CredentialRevisionAuthority?
   private nonisolated let memory = Mutex(Memory())
   private var inFlight: [TranslationCacheKey: InFlightEntry] = [:]
+  private var activeWrites: [AccountID: [UUID: ActiveWrite]] = [:]
   private var providerClearEpochs: [String: UInt64] = [:]
+  private var accountClearEpochs: [AccountID: UInt64] = [:]
+  private var accountGenerations: [AccountID: UInt64] = [:]
+  private var seenGenerations: [AccountID: UInt64] = [:]
+  private var observedRemovalEpochs: [AccountID: UInt64] = [:]
   private var globalClearEpoch: UInt64 = 0
   private var nextGeneration: UInt64 = 0
   private var foregroundReads = 0
@@ -43,10 +55,12 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
 
   public init(
     source: any PostTranslating,
-    persistentCache: (any TranslationCaching)? = nil
+    persistentCache: (any TranslationCaching)? = nil,
+    credentialAuthority: CredentialRevisionAuthority? = nil
   ) {
     self.source = source
     self.persistentCache = persistentCache
+    self.credentialAuthority = credentialAuthority
   }
 
   public func translate(_ request: PostTranslationRequest) async throws(PostTranslationError)
@@ -69,8 +83,13 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
   /// Visible calls never queue behind speculative reads. Keep the slot until the shared
   /// request finishes, even if its original page disappears and a visible row takes over.
   package func prefetch(_ request: PostTranslationRequest) async {
+    let key = TranslationCacheKey(request)
+    let account = key.owner.id
+    invalidateRemovedStateIfNeeded(for: account)
+    guard isOwnerCurrent(key.owner) else { return }
     let global = globalClearEpoch
-    let provider = providerClearEpochs[request.providerKey]
+    let provider = providerClearEpochs[request.providerKey] ?? 0
+    let accountEpoch = accountClearEpochs[account] ?? 0
     while foregroundReads > 0 || prefetchReads >= 2 {
       guard !Task.isCancelled else { return }
       let id = UUID()
@@ -80,9 +99,12 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
         Task { await self.cancelWait(id) }
       }
     }
+    invalidateRemovedStateIfNeeded(for: account)
     guard !Task.isCancelled, global == globalClearEpoch,
-      provider == providerClearEpochs[request.providerKey],
-      inFlight[TranslationCacheKey(request)] == nil
+      provider == (providerClearEpochs[request.providerKey] ?? 0),
+      accountEpoch == (accountClearEpochs[account] ?? 0),
+      isOwnerCurrent(key.owner),
+      inFlight[key] == nil
     else { return }
     prefetchReads += 1
     defer {
@@ -108,12 +130,20 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
   /// History may inspect local results, but cannot start or join a provider request.
   package func savedTranslation(for request: PostTranslationRequest) async -> Translation? {
     let key = TranslationCacheKey(request)
+    let account = key.owner.id
+    invalidateRemovedStateIfNeeded(for: account)
+    guard isOwnerCurrent(key.owner) else { return nil }
     if let value = cachedTranslation(for: request) { return value }
     let global = globalClearEpoch
-    let provider = providerClearEpochs[key.providerKey]
-    guard !Task.isCancelled, let disk = await persistentCache?.read(key),
-      !Task.isCancelled, global == globalClearEpoch,
-      provider == providerClearEpochs[key.providerKey], disk.applies(to: key.sourceRevision)
+    let provider = providerClearEpochs[key.providerKey] ?? 0
+    let accountEpoch = accountClearEpochs[account] ?? 0
+    guard !Task.isCancelled, let disk = await persistentCache?.read(key) else { return nil }
+    invalidateRemovedStateIfNeeded(for: account)
+    guard !Task.isCancelled, global == globalClearEpoch,
+      provider == (providerClearEpochs[key.providerKey] ?? 0),
+      accountEpoch == (accountClearEpochs[account] ?? 0),
+      isOwnerCurrent(key.owner),
+      disk.applies(to: key.sourceRevision)
     else { return nil }
     return cachedTranslation(for: request) ?? disk
   }
@@ -122,6 +152,15 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
     _ request: PostTranslationRequest, forceRefresh: Bool
   ) async throws(PostTranslationError) -> Translation {
     let key = TranslationCacheKey(request)
+    let account = key.owner.id
+    invalidateRemovedStateIfNeeded(for: account)
+    guard isOwnerCurrent(key.owner) else { throw .failed }
+    let globalBefore = globalClearEpoch
+    let providerBefore = providerClearEpochs[request.providerKey] ?? 0
+    let accountBefore = accountClearEpochs[account] ?? 0
+    if (seenGenerations[account] ?? 0) < key.owner.sessionGeneration {
+      seenGenerations[account] = key.owner.sessionGeneration
+    }
 
     if !forceRefresh {
       if let existing = inFlight[key] {
@@ -133,11 +172,12 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
         return saved
       }
       if let persistentCache {
-        let globalBefore = globalClearEpoch
-        let providerBefore = providerClearEpochs[request.providerKey] ?? 0
         let disk = await persistentCache.read(key)
+        invalidateRemovedStateIfNeeded(for: account)
         guard !Task.isCancelled, globalClearEpoch == globalBefore,
-          (providerClearEpochs[request.providerKey] ?? 0) == providerBefore
+          (providerClearEpochs[request.providerKey] ?? 0) == providerBefore,
+          (accountClearEpochs[account] ?? 0) == accountBefore,
+          isOwnerCurrent(key.owner)
         else { throw .failed }
         if let existing = inFlight[key] {
           return try await awaitResult(
@@ -175,10 +215,36 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
     }
     let result = try await awaitResult(
       entry, for: key, cancellable: request.isArticle || Translation.isX(request.providerKey))
-    guard inFlight[key]?.generation == generation else { throw .failed }
+    invalidateRemovedStateIfNeeded(for: account)
+    guard inFlight[key]?.generation == generation,
+      globalClearEpoch == globalBefore,
+      (providerClearEpochs[request.providerKey] ?? 0) == providerBefore,
+      (accountClearEpochs[account] ?? 0) == accountBefore,
+      isOwnerCurrent(key.owner)
+    else { throw .failed }
     storeMemory(result, for: key)
-    await persistentCache?.write(result, for: key)
-    guard inFlight[key]?.generation == generation else { throw .failed }
+    if let persistentCache {
+      let writeID = UUID()
+      let writeTask = Task {
+        await persistentCache.write(result, for: key)
+      }
+      activeWrites[account, default: [:]][writeID] = ActiveWrite(
+        providerKey: request.providerKey, task: writeTask)
+      defer {
+        activeWrites[account]?.removeValue(forKey: writeID)
+        if activeWrites[account]?.isEmpty == true {
+          activeWrites.removeValue(forKey: account)
+        }
+      }
+      await writeTask.value
+    }
+    invalidateRemovedStateIfNeeded(for: account)
+    guard inFlight[key]?.generation == generation,
+      globalClearEpoch == globalBefore,
+      (providerClearEpochs[request.providerKey] ?? 0) == providerBefore,
+      (accountClearEpochs[account] ?? 0) == accountBefore,
+      isOwnerCurrent(key.owner)
+    else { throw .failed }
     return result
   }
 
@@ -191,29 +257,87 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
       entry.task.cancel()
       inFlight.removeValue(forKey: key)
     }
+    await drainWrites(forProviderKey: providerKey)
     await persistentCache?.clear(providerKey: providerKey)
   }
 
   /// Clears all cached translations across every provider.
   public func clearAllCache() async {
     globalClearEpoch &+= 1
-    memory.withLock { $0 = Memory() }
+    memory.withLock {
+      $0.values.removeAll()
+      $0.order.removeAll()
+    }
     for entry in inFlight.values {
       entry.task.cancel()
     }
     inFlight.removeAll()
+    await drainWrites()
     await persistentCache?.clearAll()
   }
 
-  /// Clears cached translations belonging to a removed account.
-  public func removeAccount(_ account: AccountID) async {
-    globalClearEpoch &+= 1
-    memory.withLock { $0.remove { $0.owner.id == account } }
-    for (key, entry) in inFlight where key.owner.id == account {
-      entry.task.cancel()
-      inFlight.removeValue(forKey: key)
+  /// Advances the active session generation for `account`, retiring and purging older
+  /// generations' in-memory entries and in-flight work without touching newer generations.
+  public func synchronizeAccount(_ account: AccountRef) {
+    invalidateRemovedStateIfNeeded(for: account.id)
+    guard isOwnerCurrent(account) else { return }
+    if let previous = accountGenerations[account.id], previous < account.sessionGeneration {
+      accountClearEpochs[account.id, default: 0] &+= 1
+      memory.withLock { memory in
+        memory.retiredGenerations[account.id] = max(
+          memory.retiredGenerations[account.id] ?? 0, previous)
+        memory.remove {
+          $0.owner.id == account.id && $0.owner.sessionGeneration <= previous
+        }
+      }
+      for (key, entry) in inFlight
+      where key.owner.id == account.id && key.owner.sessionGeneration <= previous {
+        entry.task.cancel()
+        inFlight.removeValue(forKey: key)
+      }
     }
+    accountGenerations[account.id] = max(
+      accountGenerations[account.id] ?? 0, account.sessionGeneration)
+    seenGenerations[account.id] = max(
+      seenGenerations[account.id] ?? 0, account.sessionGeneration)
+  }
+
+  /// Stops in-flight translations, purges cached entries, drains pending disk writes, and
+  /// removes persisted translations belonging to a removed account without disturbing other
+  /// accounts' concurrent reads.
+  public func removeAccount(_ account: AccountID) async {
+    purgeAccount(account)
+    await drainWrites(for: account)
     await persistentCache?.removeAccount(account)
+  }
+
+  /// Removes cached and in-flight translations for `account` unless `account` already has a live
+  /// session in `credentialAuthority` (e.g. a late removal notification delivered after re-login).
+  public func removeAccountIfNotActive(_ account: AccountID) async {
+    if let credentialAuthority, credentialAuthority.hasActiveAccount(account) {
+      invalidateRemovedStateIfNeeded(for: account)
+      return
+    }
+    await removeAccount(account)
+  }
+
+  /// Stops in-flight translations, purges in-memory entries, and drains pending disk writes for
+  /// every account not in `accounts` without disturbing retained accounts.
+  public func retainAccounts(_ accounts: Set<AccountID>) async {
+    var doomed = Set(accountGenerations.keys).subtracting(accounts)
+    doomed.formUnion(Set(seenGenerations.keys).subtracting(accounts))
+    doomed.formUnion(inFlight.keys.map(\.owner.id).filter { !accounts.contains($0) })
+    doomed.formUnion(activeWrites.keys.filter { !accounts.contains($0) })
+    let memoryDoomed: Set<AccountID> = memory.withLock { memory in
+      Set(memory.order.map(\.owner.id).filter { !accounts.contains($0) })
+    }
+    doomed.formUnion(memoryDoomed)
+    for account in doomed {
+      purgeAccount(account)
+    }
+    for account in doomed {
+      await drainWrites(for: account)
+    }
   }
 
   public func cachedEntryCount(providerKey: String? = nil) async -> Int {
@@ -227,8 +351,125 @@ public actor SharedPostTranslator: PostTranslationPrefetching {
   }
 
   public nonisolated func cachedTranslation(for request: PostTranslationRequest) -> Translation? {
-    memory.withLock { $0.values[TranslationCacheKey(request)] }
-      .flatMap { $0.applies(to: request.textRevision) ? $0 : nil }
+    if let credentialAuthority, !credentialAuthority.isSessionCurrent(account: request.owner) {
+      return nil
+    }
+    return memory.withLock { memory -> Translation? in
+      if let retired = memory.retiredGenerations[request.owner.id],
+        request.owner.sessionGeneration <= retired
+      {
+        return nil
+      }
+      return memory.values[TranslationCacheKey(request)]
+    }
+    .flatMap { $0.applies(to: request.textRevision) ? $0 : nil }
+  }
+
+  private func isOwnerCurrent(_ owner: AccountRef) -> Bool {
+    let retired = memory.withLock { $0.retiredGenerations[owner.id] }
+    if let retired, owner.sessionGeneration <= retired { return false }
+    if let credentialAuthority, !credentialAuthority.isSessionCurrent(account: owner) {
+      return false
+    }
+    if let known = accountGenerations[owner.id], owner.sessionGeneration < known {
+      return false
+    }
+    return true
+  }
+
+  private func invalidateRemovedStateIfNeeded(for account: AccountID) {
+    guard let credentialAuthority else { return }
+    let currentEpoch = credentialAuthority.removalEpoch(for: account)
+    guard currentEpoch > (observedRemovalEpochs[account] ?? 0) else { return }
+    observedRemovalEpochs[account] = currentEpoch
+    var maxRetired = memory.withLock { memory -> UInt64 in
+      var highest = memory.retiredGenerations[account] ?? 0
+      for key in memory.order
+      where key.owner.id == account && !credentialAuthority.isSessionCurrent(account: key.owner) {
+        highest = max(highest, key.owner.sessionGeneration)
+      }
+      memory.remove {
+        $0.owner.id == account && !credentialAuthority.isSessionCurrent(account: $0.owner)
+      }
+      if highest > 0 { memory.retiredGenerations[account] = highest }
+      return highest
+    }
+    for (key, entry) in inFlight
+    where key.owner.id == account && !credentialAuthority.isSessionCurrent(account: key.owner) {
+      maxRetired = max(maxRetired, key.owner.sessionGeneration)
+      entry.task.cancel()
+      inFlight.removeValue(forKey: key)
+    }
+    if let tracked = accountGenerations[account],
+      !credentialAuthority.isSessionCurrent(
+        account: AccountRef(id: account, sessionGeneration: tracked))
+    {
+      maxRetired = max(maxRetired, tracked)
+      accountGenerations.removeValue(forKey: account)
+    }
+    if let seen = seenGenerations[account],
+      !credentialAuthority.isSessionCurrent(
+        account: AccountRef(id: account, sessionGeneration: seen))
+    {
+      maxRetired = max(maxRetired, seen)
+      seenGenerations.removeValue(forKey: account)
+    }
+    if maxRetired > 0 {
+      memory.withLock {
+        $0.retiredGenerations[account] = max($0.retiredGenerations[account] ?? 0, maxRetired)
+      }
+    }
+    if !credentialAuthority.hasActiveAccount(account) {
+      accountClearEpochs[account, default: 0] &+= 1
+    }
+  }
+
+  private func purgeAccount(_ account: AccountID) {
+    accountClearEpochs[account, default: 0] &+= 1
+    if let credentialAuthority {
+      observedRemovalEpochs[account] = max(
+        observedRemovalEpochs[account] ?? 0, credentialAuthority.removalEpoch(for: account))
+    }
+    var maxRetired: UInt64 = 0
+    if let current = accountGenerations.removeValue(forKey: account) {
+      maxRetired = max(maxRetired, current)
+    }
+    if let seen = seenGenerations.removeValue(forKey: account) {
+      maxRetired = max(maxRetired, seen)
+    }
+    for (key, entry) in inFlight where key.owner.id == account {
+      maxRetired = max(maxRetired, key.owner.sessionGeneration)
+      entry.task.cancel()
+      inFlight.removeValue(forKey: key)
+    }
+    memory.withLock { memory in
+      var highest = max(memory.retiredGenerations[account] ?? 0, maxRetired)
+      for key in memory.order where key.owner.id == account {
+        highest = max(highest, key.owner.sessionGeneration)
+      }
+      memory.remove { $0.owner.id == account }
+      if highest > 0 {
+        memory.retiredGenerations[account] = highest
+      }
+    }
+  }
+
+  private func drainWrites(for account: AccountID? = nil, forProviderKey providerKey: String? = nil)
+    async
+  {
+    let tasks: [Task<Void, Never>]
+    if let account {
+      tasks = activeWrites[account].map { $0.values.map(\.task) } ?? []
+    } else if let providerKey {
+      tasks = activeWrites.values.flatMap(\.values)
+        .filter { $0.providerKey == providerKey }
+        .map(\.task)
+    } else {
+      tasks = activeWrites.values.flatMap(\.values).map(\.task)
+    }
+    for task in tasks {
+      await task.value
+    }
   }
 
   private func readMemory(_ key: TranslationCacheKey) -> Translation? {

@@ -30,12 +30,10 @@ public struct LiveSourceGifUploads: RemoteGifUploading {
 
   private let sender: LiveRequestSender
   private let catalog: (any MediaUploadRequestCatalog)?
-  private let challenges: ChallengeCoordinator
 
   public init(context: LiveRequestContext, catalog: (any MediaUploadRequestCatalog)?) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   public func validateSourceGif(owner: AccountRef) async throws {
@@ -57,10 +55,6 @@ public struct LiveSourceGifUploads: RemoteGifUploading {
       guard let id = data?.at(["media_id_string"])?.stringValue, !id.isEmpty, id.count <= 64
       else { throw PublishingError.rejected }
       return id
-    }
-    guard sender.permits(status.endpoint, bearer: status.bearer) else {
-      // The media exists but its readiness cannot be read; never create with it.
-      throw PublishingError.rejected
     }
     var delay = 1
     for _ in 0..<Self.maximumStatusReads {

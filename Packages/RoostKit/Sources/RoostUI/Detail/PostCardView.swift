@@ -242,7 +242,6 @@ struct PostCardView: View {
     .clipped()
   }
 
-  nonisolated static let coverHeights: ClosedRange<CGFloat> = PostCardGeometry.coverHeights
   /// Whether filling the cover's frame keeps the whole image, within a few percent.
   nonisolated static func coverFills(aspect: CGFloat, width: CGFloat) -> Bool {
     PostCardGeometry.coverFills(aspect: aspect, width: width)

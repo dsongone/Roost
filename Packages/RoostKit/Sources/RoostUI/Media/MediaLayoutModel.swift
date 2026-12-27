@@ -3,7 +3,6 @@ import Foundation
 public import Observation
 public import RoostDomain
 public import RoostIdentity
-import SwiftUI
 
 /// Main-actor projection of `MediaLayoutLockStoring` so timeline rows and cards without wire
 /// dimensions lock to their verified decoded pixel aspect ratio across reloads and scroll passes.

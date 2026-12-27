@@ -16,7 +16,7 @@ extension NormalizationState {
 
   /// Only a fresh focal detail is authoritative about omitted optional reading content.
   func isFreshReadingDetail(_ post: PostIdentity) -> Bool {
-    context.query.timeline == .post && context.query.owner == post.postID
+    isFreshDetailSource && context.query.timeline == .post && context.query.owner == post.postID
       && context.direction == .refresh
   }
 

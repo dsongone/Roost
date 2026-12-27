@@ -30,12 +30,14 @@ struct ReadingAssemblyOptions {
   /// Shared DurableAccountReceipts barrier owned by ApplicationModel so live journals and
   /// AccountService coordinate removal gating, draining, and deletion across all durable ledgers.
   var sharedDurableReceipts: DurableAccountReceipts? = nil
+  /// Optional isolated cloud translation API key store (used in test namespaces so unit-test
+  /// runs never read or mutate the production Keychain service).
+  var sharedTranslationKeyStore: (any TranslationAPIKeyStoring)? = nil
 }
 
 enum ReadingAssemblyEvent { case publishing, mediaSaving }
 
 @MainActor final class ReadingAccountScope {
-  let environmentID = UUID()
   var accounts: [AccountID: AccountRef] = [:]
   var revision: UInt64 = 0
   var completedRevision: UInt64? = nil
@@ -45,7 +47,6 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
   var swept = false
   /// Accounts the last complete maintenance pass ran for; nil until one finishes.
   var maintainedAccounts: [AccountID: AccountRef]? = nil
-  var maintenancePasses: UInt64 = 0
   var importingShares = false
   var inFlightSync: Task<Void, Never>? = nil
   var pendingSnapshot: SessionSnapshot? = nil
@@ -79,13 +80,13 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
   let durableReceipts: DurableAccountReceipts
   private let removerTokens: [UUID]
   var serviceDepartureObserverToken: UUID?
+  var sharedTranslatorRemovalToken: UUID?
   let drafts: DraftResources
   let shares: SharedDraftImporter?
   let maintenance: CacheMaintenance
   let requestAssembly: ReadingAssemblyRequests
   let challenges: ChallengeCenter
   let pollVoteJournal: PollVoteJournal
-  let chatOutboxJournal: ChatOutboxJournal
   let chatPINStore: ChatPINStore
   let usesIndependentChatPINStore: Bool
   let chatCoordinator: ChatCoordinator
@@ -187,7 +188,6 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
     let pollVoteJournal = PollVoteJournal(root: dataRoot, fence: durableReceipts)
     self.pollVoteJournal = pollVoteJournal
     let outboxJournal = ChatOutboxJournal(root: dataRoot, fence: durableReceipts)
-    chatOutboxJournal = outboxJournal
     let listCreationJournal = ListCreationJournal(root: dataRoot, fence: durableReceipts)
     let listDeletionJournal = ListDeletionJournal(root: dataRoot, fence: durableReceipts)
     let mutedKeywordJournal = MutedKeywordJournal(root: dataRoot, fence: durableReceipts)
@@ -263,7 +263,8 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
     self.backendContext = backendContext
     let coreAdapters = backend.makeCoreAdapters(context: backendContext)
     let translationKeyStore: any TranslationAPIKeyStoring =
-      coreAdapters.translationKeyStore ?? TranslationAPIKeyStore()
+      coreAdapters.translationKeyStore ?? options.sharedTranslationKeyStore
+      ?? TranslationAPIKeyStore()
     self.translationKeyStore = translationKeyStore
     let cloudTransport: any HTTPTransport =
       coreAdapters.cloudTranslationTransport ?? DeferredHTTPTransport { try URLSessionTransport() }
@@ -295,6 +296,9 @@ enum ReadingAssemblyEvent { case publishing, mediaSaving }
     let service = self.service
     if let departureToken = serviceDepartureObserverToken {
       Task { @MainActor in service.removeMainAccountDepartureObserver(departureToken) }
+    }
+    if let translatorToken = sharedTranslatorRemovalToken {
+      Task { @MainActor in service.removeAccountRemovalCleanup(translatorToken) }
     }
   }
 }

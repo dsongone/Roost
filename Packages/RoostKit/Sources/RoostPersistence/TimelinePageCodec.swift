@@ -80,7 +80,8 @@ extension TimelineFileCache {
   }
 
   static func decodePageBody(
-    _ path: URL, expectedBytes: Int, query: QueryIdentity?, maximumEntryBytes: Int
+    _ path: URL, expectedBytes: Int, expectedDigest: String, query: QueryIdentity?,
+    maximumEntryBytes: Int
   ) throws -> PageBodyRead {
     try Task.checkCancellation()
     let data: Data
@@ -99,6 +100,15 @@ extension TimelineFileCache {
     guard data.count <= maximumEntryBytes else { return .miss(.oversized) }
     guard data.count == expectedBytes else { return .miss(.corrupt) }
     let decoder = JSONDecoder()
+    guard data.sha256Hex == expectedDigest else {
+      try Task.checkCancellation()
+      if let header = try? decoder.decode(Header.self, from: data),
+        header.formatVersion != formatVersion
+      {
+        return .miss(.incompatible)
+      }
+      return .miss(.corrupt)
+    }
     guard let body = try? decoder.decode(PageBody.self, from: data) else {
       try Task.checkCancellation()
       if let header = try? decoder.decode(Header.self, from: data),
@@ -116,11 +126,12 @@ extension TimelineFileCache {
   }
 
   @concurrent static func decodeLargePageBody(
-    _ path: URL, expectedBytes: Int, query: QueryIdentity, maximumEntryBytes: Int,
-    afterDecode: (@Sendable () async -> Void)? = nil
+    _ path: URL, expectedBytes: Int, expectedDigest: String, query: QueryIdentity,
+    maximumEntryBytes: Int, afterDecode: (@Sendable () async -> Void)? = nil
   ) async throws -> PageBodyRead {
     let decoded = try decodePageBody(
-      path, expectedBytes: expectedBytes, query: query, maximumEntryBytes: maximumEntryBytes)
+      path, expectedBytes: expectedBytes, expectedDigest: expectedDigest, query: query,
+      maximumEntryBytes: maximumEntryBytes)
     if let afterDecode {
       await afterDecode()
       try Task.checkCancellation()
@@ -177,8 +188,8 @@ extension TimelineFileCache {
         row.formatVersion == formatVersion, row.byteCount <= policy.maximumEntryBytes
       {
         switch try decodePageBody(
-          bodyURL, expectedBytes: row.byteCount, query: archive.query,
-          maximumEntryBytes: policy.maximumEntryBytes)
+          bodyURL, expectedBytes: row.byteCount, expectedDigest: row.bodyDigest,
+          query: archive.query, maximumEntryBytes: policy.maximumEntryBytes)
         {
         case .decoded(let oldBody, _):
           let restored = oldBody.archive.replacingViewport(decodeViewport(row.viewportPayload))

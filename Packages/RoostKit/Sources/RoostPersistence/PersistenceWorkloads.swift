@@ -1,4 +1,5 @@
 import Foundation
+import RoostDomain
 import RoostIdentity
 
 /// Dedicated SQLite-backed actor for seen exposures and reading history (`roost-reading.sqlite`),
@@ -29,17 +30,19 @@ actor ReadingPersistenceActor {
   var removedHistoryAccounts: Set<AccountID> = []
   var historyPolicies: [AccountID: HistoryPolicy] = [:]
   var historyCounts: [AccountID: Int] = [:]
+  var installEpoch: UInt64 = 0
+  var installedAtEpoch: [AccountID: (epoch: UInt64, generation: UInt64)] = [:]
 
   init(database: RoostReadingDatabase, persistence: PersistenceActor?) {
     self.db = database
     self.persistence = persistence
   }
 
-  func registeredActiveAccounts() async -> (
+  func registeredActiveAccounts() async throws -> (
     accounts: Set<AccountID>, generations: [AccountID: UInt64]
   ) {
-    guard let persistence else { return ([], [:]) }
-    return (try? await persistence.activeAccountSnapshot()) ?? ([], [:])
+    guard let persistence else { throw ReadingHistoryError.superseded }
+    return try await persistence.activeAccountSnapshot()
   }
 
   func configure(retired: [AccountID: UInt64]) {
@@ -54,11 +57,14 @@ actor ReadingPersistenceActor {
   func prepareRemoval(_ account: AccountID, generation: UInt64) {
     seenCapacity.removeValue(forKey: account)
     removedHistoryAccounts.insert(account)
+    installedAtEpoch.removeValue(forKey: account)
     retiredGenerations[account] = max(generation, seenGenerations[account] ?? 0)
     resetHistoryCaches()
   }
 
   func noteAccountInstalled(_ account: AccountID, generation: UInt64) {
+    installEpoch &+= 1
+    installedAtEpoch[account] = (epoch: installEpoch, generation: generation)
     removedHistoryAccounts.remove(account)
     retiredGenerations.removeValue(forKey: account)
     seenGenerations[account] = max(generation, seenGenerations[account] ?? 0)

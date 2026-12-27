@@ -23,8 +23,6 @@ struct ProfileHeaderView: View {
   @State private var editing = false
   @State private var showingAbout = false
   @State private var confirmingAction: UserAction?
-  private var confirmation: ActionConfirmation? { readingServices.actionConfirmation }
-  private var preferences: PreferencesModel? { readingServices.preferences }
   private var chatModel: ChatModel? { readingServices.chatModel }
   private var follows: FollowModel? { socialActions.follows }
   private var actions: UserActionModel? { socialActions.userActions }

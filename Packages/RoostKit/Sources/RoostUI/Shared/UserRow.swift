@@ -276,11 +276,19 @@ struct UserFollowButton: View {
       .disabled(pending || blockChanging)
       .alert(unfollowTitle, isPresented: $confirmingUnfollow) {
         Button("Unfollow", role: .destructive) {
+          guard follows.setFollowing(false, for: user, owner: owner, blocked: blockChanging) else {
+            return
+          }
           ReadingHaptic.press.play(preferences)
-          follows.toggle(user, owner: owner)
         }
       }
       .onChange(of: target) { confirmingUnfollow = false }
+      .onChange(of: following) { _, isFollowing in
+        if !isFollowing { confirmingUnfollow = false }
+      }
+      .onChange(of: pending || blockChanging) { _, disabled in
+        if disabled { confirmingUnfollow = false }
+      }
     }
   }
 }

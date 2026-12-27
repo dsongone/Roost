@@ -16,9 +16,6 @@ import RoostIdentity
     access = nil
     watched = nil
   }
-  func watch(post: PostIdentity, owner: AccountRef, validator: MediaAccessValidator) async {
-    await watch(appearance: PostAppearance(post: post), owner: owner, validator: validator)
-  }
   func watch(appearance: PostAppearance, owner: AccountRef, validator: MediaAccessValidator) async {
     // Watching the same post again (after the system player's full screen uncovers the
     // gallery) keeps the last answer until the new one arrives, instead of briefly closing.

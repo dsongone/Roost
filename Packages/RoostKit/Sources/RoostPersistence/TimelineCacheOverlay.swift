@@ -75,12 +75,6 @@ struct TimelineCacheOverlay: Codable, Sendable {
     case removedReposts, deletedLists, listUpdates, relationships, ownProfile, management
   }
 
-  var hasConfirmedFacts: Bool {
-    revision > 0 || !interactions.isEmpty || !removals.isEmpty || !deletedPosts.isEmpty
-      || !removedReposts.isEmpty || !deletedLists.isEmpty || !listUpdates.isEmpty
-      || !relationships.isEmpty || ownProfile != nil || !management.isEmpty
-  }
-
   init(account: AccountID) {
     self.account = account
     formatVersion = Self.currentFormat
@@ -88,14 +82,6 @@ struct TimelineCacheOverlay: Codable, Sendable {
 
   static func compact(_ projection: PostProjection) -> PostProjection {
     CompactPostProjection(compacting: projection).projection
-  }
-
-  /// Keeps the memory-only observations of `other` when this overlay was reloaded from disk.
-  mutating func carryObservations(from other: TimelineCacheOverlay) {
-    guard observedPosts.isEmpty, other.account == account else { return }
-    observedPosts = other.observedPosts
-    observedOrder = other.observedOrder
-    observedClock = other.observedClock
   }
 
   private mutating func noteObserved(_ projection: CompactPostProjection) {
@@ -299,7 +285,6 @@ enum TimelineCacheOverlayChange: Codable, Sendable {
       overlay.ownProfile = value
     case .relationship(let value):
       if var old = overlay.relationships[value.user] {
-        if let before = old.fetchedAt, let after = value.fetchedAt, before > after { return }
         old.fields.merge(value.fields) { _, new in new }
         old.fetchedAt = value.fetchedAt
         old.revision = value.revision

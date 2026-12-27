@@ -230,7 +230,6 @@ private struct ChatConversationRow: View {
   }
 }
 
-/// How a conversation's bubbles are drawn.
 private nonisolated enum ChatBubbleMetrics {
   /// A bubble never takes more than this share of the column, so the two sides stay apart.
   static let maximumWidthFraction: CGFloat = 0.75
@@ -300,7 +299,6 @@ struct ChatConversationView: View {
   @State private var rememberPIN = true
   @State private var sent = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @FocusState private var composing: Bool
 
   private var conversation: ChatConversation? {
     model.conversations.first { $0.id == conversationID }
@@ -572,7 +570,6 @@ struct ChatConversationView: View {
       HStack(alignment: .bottom, spacing: ReadingStyle.columnSpacing) {
         TextField("Message", text: $draftText, axis: .vertical)
           .lineLimit(1...4)
-          .focused($composing)
           .padding(.horizontal, ChatBubbleMetrics.horizontalPadding)
           .padding(.vertical, ChatBubbleMetrics.verticalPadding)
           .frame(minHeight: ReadingStyle.minimumTap)

@@ -16,23 +16,6 @@ nonisolated struct TimelineRowImageContext: Equatable, Sendable {
   let isAccessibilitySize: Bool
   let sensitiveSettings: SensitiveMediaSettings?
 
-  init(
-    containerWidth: CGFloat,
-    scale: CGFloat,
-    density: ReadingDensity,
-    imageQuality: ImageQualityPreference,
-    environment: MediaEnvironment,
-    isAccessibilitySize: Bool,
-    sensitiveSettings: SensitiveMediaSettings? = nil
-  ) {
-    self.containerWidth = containerWidth
-    self.scale = scale
-    self.density = density
-    self.imageQuality = imageQuality
-    self.environment = environment
-    self.isAccessibilitySize = isAccessibilitySize
-    self.sensitiveSettings = sensitiveSettings
-  }
 }
 
 /// Request identity used to match prefetch requests against displayed row requests and to share
@@ -526,10 +509,6 @@ enum TimelineImageRequestPlanner {
   deinit {
     for task in activeTasks.values { task.cancel() }
   }
-
-  var prefetchedItemIDs: Set<TimelineListItemID> { Set(itemKeys.keys) }
-  var activeTaskCount: Int { activeTasks.count }
-  var trackedResourceKeys: Set<TimelineImagePrefetchKey> { Set(keyHolders.keys) }
 
   func prefetch(
     items: [(itemID: TimelineListItemID, requests: [ImageRequest])],

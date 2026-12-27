@@ -22,6 +22,8 @@ public final class ReplyPermissionsModel {
   /// The failure category per post; a refusal keeps its code and an unknown result is not a
   /// success or a plain failure.
   private(set) var failures: [PostIdentity: PostManagementFailure] = [:]
+  /// Posts whose last write had an unknown outcome; only a post-write successful refresh clears it.
+  private(set) var unconfirmedWrites: Set<PostIdentity> = []
   public var failed: Set<PostIdentity> { Set(failures.keys) }
   private(set) var cacheFailed: Set<PostIdentity> = []
   public init(
@@ -35,6 +37,10 @@ public final class ReplyPermissionsModel {
   }
   public var available: Bool { manager != nil }
 
+  func isWriteBlocked(for post: PostIdentity) -> Bool {
+    unconfirmedWrites.contains(post) || failures[post] == .unknown
+  }
+
   package func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
@@ -43,6 +49,7 @@ public final class ReplyPermissionsModel {
     pending = []
     saving = []
     failures = [:]
+    unconfirmedWrites = []
     cacheFailed = []
   }
 
@@ -59,6 +66,7 @@ public final class ReplyPermissionsModel {
       guard result.target == target else { throw PostManagementError.unconfirmed }
       values[target.post] = result
       failures.removeValue(forKey: target.post)
+      unconfirmedWrites.remove(target.post)
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return }
       failures[target.post] = Self.failure(error)
@@ -68,7 +76,7 @@ public final class ReplyPermissionsModel {
 
   func change(_ desired: ReplyPermission, target: PostManagementTarget) async -> Bool {
     guard let manager, !isInvalidated, owner == target.owner, !pending.contains(target.post),
-      failures[target.post] != .unknown, let before = values[target.post],
+      !isWriteBlocked(for: target.post), let before = values[target.post],
       before.target == target, before.canChange,
       before.control != .unavailable
     else { return false }
@@ -84,6 +92,7 @@ public final class ReplyPermissionsModel {
       }
       values[target.post] = result
       failures.removeValue(forKey: target.post)
+      unconfirmedWrites.remove(target.post)
       var saved = true
       do {
         try await reader?.invalidatePostManagement(
@@ -97,7 +106,11 @@ public final class ReplyPermissionsModel {
       return true
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return false }
-      failures[target.post] = Self.failure(error)
+      let failure = Self.failure(error)
+      failures[target.post] = failure
+      if failure == .unknown {
+        unconfirmedWrites.insert(target.post)
+      }
       pending.remove(target.post)
       return false
     }

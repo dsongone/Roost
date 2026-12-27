@@ -72,6 +72,10 @@ TIME_FIELD = re.compile(r'(?:createdat|updatedat|modifiedat|firstpublishedat|pub
                         r'(?:ms|millis|milliseconds|secs|seconds)?')
 # A GraphQL error's path names schema fields (snake_case) and list indices, never content.
 ERROR_FIELD = re.compile(r'[a-z][a-z0-9_]{0,59}')
+SYNTHETIC_ID = re.compile(r'synthetic-[0-9a-f]{24}')
+NUMERIC_ID_KEY = re.compile(r'[0-9]+')
+SAFE_SCHEMA_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,119}')
+EMBEDDED_NUMERIC_ID = re.compile(r'[0-9]{5,}')
 
 
 def normalized(key):
@@ -81,6 +85,28 @@ def normalized(key):
 def sensitive(key):
     key = normalized(key)
     return key in SECRET_KEYS | PRIVATE_PROFILE_KEYS or key.endswith(('token', 'secret', 'password', 'privatekey'))
+
+
+def pseudonym(value, salt):
+    return 'synthetic-' + hmac.new(salt, str(value).encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def is_safe_schema_key(key):
+    if not isinstance(key, str) or EMBEDDED_NUMERIC_ID.search(key):
+        return False
+    if SAFE_SCHEMA_KEY.fullmatch(key):
+        return True
+    return sensitive(key) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', key) is not None
+
+
+def redact_object_key(key, salt):
+    if NUMERIC_ID_KEY.fullmatch(key):
+        return pseudonym(key, salt), ''
+    if is_safe_schema_key(key):
+        return key, key
+    if SYNTHETIC_ID.fullmatch(key):
+        return key, ''
+    raise ValueError('Ambiguous object key cannot be safely redacted; no values printed')
 
 
 def time_scale(key, number):
@@ -131,8 +157,15 @@ def redact_fields(value, salt, key):
         tag_item = value.get('__typename') == 'TagPinnedTimeline'
         cursor_item = any(value.get(field) == 'TimelineTimelineCursor'
                           for field in ['__typename', 'entryType', 'type'])
-        return {k: redact_fields(v, salt, 'id' if ((catalog_item or cursor_item) and k == 'value') or (tag_item and k == 'tag') else k)
-                for k, v in value.items()}
+        result = {}
+        for k, v in value.items():
+            out_key, child_key = redact_object_key(k, salt)
+            if out_key in result:
+                raise ValueError('Object key redaction collision; no values printed')
+            if ((catalog_item or cursor_item) and child_key == 'value') or (tag_item and child_key == 'tag'):
+                child_key = 'id'
+            result[out_key] = redact_fields(v, salt, child_key)
+        return result
     if isinstance(value, list):
         if normalized(key) == 'errors':
             return [redact_error(v, salt) for v in value]
@@ -140,11 +173,11 @@ def redact_fields(value, salt, key):
     # Card identity is carried both by creation.card_uri and a poll's legacy.url. Keep
     # its protocol prefix, never its remote value, with the same pseudonym in both places.
     if normalized(key) in {'carduri', 'url'} and isinstance(value, str) and value.startswith('card://'):
-        return 'card://synthetic-' + hmac.new(salt, value.encode(), hashlib.sha256).hexdigest()[:24]
+        return 'card://' + pseudonym(value, salt)
     if normalized(key) in {'nextcursorstr', 'previouscursorstr'} and value == '0':
         return '0'  # Observed REST termination marker, never a remote identity.
     if normalized(key) in IDENTITY_KEYS and value is not None:
-        return 'synthetic-' + hmac.new(salt, str(value).encode(), hashlib.sha256).hexdigest()[:24]
+        return pseudonym(value, salt)
     if isinstance(value, str):
         if value in ENUM_VALUES.get(normalized(key), set()):
             return value
@@ -161,7 +194,14 @@ def error_field(value):
 def redact_error(error, salt):
     if not isinstance(error, dict):
         return redact_fields(error, salt, 'errors')
-    result = {k: redact_fields(v, salt, k) for k, v in error.items() if k != 'path'}
+    result = {}
+    for k, v in error.items():
+        if k == 'path':
+            continue
+        out_key, child_key = redact_object_key(k, salt)
+        if out_key in result:
+            raise ValueError('Object key redaction collision; no values printed')
+        result[out_key] = redact_fields(v, salt, child_key)
     if isinstance(error.get('path'), list):
         result['path'] = [p if error_field(p) else REDACTED for p in error['path']]
     elif 'path' in error:
@@ -183,7 +223,18 @@ def violations(value, synthetic=False, key=''):
             return []
         return ['unredacted_timestamp']
     if isinstance(value, dict):
-        return [issue for k, v in value.items() for issue in violations(v, synthetic, k)]
+        issues = []
+        for k, v in value.items():
+            is_numeric_key = NUMERIC_ID_KEY.fullmatch(k) is not None
+            is_synthetic_key = SYNTHETIC_ID.fullmatch(k) is not None
+            if not synthetic:
+                if is_numeric_key:
+                    issues.append('unredacted_identifier_key')
+                elif not (is_safe_schema_key(k) or is_synthetic_key):
+                    issues.append('unredacted_key')
+            child_key = '' if (is_numeric_key or is_synthetic_key) else k
+            issues.extend(violations(v, synthetic, child_key))
+        return issues
     if isinstance(value, list):
         if normalized(key) == 'errors':
             return [issue for v in value for issue in error_violations(v, synthetic)]
@@ -193,7 +244,7 @@ def violations(value, synthetic=False, key=''):
     if not synthetic and isinstance(value, str):
         if normalized(key) in {'nextcursorstr', 'previouscursorstr'} and value == '0':
             return []
-        safe = value == REDACTED or re.fullmatch(r'synthetic-[0-9a-f]{24}', value)
+        safe = value == REDACTED or SYNTHETIC_ID.fullmatch(value) is not None
         safe = safe or (normalized(key) in {'carduri', 'url'} and re.fullmatch(r'card://synthetic-[0-9a-f]{24}', value))
         enum = normalized(key) in ENUM_KEYS and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,119}', value)
         return [] if safe or enum or value in ENUM_VALUES.get(normalized(key), set()) else ['unredacted_string']
@@ -337,8 +388,12 @@ def main():
         if args.input.resolve() == args.output.resolve() or args.output.resolve().is_relative_to(root / 'docs'):
             parser.error('output must be separate from input and outside docs')
         value = json.loads(args.input.read_text())
+        try:
+            redacted = redact(value, secrets.token_bytes(32))
+        except ValueError:
+            parser.error('fixture cannot be safely represented with the requested contract and fields')
         output = {'provenance': 'redacted-capture', 'contractID': args.contract,
-                  'payload': redact(value, secrets.token_bytes(32))}
+                  'payload': redacted}
         if fixture_violations(output):
             parser.error('fixture cannot be safely represented with the requested contract and fields')
         args.output.parent.mkdir(parents=True, exist_ok=True)

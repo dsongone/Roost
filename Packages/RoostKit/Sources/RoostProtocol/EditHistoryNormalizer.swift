@@ -34,7 +34,6 @@ public enum EditHistoryNormalizer {
         let entryID = entry.at(["entryId"])?.stringValue, !entryID.isEmpty,
         entryIDs.insert(entryID).inserted,
         var content = entry.at(["content"])?.objectValue,
-        content["__typename"]?.stringValue == "TimelineTimelineModule",
         let items = content["items"]?.arrayValue, !items.isEmpty,
         items.count <= 128, items.count + posts.count <= 128
       else { throw NormalizationError.malformedInstructions }
@@ -114,7 +113,12 @@ public enum EditHistoryNormalizer {
     var entities = normalized.entities
     for index in entities.postViewers.indices
     where historical.contains(entities.postViewers[index].post) {
-      entities.postViewers[index].visibility = .value(.historicalVersion)
+      switch entities.postViewers[index].visibility {
+      case .value(.limited), .value(.unavailable):
+        break
+      case .missing, .null, .value(.visible), .value(.historicalVersion):
+        entities.postViewers[index].visibility = .value(.historicalVersion)
+      }
     }
     return NormalizedBatch(entities: entities, patch: normalized.patch, issues: normalized.issues)
   }

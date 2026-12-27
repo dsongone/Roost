@@ -16,10 +16,6 @@ nonisolated struct ComposerImageImportBudget: Sendable, Equatable {
     incomingCount > 0 && incomingCount <= remainingSlots
   }
 
-  func preferredImageTypeIdentifier(among identifiers: [String]) -> String? {
-    Self.preferredImageTypeIdentifier(among: identifiers)
-  }
-
   /// Picks the most portable raster image UTI advertised by a paste or drop provider.
   static func preferredImageTypeIdentifier(among identifiers: [String]) -> String? {
     let preferredOrder: [UTType] = [.png, .jpeg, .heic, .heif, .gif, .webP]

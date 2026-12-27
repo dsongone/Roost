@@ -23,6 +23,8 @@ public final class PinningModel {
   private var receipt: TimelineReadReceipt?
   private(set) var requestedAt: ContinuousClock.Instant?
   private(set) var readFailure: TimelineFailure?
+  /// Confirmed pins whose display titles await a fresh pinned-directory read.
+  private(set) var untitledTargets: [PinnedTimelineTarget] = []
   private var operation = UUID()
 
   public init(changer: (any PinnedTimelinesChanging)?, owner: AccountRef? = nil) {
@@ -40,6 +42,7 @@ public final class PinningModel {
     receipt = nil
     requestedAt = nil
     readFailure = nil
+    untitledTargets = []
     busy = false
     confirmation = nil
     failed = false
@@ -56,6 +59,7 @@ public final class PinningModel {
       readFailure = failure
     } else if let receipt, let requestedAt, receipt.startedAt >= requestedAt {
       readFailure = nil
+      untitledTargets = []
     }
   }
 
@@ -81,11 +85,18 @@ public final class PinningModel {
   }
 
   var complete: Bool {
-    guard receipt?.issues.isEmpty == true, targets.count == items.count else { return false }
+    guard untitledTargets.isEmpty, receipt?.issues.isEmpty == true, targets.count == items.count
+    else { return false }
     return Set(targets).count == targets.count
   }
 
-  var targets: [PinnedTimelineTarget] { items.compactMap { Self.target($0.route) } }
+  var targets: [PinnedTimelineTarget] {
+    var result = items.compactMap { Self.target($0.route) }
+    for target in untitledTargets where !result.contains(target) {
+      result.append(target)
+    }
+    return result
+  }
 
   static func target(_ route: AppRoute) -> PinnedTimelineTarget? {
     switch route {
@@ -140,10 +151,21 @@ public final class PinningModel {
       change = { try await $0.pin(target, owner: owner) }
     }
     if await perform(owner: owner, reportFailure: true, change) {
-      if let title {
-        items.append(
-          PinnedTimelineItem(
-            id: "pinned-" + String(describing: target), title: title, route: Self.route(target)))
+      if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        untitledTargets.removeAll { $0 == target }
+        if !items.contains(where: { Self.target($0.route) == target }) {
+          items.append(
+            PinnedTimelineItem(
+              id: "pinned-" + String(describing: target), title: title, route: Self.route(target)))
+        }
+      } else {
+        // Without a title we cannot append a full display item, so record the confirmed target
+        // and invalidate completeness until a fresh remote read supplies the updated full set.
+        if !targets.contains(target) {
+          untitledTargets.append(target)
+        }
+        receipt = nil
+        requestFresh()
       }
       confirmation = (target, true)
     }
@@ -167,6 +189,7 @@ public final class PinningModel {
   func removeLocally(_ target: PinnedTimelineTarget) {
     guard !isInvalidated else { return }
     items.removeAll { Self.target($0.route) == target }
+    untitledTargets.removeAll { $0 == target }
   }
 
   static func route(_ target: PinnedTimelineTarget) -> AppRoute {

@@ -116,7 +116,7 @@ extension TimelineFileCache {
       try rejectSymlink(bodyURL.deletingLastPathComponent())
       try rejectSymlink(bodyURL)
       switch try Self.decodePageBody(
-        bodyURL, expectedBytes: row.byteCount, query: nil,
+        bodyURL, expectedBytes: row.byteCount, expectedDigest: row.bodyDigest, query: nil,
         maximumEntryBytes: policy.maximumEntryBytes)
       {
       case .decoded(let body, _):
@@ -124,8 +124,13 @@ extension TimelineFileCache {
         let positioned = body.archive.replacingViewport(Self.decodeViewport(row.viewportPayload))
         return try confirmedFacts.apply(
           positioned, account: account, pageRevision: row.overlayRevision)
-      case .miss:
+      case .miss(let reason):
         removeCorruptRowIfMatching(db: db, row: row)
+        if reason == .corrupt {
+          gcOldBodyIfUnreferenced(
+            db: db, accountKey: accountKey, accountDigest: accountDigest,
+            oldBodyDigest: row.bodyDigest)
+        }
       case .unreadable:
         continue
       }

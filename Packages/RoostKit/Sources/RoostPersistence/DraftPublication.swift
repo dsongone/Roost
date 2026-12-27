@@ -198,7 +198,6 @@ extension PersistenceActor {
       }
       if let verification = receipt.communityVerification {
         guard body.target.communityDestination != nil,
-          receipt.mediaVerification == nil, body.threadID == nil,
           body.attachments.isEmpty
             || (photoVideo && body.attachments.allSatisfy({ $0.upload != nil })),
           verification != .confirmed || receipt.post != nil,
@@ -254,7 +253,6 @@ extension PersistenceActor {
   func commitPublication() throws {
     do {
       try Task.checkCancellation()
-      try checkPublicationCommitBoundary()
       try modelContext.saveRecordingFailure()
     } catch {
       modelContext.rollback()
@@ -367,8 +365,7 @@ extension PersistenceActor {
       guard let threadRun, threadRun.groupID == group, draft.threadID == group else {
         throw ThreadDraftError.linkedItem
       }
-      try validateThreadItem(draft.id, grant: threadRun, owner: owner)
-      let current = try readThread(group, owner: owner)
+      let current = try validateThreadItem(draft.id, grant: threadRun, owner: owner)
       guard body.target == (current.confirmed.last.map { .reply($0.post) } ?? .newPost) else {
         throw DraftError.changed
       }

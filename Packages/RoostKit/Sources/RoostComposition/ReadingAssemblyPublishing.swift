@@ -8,7 +8,6 @@ import RoostMedia
 import RoostNetworking
 import RoostPersistence
 import RoostPlatform
-import RoostShare
 import RoostUI
 
 extension ReadingAssemblyCore {

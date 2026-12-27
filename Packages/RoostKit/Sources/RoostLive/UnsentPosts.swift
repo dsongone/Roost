@@ -50,7 +50,6 @@ public struct LiveUnsentPosts: UnsentPostServing {
   ) async throws -> String? {
     try Self.validate(operation, content: content, expected: expected, now: now())
     for target in expected {
-      guard target.kind == operation.kind else { throw UnsentError.changed }
       if target.kind == .scheduled {
         guard target.state == .scheduled, let date = target.executeAt, date > now() else {
           throw UnsentError.unavailable

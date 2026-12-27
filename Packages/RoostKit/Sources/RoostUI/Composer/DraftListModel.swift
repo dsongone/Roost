@@ -1,17 +1,8 @@
 public import Foundation
 public import Observation
 public import RoostApplication
-import RoostDiagnostics
 public import RoostDomain
 public import RoostIdentity
-import RoostMedia
-import RoostText
-
-/// Edits one draft. Saving carries the revision the editor started from, so a newer save made
-/// elsewhere is reported as a conflict and the text on screen is kept. Attachments are copied
-/// into the account's attachment directory before they join the draft. Posting saves the draft
-/// first and sends it through the account's publish coordinator; only a post X confirmed removes
-/// the draft. HEIF/HEIC photos are prepared as JPEG; unsupported attachments stay drafts.
 
 public struct DraftActivity: Identifiable {
   public var id: UUID { draft.id }

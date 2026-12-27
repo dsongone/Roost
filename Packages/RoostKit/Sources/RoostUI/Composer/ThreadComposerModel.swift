@@ -5,32 +5,41 @@ public import RoostDomain
 public import RoostIdentity
 import RoostText
 
+public nonisolated struct ThreadUncertainAcknowledgement: Sendable, Equatable {
+  public let owner: AccountRef
+  public let groupID: UUID
+  public let groupRevision: UUID
+  public let nextItemID: UUID
+  public let nextItemRevision: UUID?
+  public let attempt: UUID
+}
+
 @MainActor @Observable
 public final class ThreadComposerModel {
   var sendDelay: SendDelayController
   public let owner: AccountRef
-  public private(set) var group: ThreadDraft {
+  public internal(set) var group: ThreadDraft {
     didSet {
       guard group != oldValue else { return }
       syncItemSlots(previousItems: oldValue.items)
       refreshDerivedState()
     }
   }
-  public private(set) var publication: ThreadPublishSnapshot? {
+  public internal(set) var publication: ThreadPublishSnapshot? {
     didSet {
       guard publication != oldValue else { return }
       refreshDerivedState()
     }
   }
-  public private(set) var busy = false {
+  public internal(set) var busy = false {
     didSet {
       guard busy != oldValue else { return }
       refreshDerivedState()
     }
   }
-  public private(set) var failed = false
-  public private(set) var conflict = false
-  public private(set) var deleted = false {
+  public internal(set) var failed = false
+  public internal(set) var conflict = false
+  public internal(set) var deleted = false {
     didSet {
       guard deleted != oldValue else { return }
       refreshDerivedState()
@@ -39,6 +48,10 @@ public final class ThreadComposerModel {
   /// Observed as a whole; part views read one item via `text(for:)` and `remaining(for:)` so
   /// typing in one part never invalidates sibling parts or the enclosing editor.
   @ObservationIgnored private var storedTextEdits: [UUID: String] = [:]
+  @ObservationIgnored private var storedEditBases: [UUID: PartEditBase] = [:]
+  @ObservationIgnored private var externalEditConflict = false
+  @ObservationIgnored private var deferredExternalSnapshot: ThreadPublishSnapshot?
+  @ObservationIgnored var addingPartInFlight = false
   public private(set) var textEdits: [UUID: String] {
     get {
       access(keyPath: \.textEdits)
@@ -55,7 +68,7 @@ public final class ThreadComposerModel {
   public private(set) var hasUnsavedText = false
   /// True while this thread came from continuing an unsaved post and has not been explicitly
   /// saved or started yet; closing asks whether to save or discard the whole thread.
-  public private(set) var hasUnsavedContinuation = false {
+  public internal(set) var hasUnsavedContinuation = false {
     didSet {
       guard hasUnsavedContinuation != oldValue else { return }
       refreshDerivedState()
@@ -68,7 +81,6 @@ public final class ThreadComposerModel {
   /// The first unsent part with nothing in it, which keeps the thread from publishing.
   public private(set) var emptyPart: Int? = nil
   public private(set) var canPublish = false
-  static let asyncLengthUTF8Threshold = ComposerTextCounting.synchronousByteLimit
   @ObservationIgnored private let textSlots = KeyedObservation<UUID, String>()
   @ObservationIgnored private let remainingSlots = KeyedObservation<UUID, Int>()
   @ObservationIgnored private var itemStates: [UUID: PartLengthState] = [:]
@@ -102,6 +114,30 @@ public final class ThreadComposerModel {
     var submitted: Int?
   }
 
+  private struct PartEditBase: Equatable {
+    let text: String
+    let attachments: [DraftAttachment]
+    let options: DraftPostOptions
+    let videoSource: DraftVideoSource?
+    let target: DraftTarget
+
+    init(_ item: Draft) {
+      text = item.text
+      attachments = item.attachments
+      options = item.options
+      videoSource = item.videoSource
+      target = item.target
+    }
+
+    func matches(_ item: Draft) -> Bool {
+      text == item.text
+        && attachments == item.attachments
+        && options == item.options
+        && videoSource == item.videoSource
+        && target == item.target
+    }
+  }
+
   private static func isBlankText(_ text: String) -> Bool {
     if let first = text.utf8.first, first > 0x20, first < 0x7F { return false }
     return !text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
@@ -130,34 +166,66 @@ public final class ThreadComposerModel {
     set { setText(newValue, for: id) }
   }
 
+  private var canEditText: Bool {
+    guard !isRunning, group.revision != nil, !deleted else { return false }
+    guard !busy || addingPartInFlight else { return false }
+    switch publication?.phase {
+    case .uncertain?, .needsVerification?: return false
+    default: return true
+    }
+  }
+
   public func setText(_ value: String, for id: UUID) {
-    guard canEdit, let index = group.items.firstIndex(where: { $0.id == id }),
+    guard canEditText, let index = group.items.firstIndex(where: { $0.id == id }),
       index >= group.confirmed.count
     else { return }
+    let item = group.items[index]
     let previous = currentText(for: id)
-    if value == group.items[index].text {
+    if value == item.text {
       if storedTextEdits[id] != nil {
-        withMutation(keyPath: \.textEdits) { _ = storedTextEdits.removeValue(forKey: id) }
+        withMutation(keyPath: \.textEdits) {
+          _ = storedTextEdits.removeValue(forKey: id)
+          _ = storedEditBases.removeValue(forKey: id)
+        }
       }
     } else if storedTextEdits[id] != value {
+      if storedEditBases[id] == nil {
+        storedEditBases[id] = PartEditBase(item)
+      }
       withMutation(keyPath: \.textEdits) { storedTextEdits[id] = value }
     }
     if value != previous {
       textSlots.publish(id, value)
-      updateLength(
-        for: id, text: value, videoSource: group.items[index].videoSource, prioritize: true)
+      updateLength(for: id, text: value, videoSource: item.videoSource, prioritize: true)
       refreshDerivedState()
     }
   }
   /// Drops typed text that was not saved; saved parts and attachments stay.
   public func discardTextChanges() {
-    guard !storedTextEdits.isEmpty else { return }
+    guard !storedTextEdits.isEmpty || externalEditConflict else { return }
     let old = storedTextEdits
-    withMutation(keyPath: \.textEdits) { storedTextEdits.removeAll() }
-    publishChangedEdits(from: old, to: storedTextEdits)
-    refreshDerivedState()
+    withMutation(keyPath: \.textEdits) {
+      storedTextEdits.removeAll()
+      storedEditBases.removeAll()
+    }
+    externalEditConflict = false
+    let deferred = deferredExternalSnapshot
+    deferredExternalSnapshot = nil
+    if let deferred {
+      apply(deferred, allowOverwriteConflict: true)
+      failed = false
+      conflict = false
+    } else {
+      publishChangedEdits(from: old, to: storedTextEdits)
+      refreshDerivedState()
+    }
   }
   public func saveTextChanges() async -> Bool {
+    guard !externalEditConflict else {
+      failed = true
+      conflict = true
+      return false
+    }
     guard !storedTextEdits.isEmpty else { return !failed }
     guard canEdit else { return false }
     do {
@@ -190,6 +258,7 @@ public final class ThreadComposerModel {
     refreshDerivedState()
   }
   private func computeCanPublish() -> Bool {
+    guard !externalEditConflict else { return false }
     guard !group.items.contains(where: { composingParts.contains($0.id) }) else { return false }
     guard publishingAvailable, !busy, !isRunning, !group.isComplete, group.revision != nil
     else { return false }
@@ -259,11 +328,22 @@ public final class ThreadComposerModel {
     }
   }
 
-  private func cancelLengthWork() {
+  func cancelLengthWork() {
     lengthTask?.cancel()
     lengthTask = nil
     pendingLengthIDs.removeAll()
     itemStates.removeAll()
+  }
+
+  func clearPendingEdit(for id: UUID) {
+    guard storedTextEdits[id] != nil else { return }
+    let oldEdits = storedTextEdits
+    withMutation(keyPath: \.textEdits) {
+      _ = storedTextEdits.removeValue(forKey: id)
+      _ = storedEditBases.removeValue(forKey: id)
+    }
+    publishChangedEdits(from: oldEdits, to: storedTextEdits)
+    refreshDerivedState()
   }
 
   private func nextLengthJob() -> (id: UUID, input: PartInput)? {
@@ -295,7 +375,10 @@ public final class ThreadComposerModel {
   private func refreshDerivedState() {
     let nextUnsaved = !storedTextEdits.isEmpty
     if nextUnsaved != hasUnsavedText { hasUnsavedText = nextUnsaved }
-    let nextNeedsCloseConfirmation = !computeIsEmpty() && (nextUnsaved || hasUnsavedContinuation)
+    // Auto-discard applies only when the saved thread itself is blank; emptying a previously
+    // non-empty saved thread to whitespace must still ask before closing.
+    let nextNeedsCloseConfirmation =
+      (!computeIsEmpty() || !savedIsEmpty) && (nextUnsaved || hasUnsavedContinuation)
     if nextNeedsCloseConfirmation != needsCloseConfirmation {
       needsCloseConfirmation = nextNeedsCloseConfirmation
     }
@@ -311,14 +394,19 @@ public final class ThreadComposerModel {
       }
   }
   public func finishEditing() async -> Bool {
-    if group.revision == nil, !isEmpty {
+    if isEmpty {
+      if savedIsEmpty {
+        discardTextChanges()
+        await discardEmptyDraft()
+        return deleted
+      }
+      // Never delete a previously non-empty saved thread automatically when emptied.
+      return false
+    }
+    if group.revision == nil {
       do { _ = try await save(group) } catch { return false }
     } else {
       guard await saveTextChanges() else { return false }
-    }
-    if isEmpty {
-      await discardEmptyDraft()
-      return deleted
     }
     hasUnsavedContinuation = false
     return true
@@ -345,7 +433,8 @@ public final class ThreadComposerModel {
     return true
   }
   public func discardEmptyDraft() async {
-    guard isEmpty, storedTextEdits.isEmpty, !sendDelay.locksEditing, canEdit else { return }
+    guard isEmpty, savedIsEmpty, !sendDelay.locksEditing, canEdit else { return }
+    if !storedTextEdits.isEmpty { discardTextChanges() }
     await deleteLocalDraft()
   }
 
@@ -361,13 +450,14 @@ public final class ThreadComposerModel {
   }
   public let publishingAvailable: Bool
   public let mediaPolicy: PostMediaPolicy
-  @ObservationIgnored private let threads: any ThreadDraftStoring
+  @ObservationIgnored let threads: any ThreadDraftStoring
   @ObservationIgnored private let drafts: any DraftStoring
   @ObservationIgnored let attachments: any AttachmentStoring
-  @ObservationIgnored private let coordinator: ThreadPublishCoordinator
+  @ObservationIgnored let coordinator: ThreadPublishCoordinator
   @ObservationIgnored let mentions: (any MentionSuggesting)?
   @ObservationIgnored private let uploads: PostUploadAvailability
-  @ObservationIgnored private var generation = UUID()
+  @ObservationIgnored var generation = UUID()
+  var lastAddedPartID: UUID?
 
   public convenience init(
     owner: AccountRef, group: ThreadDraft? = nil, threads: any ThreadDraftStoring,
@@ -462,12 +552,17 @@ public final class ThreadComposerModel {
       let saved: ThreadDraft
       if group.revision == nil {
         saved = try await threads.save(group, owner: owner)
+        // Adopt the committed revision immediately so a restore failure or cancellation never
+        // leaves revision == nil (and discard never deletes files with dangling DB rows).
+        if group.id == saved.id, group.owner == saved.owner {
+          group = saved
+        }
       } else {
         saved = try await threads.read(group.id, owner: owner)
       }
       let state = try await coordinator.restore(saved, owner: owner)
       guard generation == ticket, !Task.isCancelled else { return }
-      apply(state)
+      apply(state, allowOverwriteConflict: true)
       failed = false
       conflict = false
     } catch {
@@ -475,8 +570,50 @@ public final class ThreadComposerModel {
       failed = true
     }
   }
-  private func apply(_ value: ThreadPublishSnapshot) {
+
+  private func hasEditConflict(against incoming: ThreadDraft) -> Bool {
+    guard !storedTextEdits.isEmpty else { return false }
+    for id in storedTextEdits.keys {
+      guard let index = incoming.items.firstIndex(where: { $0.id == id }),
+        index >= incoming.confirmed.count
+      else {
+        return true
+      }
+      let incomingItem = incoming.items[index]
+      if let base = storedEditBases[id] {
+        if !base.matches(incomingItem) { return true }
+      } else if let currentItem = group.items.first(where: { $0.id == id }) {
+        if !PartEditBase(currentItem).matches(incomingItem) { return true }
+      }
+    }
+    return false
+  }
+
+  func apply(_ value: ThreadPublishSnapshot, allowOverwriteConflict: Bool = false) {
     guard value.owner == owner, value.id == group.id else { return }
+    if allowOverwriteConflict {
+      externalEditConflict = false
+      deferredExternalSnapshot = nil
+      if conflict || hasEditConflict(against: value.group) {
+        let oldEdits = storedTextEdits
+        withMutation(keyPath: \.textEdits) {
+          storedTextEdits.removeAll()
+          storedEditBases.removeAll()
+        }
+        publishChangedEdits(from: oldEdits, to: storedTextEdits)
+      }
+    } else if hasEditConflict(against: value.group) {
+      // Another window changed, deleted, or posted a part that holds unsaved local edits.
+      // Keep the current group revision and local edits on screen instead of silently rebasing
+      // old edits onto the newer revision.
+      externalEditConflict = true
+      deferredExternalSnapshot = value
+      publication = value
+      failed = true
+      conflict = true
+      refreshDerivedState()
+      return
+    }
     let groupChanged = group != value.group
     group = value.group
     publication = value
@@ -486,8 +623,31 @@ public final class ThreadComposerModel {
     }
   }
 
+  /// Saves current unsaved thread edits as a brand-new local thread draft without touching the
+  /// conflicted original thread.
+  @discardableResult
+  public func saveCopyAsNewThread() async -> ThreadDraft? {
+    guard !busy else { return nil }
+    let ticket = generation
+    busy = true
+    defer { if generation == ticket { busy = false } }
+    let items = editedGroup.items.enumerated().map { index, item in
+      Draft(
+        owner: owner.id, target: .newPost, text: item.text, attachments: item.attachments,
+        options: index == 0 ? item.options : .default, videoSource: item.videoSource)
+    }
+    let copy = ThreadDraft(owner: owner.id, items: items)
+    do {
+      return try await threads.save(copy, owner: owner)
+    } catch {
+      if generation == ticket { failed = true }
+      return nil
+    }
+  }
+
   public func editor(for id: UUID) -> ComposerModel? {
-    guard canEdit, let index = group.items.firstIndex(where: { $0.id == id }),
+    guard !externalEditConflict, canEdit,
+      let index = group.items.firstIndex(where: { $0.id == id }),
       index >= group.confirmed.count
     else { return nil }
     return ComposerModel(
@@ -501,10 +661,12 @@ public final class ThreadComposerModel {
       })
   }
   private func saveEdited(_ item: Draft) async throws -> Draft {
-    guard canEdit, let index = group.items.firstIndex(where: { $0.id == item.id }),
+    guard !externalEditConflict, canEdit,
+      let index = group.items.firstIndex(where: { $0.id == item.id }),
       index >= group.confirmed.count, item.revision == group.items[index].revision,
       item.threadID == group.id
     else { throw DraftError.changed }
+    storedEditBases.removeValue(forKey: item.id)
     textEdits.removeValue(forKey: item.id)
     var next = group
     next.items[index] = item
@@ -514,7 +676,50 @@ public final class ThreadComposerModel {
     }
     return result
   }
+  private func reconcileCommittedEdits(capturedEdits: [UUID: String], saved: ThreadDraft) {
+    let oldEdits = storedTextEdits
+    var nextEdits = storedTextEdits
+    var nextBases = storedEditBases
+    let itemsByID = Dictionary(uniqueKeysWithValues: saved.items.map { ($0.id, $0) })
+    for (id, capturedText) in capturedEdits {
+      if nextEdits[id] == capturedText {
+        nextEdits.removeValue(forKey: id)
+        nextBases.removeValue(forKey: id)
+      } else if let currentText = nextEdits[id], let savedItem = itemsByID[id] {
+        if currentText == savedItem.text {
+          nextEdits.removeValue(forKey: id)
+          nextBases.removeValue(forKey: id)
+        } else {
+          nextBases[id] = PartEditBase(savedItem)
+        }
+      }
+    }
+    for id in Array(nextEdits.keys) where capturedEdits[id] == nil {
+      if let savedItem = itemsByID[id] {
+        if nextEdits[id] == savedItem.text {
+          nextEdits.removeValue(forKey: id)
+          nextBases.removeValue(forKey: id)
+        } else {
+          nextBases[id] = PartEditBase(savedItem)
+        }
+      }
+    }
+    if nextEdits != oldEdits || nextBases != storedEditBases {
+      withMutation(keyPath: \.textEdits) {
+        storedTextEdits = nextEdits
+        storedEditBases = nextBases
+      }
+      publishChangedEdits(from: oldEdits, to: storedTextEdits)
+      refreshDerivedState()
+    }
+  }
+
   private func save(_ proposed: ThreadDraft) async throws -> ThreadDraft {
+    if externalEditConflict {
+      failed = true
+      conflict = true
+      throw DraftError.changed
+    }
     let ticket = generation
     busy = true
     defer { if generation == ticket { busy = false } }
@@ -526,20 +731,15 @@ public final class ThreadComposerModel {
     next.updatedAt = Date()
     do {
       let saved = try await threads.save(next, owner: owner, cleaningWith: attachments)
+      // Adopt the committed revision before awaiting restore so a restore failure or
+      // cancellation never loses the saved revision.
+      if group.id == saved.id, group.owner == saved.owner {
+        group = saved
+        reconcileCommittedEdits(capturedEdits: capturedEdits, saved: saved)
+      }
       let state = try await coordinator.restore(saved, owner: owner)
       guard generation == ticket, !Task.isCancelled else { throw DraftError.superseded }
       apply(state)
-      let keysToClear = capturedEdits.compactMap { id, text in
-        storedTextEdits[id] == text ? id : nil
-      }
-      if !keysToClear.isEmpty {
-        let oldEdits = storedTextEdits
-        withMutation(keyPath: \.textEdits) {
-          for id in keysToClear { storedTextEdits.removeValue(forKey: id) }
-        }
-        publishChangedEdits(from: oldEdits, to: storedTextEdits)
-        refreshDerivedState()
-      }
       failed = false
       conflict = false
       return saved
@@ -554,7 +754,7 @@ public final class ThreadComposerModel {
   /// Structural edits show at once; the save follows, and a failed save restores the saved
   /// thread with its notice.
   @discardableResult
-  private func change(_ next: ThreadDraft) async -> Bool {
+  func change(_ next: ThreadDraft) async -> Bool {
     let before = group
     group = next
     do {
@@ -564,238 +764,5 @@ public final class ThreadComposerModel {
       if group == next { group = before }
       return false
     }
-  }
-  private(set) var lastAddedPartID: UUID?
-
-  @discardableResult
-  public func add() async -> UUID? {
-    guard canAdd else { return nil }
-    let added = Draft(owner: owner.id, target: .newPost, text: "")
-    var next = group
-    next.items.append(added)
-    guard await change(next) else { return nil }
-    guard group.items.contains(where: { $0.id == added.id }) else { return nil }
-    lastAddedPartID = added.id
-    return added.id
-  }
-  public func remove(_ offsets: IndexSet) async {
-    guard canEdit, !offsets.isEmpty,
-      offsets.allSatisfy({
-        group.items.indices.contains($0)
-          && $0 >= group.confirmed.count
-      }), group.items.count > offsets.count
-    else { return }
-    var next = group
-    for index in offsets.sorted(by: >) { next.items.remove(at: index) }
-    await change(next)
-  }
-  public func move(_ offsets: IndexSet, to destination: Int) async {
-    guard canEdit, !offsets.isEmpty, destination >= group.confirmed.count,
-      destination <= group.items.count,
-      offsets.allSatisfy({ group.items.indices.contains($0) && $0 >= group.confirmed.count })
-    else { return }
-    var next = group
-    let values = offsets.sorted().map { next.items[$0] }
-    for index in offsets.sorted(by: >) { next.items.remove(at: index) }
-    let insertion = destination - offsets.filter { $0 < destination }.count
-    next.items.insert(contentsOf: values, at: insertion)
-    await change(next)
-  }
-  public func start() async {
-    guard await saveTextChanges(), canPublish else { return }
-    hasUnsavedContinuation = false
-    let ticket = generation
-    busy = true
-    defer { if generation == ticket { busy = false } }
-    do {
-      let state = try await coordinator.start(group, owner: owner)
-      guard generation == ticket else { return }
-      apply(state)
-      failed = false
-    } catch {
-      guard generation == ticket else { return }
-      failed = true
-      conflict = error as? DraftError == .changed
-    }
-  }
-  public func stopAfterCurrent() async { await coordinator.stop(group.id, owner: owner) }
-  public func recover(_ post: PostIdentity, attempt: UUID) async {
-    await resolve {
-      try await coordinator.recover(group, candidate: post, attempt: attempt, owner: owner)
-    }
-  }
-  public func acknowledgeNotSent(attempt: UUID) async {
-    await resolve {
-      try await coordinator.acknowledgeNotSent(group, attempt: attempt, owner: owner)
-    }
-  }
-  private func resolve(_ action: () async throws -> ThreadPublishSnapshot) async {
-    guard !busy, !isRunning else { return }
-    let ticket = generation
-    busy = true
-    defer { if generation == ticket { busy = false } }
-    do {
-      let state = try await action()
-      guard generation == ticket else { return }
-      apply(state)
-      failed = false
-      conflict = false
-    } catch {
-      if generation == ticket { failed = true }
-    }
-  }
-  public func deleteLocalDraft() async {
-    guard canEdit else { return }
-    let ticket = generation
-    busy = true
-    defer { if generation == ticket { busy = false } }
-    do {
-      let files = try await threads.delete(group, owner: owner)
-      await ComposerAttachmentIO.removeFiles(files, owner: owner.id, from: attachments)
-      if generation == ticket {
-        cancelLengthWork()
-        hasUnsavedContinuation = false
-        deleted = true
-      }
-    } catch { if generation == ticket { failed = true } }
-  }
-}
-
-nonisolated enum ThreadComposerScrollAnchor: Equatable, Sendable {
-  case top
-  case center
-  case bottom
-}
-
-nonisolated struct ThreadComposerVerticalSpan: Equatable, Sendable {
-  let minY: Double
-  let maxY: Double
-  var height: Double { max(0, maxY - minY) }
-}
-
-nonisolated struct ThreadComposerListViewport: Equatable, Sendable {
-  let top: Double
-  let bottom: Double
-  static let zero = ThreadComposerListViewport(top: 0, bottom: 0)
-  var visibleRange: ClosedRange<Double> { top...max(top, bottom) }
-}
-
-/// Stores measured row and editor spans off `@Observable` state so scrolling never invalidates
-/// `ThreadComposerView.body`.
-@MainActor final class ThreadComposerGeometryStore {
-  var visibleRange: ClosedRange<Double> = 0...0
-  var editorSpans: [UUID: ThreadComposerVerticalSpan] = [:]
-  var rowSpans: [UUID: ThreadComposerVerticalSpan] = [:]
-  var footerSpan: ThreadComposerVerticalSpan?
-
-  func clear(_ id: UUID) {
-    editorSpans.removeValue(forKey: id)
-    rowSpans.removeValue(forKey: id)
-  }
-}
-
-nonisolated enum ThreadComposerScrollPolicy {
-  /// Decides whether and how to scroll the thread list so the focused part's text field and
-  /// remaining count stay visible above the bottom tools without fighting caret tracking on
-  /// tall multi-line drafts.
-  static func anchor(
-    editorSpan: ThreadComposerVerticalSpan?,
-    rowSpan: ThreadComposerVerticalSpan?,
-    visibleRange: ClosedRange<Double>
-  ) -> ThreadComposerScrollAnchor? {
-    let viewportHeight = visibleRange.upperBound - visibleRange.lowerBound
-    guard viewportHeight > 0 else { return nil }
-    guard let editor = editorSpan else { return .center }
-    let tolerance = 1.0
-    if editor.minY >= visibleRange.lowerBound - tolerance
-      && editor.maxY <= visibleRange.upperBound + tolerance
-    {
-      return nil
-    }
-    if editor.height > viewportHeight {
-      if editor.maxY > visibleRange.lowerBound && editor.minY < visibleRange.upperBound {
-        return nil
-      }
-      return editor.maxY <= visibleRange.lowerBound ? .top : .bottom
-    }
-    let rowHeight = rowSpan?.height ?? editor.height
-    if rowHeight <= viewportHeight {
-      return editor.minY < visibleRange.lowerBound ? .top : .bottom
-    }
-    return .top
-  }
-
-  /// Returns the part ID whose focus/position should be restored after closing the detail sheet,
-  /// only if the part still exists and remains editable.
-  static func resumedPartID(
-    previousFocusedID: UUID?,
-    itemIDs: [UUID],
-    confirmedCount: Int,
-    canEdit: Bool
-  ) -> UUID? {
-    guard canEdit, let previousFocusedID,
-      let index = itemIDs.firstIndex(of: previousFocusedID),
-      index >= confirmedCount
-    else { return nil }
-    return previousFocusedID
-  }
-
-  /// Returns whether revealing the section footer at the bottom still leaves room for the
-  /// newly added part's editor and remaining count inside the viewport.
-  static func canRevealFooterWithEditor(
-    editorSpan: ThreadComposerVerticalSpan?,
-    footerSpan: ThreadComposerVerticalSpan?,
-    visibleRange: ClosedRange<Double>
-  ) -> Bool {
-    let viewportHeight = visibleRange.upperBound - visibleRange.lowerBound
-    guard viewportHeight > 0, let editorSpan else { return false }
-    if let footerSpan {
-      return footerSpan.maxY - editorSpan.minY <= viewportHeight + 1.0
-    }
-    return editorSpan.height < viewportHeight * 0.75
-  }
-
-  static let addPartRowID = "thread-add-part-row"
-  static let emptyPartFooterID = "thread-empty-part-footer"
-
-  /// Computes the `UnitPoint.y` for scrolling the trailing "Add to thread…" row so the section footer
-  /// below it clears `visibleRange.upperBound` (above the bottom tools and keyboard).
-  static func footerRevealAnchorY(
-    footerSpan: ThreadComposerVerticalSpan?,
-    visibleRange: ClosedRange<Double>
-  ) -> Double {
-    let viewportHeight = visibleRange.upperBound - visibleRange.lowerBound
-    guard viewportHeight > 0 else { return 0.85 }
-    let rowHeight = 44.0
-    let neededBelow = (footerSpan?.height ?? 44.0) + 28.0
-    let raw = 1.0 - neededBelow / max(1.0, viewportHeight - rowHeight)
-    return min(0.85, max(0.0, raw))
-  }
-
-  /// Returns whether the empty-part footer is still unmeasured or clipped below `visibleRange`.
-  static func needsFooterReveal(
-    footerSpan: ThreadComposerVerticalSpan?,
-    visibleRange: ClosedRange<Double>
-  ) -> Bool {
-    guard let footerSpan else { return true }
-    return footerSpan.maxY > visibleRange.upperBound + 0.5
-  }
-
-  /// Returns the part ID to focus after adding a part, or `nil` when editing is currently
-  /// unavailable.
-  static func postAddFocusID(
-    addedID: UUID?,
-    canEdit: Bool,
-    locksEditing: Bool,
-    itemIDs: [UUID],
-    confirmedCount: Int
-  ) -> UUID? {
-    guard !locksEditing else { return nil }
-    return resumedPartID(
-      previousFocusedID: addedID,
-      itemIDs: itemIDs,
-      confirmedCount: confirmedCount,
-      canEdit: canEdit
-    )
   }
 }

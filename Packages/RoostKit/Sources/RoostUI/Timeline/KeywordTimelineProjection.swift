@@ -63,7 +63,8 @@ nonisolated struct KeywordTimelineProjection {
           windowGaps: gaps, notificationSources: row.notificationSources))
     }
     rows = result
-    hasFilteredReplies = !replyPlacements.isSubset(of: Self.placements(result))
+    hasFilteredReplies =
+      !replyPlacements.isEmpty && !replyPlacements.isSubset(of: Self.placements(result))
   }
 
   private static func placements(_ rows: [TimelineEntryRow]) -> Set<Placement> {

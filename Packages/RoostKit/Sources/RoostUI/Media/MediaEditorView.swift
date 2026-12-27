@@ -295,10 +295,6 @@ enum VideoTrimBounds {
 
     private static let videoPreviewMaximumHeight: CGFloat = 360
 
-    private func minimumVideoSelection(_ video: VideoEditSource) -> Double {
-      VideoTrimBounds.minimumSelection(duration: video.duration.seconds)
-    }
-
     private var selection: DraftMediaEdit? {
       switch source {
       case .photo(let photo):

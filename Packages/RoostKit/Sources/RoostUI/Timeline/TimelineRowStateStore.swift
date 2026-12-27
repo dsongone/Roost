@@ -27,13 +27,6 @@ nonisolated struct TimelineRowStateKey: Hashable, Sendable {
   let item: Item
   let placement: Placement
 
-  static func entry(_ entry: EntryIdentity, child: String, placement: Placement) -> Self {
-    Self(item: .entry(entry, child: child), placement: placement)
-  }
-
-  static func focal(query: QueryIdentity, account: AccountRef, placement: Placement) -> Self {
-    Self(item: .focal(query, account), placement: placement)
-  }
 }
 
 /// Page-scoped storage for transient per-occurrence reading state that must survive cell
@@ -93,8 +86,6 @@ nonisolated struct TimelineRowStateKey: Hashable, Sendable {
   init(maximumSlots: Int = TimelineRowStateStore.maximumSlots) {
     self.maximumSlots = max(1, maximumSlots)
   }
-
-  var count: Int { slots.count }
 
   func slot(for key: TimelineRowStateKey) -> Slot {
     touchClock &+= 1

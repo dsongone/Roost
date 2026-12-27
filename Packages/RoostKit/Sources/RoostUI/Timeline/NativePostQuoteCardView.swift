@@ -43,7 +43,6 @@
       playBadgeView.layer.borderColor = UIColor.white.withAlphaComponent(0.2).cgColor
       playBadgeView.layer.borderWidth = 0.5
       playBadgeView.isHidden = true
-      playIconView.image = UIImage(systemName: "play.fill")
       playIconView.tintColor = .white
       playIconView.contentMode = .center
       playBadgeView.addSubview(playIconView)
@@ -254,7 +253,6 @@
     private var headerTranslation: PostHeaderTranslation?
     private var headerTranslationSize = ReadingTypography().metadataSize
     private var headerLineNameSize = ReadingTypography().nameSize
-    private var currentLocale: Locale = .current
     private var hasAvatar = false
     private var isRTL = false
     private var currentQuoteLayout: PostRowLayout.QuoteLayout?
@@ -369,7 +367,6 @@
       callbacks: Callbacks
     ) {
       self.quoteID = quote.id
-      self.currentLocale = locale
       self.isRTL = isRTL
       self.callbacks = callbacks
       self.currentQuoteLayout = quoteLayout

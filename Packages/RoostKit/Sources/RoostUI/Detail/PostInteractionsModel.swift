@@ -52,6 +52,8 @@ public final class PostInteractionsModel {
   }
   /// The newest change that failed or whose result is unknown, until the page has said so.
   public var failure: PostInteractionTarget?
+  /// Monotonic failure counter so a retry stays bound to the exact failure generation displayed.
+  public private(set) var failureRevision: UInt64 = 0
   public var cacheWriteFailed = false
   public private(set) var cacheWriteFailures: Set<AccountRef> = []
   @ObservationIgnored private var observing: Task<Void, Never>?
@@ -101,9 +103,6 @@ public final class PostInteractionsModel {
     registration?.cancel()
   }
 
-  /// Both streams must be subscribed before an externally initiated write can finish.
-  func prepareObservation() async { await registration?.value }
-
   /// Admits the current account sessions and forgets every other session's changes.
   package func synchronize(_ owners: Set<AccountRef>) async {
     self.owners = owners
@@ -127,11 +126,15 @@ public final class PostInteractionsModel {
     }
     switch state {
     case .failed:
+      failureRevision &+= 1
       failure = target
     case .unknown:
       // Not a failure: no error tap, and never a success one. A result restored after a
       // restart shows in place only; the notice is for a change sent from this page.
-      if case .pending = previous { failure = target }
+      if case .pending = previous {
+        failureRevision &+= 1
+        failure = target
+      }
     default: break
     }
   }
@@ -142,13 +145,32 @@ public final class PostInteractionsModel {
   }
   /// Rechecks before repeating; a newer intent, account or dismissed notice cancels the retry.
   /// A definite failure left X unchanged, so the same idempotent write is sent again at once;
-  /// only an unknown result reads first (`checkResult`).
-  public func retryFailure(isCurrent: @MainActor () -> Bool) async -> Bool {
-    guard let coordinator, let target = failure, case .failed(let desired) = states[target],
+  /// only an unknown result reads first (`checkResult`). Bound to `target` (and optional
+  /// `revision`) so an interleaved failure for another target can never hijack this retry.
+  public func retryFailure(
+    target: PostInteractionTarget,
+    revision: UInt64? = nil,
+    isCurrent: @MainActor () -> Bool
+  ) async -> Bool {
+    guard let coordinator,
+      failure == target,
+      revision == nil || failureRevision == revision,
+      case .failed(let desired) = states[target],
+      admits(target.owner),
       isCurrent()
     else { return false }
+    let expectedRevision = failureRevision
     states[target] = .pending(desired)
     if failure == target { failure = nil }
+    await registration?.value
+    guard admits(target.owner),
+      isCurrent(),
+      failureRevision == expectedRevision,
+      states[target] == .pending(desired)
+    else {
+      if states[target] == .pending(desired) { states[target] = .failed(desired) }
+      return false
+    }
     await coordinator.submit(desired, target: target, confirmed: !desired)
     return true
   }
@@ -191,11 +213,6 @@ public final class PostInteractionsModel {
 
   static func target(_ action: PostAction, of post: PostRowModel) -> PostInteractionTarget? {
     post.id.map { PostInteractionTarget(owner: post.owner, post: $0, action: action) }
-  }
-
-  /// The value X last confirmed for the post, whatever is waiting or unknown.
-  func confirmedValue(_ action: PostAction, of post: PostRowModel) -> Bool {
-    post.viewer[action.field] ?? false
   }
 
   func isUnknown(_ action: PostAction, of post: PostRowModel) -> Bool {

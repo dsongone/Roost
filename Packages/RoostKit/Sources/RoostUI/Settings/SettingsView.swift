@@ -441,31 +441,27 @@ struct TabBarSettingsView: View {
       }
 
       Section {
-        if available.isEmpty {
-          InlineState(empty: Text("All available tabs are in the bottom bar."))
-        } else {
-          ForEach(available, id: \.self) { tab in
-            Button {
-              if let next = configuration.adding(tab) {
-                apply(next)
-              }
-            } label: {
-              // The insert control mirrors the system delete control on the rows above (same
-              // size, white mark on its colour, same gap), so the tab symbols and titles of
-              // both groups line up.
-              HStack(spacing: ReadingStyle.groupGap) {
-                RowEditMark(adding: true, enabled: writable && configuration.canAddMore)
-                Label(appTabTitleString(tab), systemImage: appTabSystemImage(tab))
-                  .labelStyle(.iconColumn)
-                  .foregroundStyle(.primary)
-                Spacer()
-              }
-              .contentShape(Rectangle())
+        ForEach(available, id: \.self) { tab in
+          Button {
+            if let next = configuration.adding(tab) {
+              apply(next)
             }
-            .buttonStyle(.plain)
-            .disabled(!writable || !configuration.canAddMore)
-            .accessibilityIdentifier("tab-bar-add-" + tab.rawValue)
+          } label: {
+            // The insert control mirrors the system delete control on the rows above (same
+            // size, white mark on its colour, same gap), so the tab symbols and titles of
+            // both groups line up.
+            HStack(spacing: ReadingStyle.groupGap) {
+              RowEditMark(adding: true, enabled: writable && configuration.canAddMore)
+              Label(appTabTitleString(tab), systemImage: appTabSystemImage(tab))
+                .labelStyle(.iconColumn)
+                .foregroundStyle(.primary)
+              Spacer()
+            }
+            .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .disabled(!writable || !configuration.canAddMore)
+          .accessibilityIdentifier("tab-bar-add-" + tab.rawValue)
         }
       } header: {
         Text("Available tabs")

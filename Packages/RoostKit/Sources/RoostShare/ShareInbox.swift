@@ -269,8 +269,14 @@ public struct ShareInbox: Sendable {
       case .unsupported(let version):
         unsupported.append(UnsupportedSharedItem(id: id, version: version))
       case .corrupt:
-        try? FileManager.default.removeItem(at: directory(for: id))
-        discarded += 1
+        do {
+          try FileManager.default.removeItem(at: directory(for: id))
+          discarded += 1
+        } catch {
+          // Only report an entry as discarded when this call actually removed it.
+        }
+      case .unreadable:
+        continue
       }
     }
     items.sort { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
@@ -299,19 +305,57 @@ public struct ShareInbox: Sendable {
     case item(SharedItem)
     case unsupported(Int)
     case corrupt
+    case unreadable
+  }
+
+  private enum DirectoryState {
+    case directory
+    case nonDirectory
+    case missing
+    case unreadable
+  }
+
+  private enum ValidationResult {
+    case valid
+    case corrupt
+    case unreadable
   }
 
   private func directory(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString) }
 
   private func read(_ id: UUID) -> Entry {
     let directory = directory(for: id)
-    guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.manifestName)),
-      let version = try? JSONDecoder().decode(SharedItemVersion.self, from: data).version
-    else { return .corrupt }
+    let manifestURL = directory.appendingPathComponent(Self.manifestName)
+    let data: Data
+    do {
+      data = try Data(contentsOf: manifestURL)
+    } catch {
+      if Self.isNotFound(error) {
+        switch Self.directoryState(at: directory) {
+        case .directory, .nonDirectory:
+          return .corrupt
+        case .missing, .unreadable:
+          return .unreadable
+        }
+      }
+      if Self.isDirectory(at: manifestURL) || Self.directoryState(at: directory) == .nonDirectory {
+        return .corrupt
+      }
+      return .unreadable
+    }
+    let version: Int
+    do {
+      version = try JSONDecoder().decode(SharedItemVersion.self, from: data).version
+    } catch {
+      return .corrupt
+    }
     guard version == Self.formatVersion else {
       return version > Self.formatVersion ? .unsupported(version) : .corrupt
     }
-    guard let manifest = try? JSONDecoder().decode(SharedItemManifest.self, from: data) else {
+    let manifest: SharedItemManifest
+    do {
+      manifest = try JSONDecoder().decode(SharedItemManifest.self, from: data)
+    } catch {
       return .corrupt
     }
     let destination: ShareDestination
@@ -325,19 +369,78 @@ public struct ShareInbox: Sendable {
     let item = SharedItem(
       id: id, createdAt: manifest.createdAt, text: manifest.text, link: manifest.link,
       attachments: manifest.attachments, destination: destination)
-    return valid(item, in: directory) ? .item(item) : .corrupt
+    switch validate(item, in: directory) {
+    case .valid: return .item(item)
+    case .corrupt: return .corrupt
+    case .unreadable: return .unreadable
+    }
   }
 
   private func valid(_ item: SharedItem, in directory: URL) -> Bool {
+    validate(item, in: directory) == .valid
+  }
+
+  private func validate(_ item: SharedItem, in directory: URL) -> ValidationResult {
     let names = item.attachments.map(\.fileName)
-    return item.attachments.count <= Self.maximumAttachments
-      && item.text.count <= Self.maximumTextLength
-      && item.link.map { Self.webLink($0) != nil } ?? true
-      && Set(names).count == names.count
-      && names.allSatisfy {
-        Self.validName($0)
-          && FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+    guard item.attachments.count <= Self.maximumAttachments,
+      item.text.count <= Self.maximumTextLength,
+      item.link.map({ Self.webLink($0) != nil }) ?? true,
+      Set(names).count == names.count,
+      names.allSatisfy(Self.validName)
+    else { return .corrupt }
+    for name in names {
+      let path = directory.appendingPathComponent(name).path
+      do {
+        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        if (attributes[.type] as? FileAttributeType) == .typeDirectory {
+          return .corrupt
+        }
+      } catch {
+        if Self.isNotFound(error) {
+          switch Self.directoryState(at: directory) {
+          case .directory, .nonDirectory:
+            return .corrupt
+          case .missing, .unreadable:
+            return .unreadable
+          }
+        }
+        return .unreadable
       }
+    }
+    return .valid
+  }
+
+  private static func isNotFound(_ error: any Error) -> Bool {
+    var current: NSError? = error as NSError
+    while let nsError = current {
+      if nsError.domain == NSCocoaErrorDomain,
+        nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError
+      {
+        return true
+      }
+      if nsError.domain == NSPOSIXErrorDomain,
+        nsError.code == Int(POSIXErrorCode.ENOENT.rawValue)
+      {
+        return true
+      }
+      current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+  }
+
+  private static func directoryState(at url: URL) -> DirectoryState {
+    do {
+      let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+      return (attributes[.type] as? FileAttributeType) == .typeDirectory
+        ? .directory : .nonDirectory
+    } catch {
+      return isNotFound(error) ? .missing : .unreadable
+    }
+  }
+
+  private static func isDirectory(at url: URL) -> Bool {
+    (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType)
+      == .typeDirectory
   }
 
   private static func validName(_ name: String) -> Bool {

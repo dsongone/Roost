@@ -43,7 +43,6 @@ nonisolated enum ComposerTextCounting {
 
 /// Everything `PublicationPlan.evaluate` reads, compared before the text is measured again.
 nonisolated struct PublicationPlanInputs: Equatable, Sendable {
-  static let asynchronousUTF8Threshold = ComposerTextCounting.synchronousByteLimit
 
   let text: String
   let target: DraftTarget

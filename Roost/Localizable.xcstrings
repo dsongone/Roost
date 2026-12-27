@@ -1761,22 +1761,6 @@
         }
       }
     },
-    "All available tabs are in the bottom bar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All available tabs are in the bottom bar."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有可用标签均已在底栏中。"
-          }
-        }
-      }
-    },
     "All of these words": {
       "localizations": {
         "en": {
@@ -8709,22 +8693,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "延长 7 天"
-          }
-        }
-      }
-    },
-    "Extra large": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Extra large"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "特大"
           }
         }
       }

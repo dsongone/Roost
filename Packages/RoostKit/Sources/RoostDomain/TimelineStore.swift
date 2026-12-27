@@ -41,8 +41,6 @@ public actor TimelineStore {
   }
   private var cachedProjections: [UUID: CachedEntityProjection] = [:]
   private var postInteractionDeltas: [UUID: TimelinePostInteractionDelta] = [:]
-  package private(set) var snapshotProjectionBuildCount: UInt64 = 0
-  package var cachedProjectionCount: Int { cachedProjections.count }
   private var removedReposts: [AccountID: Set<PostIdentity>] = [:]
   private var deletedPosts: [AccountID: Set<PostIdentity>] = [:]
   private var deletedLists: [AccountID: Set<String>] = [:]
@@ -662,10 +660,6 @@ public actor TimelineStore {
     package let hasEntries: Bool
     package let viewport: ViewportAnchor?
 
-    package init(hasEntries: Bool, viewport: ViewportAnchor?) {
-      self.hasEntries = hasEntries
-      self.viewport = viewport
-    }
   }
 
   public func close(_ binding: TimelineBinding) throws -> TimelineArchive {
@@ -764,7 +758,6 @@ public actor TimelineStore {
         binding: binding, contentRevision: contentRevision, posts: posts,
         users: entities.users(account: binding.account.id, ids: referenced.users),
         relationships: entities.relationships(account: binding.account.id, ids: referenced.users))
-      snapshotProjectionBuildCount &+= 1
       if contentRevision != 0, hasFullObserver(for: binding) {
         cachedProjections[binding.slotID] = built
       }
@@ -975,12 +968,6 @@ public actor TimelineStore {
     }
     entities.prune(account: account)
     for binding in affected { publish(binding) }
-  }
-
-  func retainedEntityCounts(account: AccountID) -> (
-    posts: Int, viewers: Int, users: Int, relationships: Int
-  ) {
-    entities.retainedCounts(account: account)
   }
 
   public var bindingCount: Int { bindings.count }
@@ -1241,7 +1228,6 @@ public actor TimelineStore {
       removal = confirmed
     }
     if field == .liked || field == .bookmarked,
-      removal == nil,
       prepared.changedPosts == [post],
       prepared.changedUsers.isEmpty,
       !(deletedPosts[account.id]?.contains(post) ?? false),
@@ -1411,7 +1397,6 @@ public actor TimelineStore {
     activeLookups = activeLookups.filter { $0.value != account }
     credentialRevisions.removeValue(forKey: account)
     for binding in bindings.values where binding.account.id == account { unbind(binding) }
-    cachedProjections = cachedProjections.filter { $0.value.binding.account.id != account }
     entities.remove(account: account)
     removedReposts.removeValue(forKey: account)
     deletedPosts.removeValue(forKey: account)

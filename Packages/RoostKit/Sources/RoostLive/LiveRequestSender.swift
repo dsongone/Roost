@@ -197,6 +197,7 @@ struct LiveRequestSender: Sendable {
     decode: @escaping @Sendable (DecodedEnvelope) throws -> Value
   ) async throws -> Value {
     let token: String?
+    let stamping: TransactionContext?
     do {
       if let credentialRecovery {
         try await credentialRecovery.ensureCSRF(for: owner, profile: browser)
@@ -208,17 +209,18 @@ struct LiveRequestSender: Sendable {
         guard let webClient else { throw PublishingError.unavailable }
         token = try await webClient.material(for: owner, profile: browser).bearer
       }
-      if transactionIDs, let transactions {
+      if transactionIDs {
+        guard let transactions else { throw PublishingError.unavailable }
         try await transactions.refresh(owner: owner, profile: browser)
+        stamping = TransactionContext(stamping: transactions, method: endpoint.method)
+      } else {
+        stamping = nil
       }
       try Task.checkCancellation()
     } catch {
       record(error, nil)
       throw error
     }
-    let stamping =
-      transactionIDs
-      ? transactions.map { TransactionContext(stamping: $0, method: endpoint.method) } : nil
     let request = try await service.beginRequest(owner: owner, scope: scope)
     // A background request outlives its page, never a session replacement before it is sent.
     guard request.lease.credential.account == owner else {

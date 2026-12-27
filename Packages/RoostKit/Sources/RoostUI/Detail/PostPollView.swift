@@ -34,7 +34,6 @@ struct PostPollView: View {
   var target: PollVoteTarget? = nil
   var author: UserIdentity? = nil
   @Environment(\.locale) private var locale
-  @Environment(\.dynamicTypeSize) private var dynamicType
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.postActions.pollVoting) private var voting
   @Environment(\.postContext.pollPostRefresh) private var pollPostRefresh
@@ -238,7 +237,6 @@ struct PostPollView: View {
 
   private func showsOwnPollNotice(at now: Date) -> Bool {
     author?.userID == owner.id.userID && !Self.hasEnded(poll, now: now) && confirmed == nil
-      && !canChoose(at: now)
   }
 
   @ViewBuilder private func votingStatus(at now: Date) -> some View {

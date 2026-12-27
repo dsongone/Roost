@@ -18,7 +18,6 @@
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.readingServices.preferences) private var preferences
     @State private var directory = TimelinePageModel()
-    /// Counts pin changes X confirmed, for one haptic each.
     @State private var search = ""
     @State private var order: PinnedOrderDraft?
     @State private var requestedAt: ContinuousClock.Instant?

@@ -133,7 +133,6 @@ public struct TabBarConfiguration: Sendable, Hashable, Codable {
   }
 
   public func adding(_ tab: AppTab) -> Self? {
-    guard !tabs.contains(tab) else { return nil }
     return Self(tabs + [tab])
   }
 

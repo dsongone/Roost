@@ -6,7 +6,6 @@ import RoostDomain
 import RoostIdentity
 import RoostMedia
 import RoostPersistence
-import RoostPlatform
 import SwiftUI
 import Testing
 import UIKit
@@ -192,17 +191,7 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
         editorSpan: ThreadComposerVerticalSpan(minY: 0, maxY: 120),
         footerSpan: nil, visibleRange: 0...300))
 
-    // In a tight keyboard viewport (~380 pt), the "Add part" row must scroll above 0.85 so the
-    // 30 pt empty-part footer + section spacing clears the bottom tools; at AX sizes it climbs higher.
     let regularFooter = ThreadComposerVerticalSpan(minY: 540, maxY: 570)
-    let largeFooter = ThreadComposerVerticalSpan(minY: 540, maxY: 620)
-    let regularAnchor = ThreadComposerScrollPolicy.footerRevealAnchorY(
-      footerSpan: regularFooter, visibleRange: 170...550)
-    let largeAnchor = ThreadComposerScrollPolicy.footerRevealAnchorY(
-      footerSpan: largeFooter, visibleRange: 170...550)
-    #expect(regularAnchor < 0.85)
-    #expect(largeAnchor < regularAnchor)
-    #expect(largeAnchor >= 0.0)
     #expect(
       ThreadComposerScrollPolicy.needsFooterReveal(
         footerSpan: regularFooter, visibleRange: 170...550))
@@ -267,7 +256,6 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     #expect(model.conflict)
     #expect(model.group.items.count == ThreadDraft.maximumItems - 1)
 
-    // Success returns the newly appended item's ID.
     await store.setFailSave(false)
     let addedID = await model.add()
     #expect(addedID != nil)
@@ -461,6 +449,8 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
   }
 
   @Test func threadFooterRevealAnchorHandlesTightKeyboardTallEditAndAccessibilitySizes() {
+    // In a tight keyboard viewport (~380 pt), the "Add part" row must scroll above 0.85 so the
+    // 30 pt empty-part footer + section spacing clears the bottom tools; at AX sizes it climbs higher.
     let keyboardViewport = 170.0...550.0
     let editViewport = 120.0...870.0
     let regularFooter = ThreadComposerVerticalSpan(minY: 540, maxY: 570)
@@ -566,7 +556,6 @@ private actor ToggleFailThreadStore: ThreadDraftStoring {
     // footer stay above the bottom tools.
     let added = try #require(await model.add())
     #expect(model.group.items.last?.id == added)
-    // The keyboard moves into the new part, then the list settles above the tools.
     try await waitForNativeFrame(timeout: .seconds(10)) {
       guard let editor = box.frames["thread-text-" + added.uuidString]?.first,
         let footer = box.frames["thread-empty-part"]?.first,

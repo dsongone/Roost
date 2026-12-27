@@ -15,7 +15,6 @@
       let nextTenth = displayed && fraction >= 0.1
 
       if !displayed {
-        isHalfVisible = false
         isTenthVisible = false
         endExposureImmediately()
         suspendActiveTranslation()
@@ -24,7 +23,6 @@
         return
       }
 
-      isHalfVisible = nextHalf
       if let occ = occurrence, let deps = dependencies {
         let active = nextHalf && exposureEnabled
         if active != lastReportedExposureVisible || lastExposureOccurrence != occ
@@ -240,11 +238,12 @@
       let muteState = conversation.flatMap { actions.native?.muteState($0) }
       let muteValue = muteAvailable ? actions.native?.muteValue(post) : nil
       let muteBusy = conversation.map { actions.native?.isBusy($0) == true } ?? false
-      let feedbackState = feedbackContext.flatMap {
+      let liveFeedbackContext = currentFeedbackContext()
+      let feedbackState = liveFeedbackContext.flatMap {
         actions.timelineFeedback?.state(at: $0.position)
       }
       let feedbackBusy =
-        feedbackContext.map {
+        liveFeedbackContext.map {
           actions.timelineFeedback?.isBusy($0.position) == true
         } ?? false
 
@@ -252,8 +251,8 @@
         post: post,
         expanded: false,
         previewOnly: false,
-        recommendationPosition: feedbackContext?.position,
-        recommendationTree: feedbackContext?.tree,
+        recommendationPosition: liveFeedbackContext?.position,
+        recommendationTree: liveFeedbackContext?.tree,
         recommendationUncertain: feedbackState?.uncertain == true,
         recommendationBusy: feedbackBusy,
         shownTranslation: translationSnapshot?.shownTranslation,
@@ -418,7 +417,6 @@
     }
     func invalidateLayoutAndRequestResize() {
       cachedLayout = nil
-      cachedLayoutWidth = 0
       applyObservableProperties(allowHeightInvalidation: false, initialConfigure: false)
       setNeedsLayout()
       if let itemID = boundItemID {

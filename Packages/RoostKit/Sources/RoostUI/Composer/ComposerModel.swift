@@ -78,7 +78,9 @@ public final class ComposerModel {
   public var text: String {
     get { editableText }
     set {
-      guard !mediaIntentLocked, !editingMedia, !handedOffToThread, newValue != editableText else {
+      guard !mediaIntentLocked, !editingMedia, !handedOffToThread, postState != .posting,
+        !immediateSendPending, newValue != editableText
+      else {
         return
       }
       editableText = newValue
@@ -100,6 +102,8 @@ public final class ComposerModel {
   public internal(set) var selectingAttachments = false
   public internal(set) var editingMedia = false
   public internal(set) var mediaEditFailed = false
+  /// Locks editing and duplicate immediate sends in the runloop turn before `post()` starts.
+  var immediateSendPending = false
   /// True once this unsaved post handed its text and attachment files off to a new thread.
   /// Prevents duplicate continuation and stops teardown from deleting transferred files.
   public internal(set) var handedOffToThread = false
@@ -145,6 +149,7 @@ public final class ComposerModel {
     let byteCount: Int?
   }
   @ObservationIgnored var attachmentURLCache: [AttachmentURLKey: URL] = [:]
+  @ObservationIgnored var observedDraftRevisions: [UUID] = []
   @ObservationIgnored let publicationPlanOwnerID = UUID()
   @ObservationIgnored var cachedPublicationPlan:
     (inputs: PublicationPlanInputs, plan: PublicationPlan)?
@@ -190,7 +195,9 @@ public final class ComposerModel {
     self.uploads = uploads
     self.saveDraft = saveDraft
     checkingPublication = publishing != nil && initial.revision != nil
-    edited = false
+    if let revision = initial.revision {
+      observedDraftRevisions = [revision]
+    }
   }
 
   public var isThreadItem: Bool { draft.threadID != nil }
@@ -297,11 +304,17 @@ public final class ComposerModel {
   public func setWarnings(_ values: [MediaSensitiveWarning], for id: UUID) {
     guard !mediaIntentLocked, !editingMedia, !handedOffToThread, postState != .posting, !importing,
       !selectingAttachments, !isCommunityDraft,
-      let index = attachments.firstIndex(where: { $0.id == id }),
-      Self.warningMediaTypes.contains(attachments[index].contentType ?? "")
+      let index = attachments.firstIndex(where: { $0.id == id })
     else { return }
+    let attachment = attachments[index]
     let next = MediaSensitiveWarning.ordered(values)
-    guard attachments[index].sensitiveWarnings != next else { return }
+    let current = attachment.sensitiveWarnings
+    // Remote GIF metadata cannot send sensitive warnings; disallow adding them, while still
+    // letting legacy saved drafts clear existing warnings.
+    guard attachment.supportsSensitiveWarnings || Set(next).isSubset(of: Set(current)) else {
+      return
+    }
+    guard current != next else { return }
     attachments[index].setWarnings(next)
     // A warning is media metadata. A changed warning cannot reuse an upload whose metadata may
     // already describe the old warning; clear the receipt with the edit so save succeeds and
@@ -313,10 +326,6 @@ public final class ComposerModel {
     }
     edited = true
   }
-  static let warningMediaTypes: Set<String> = [
-    "image/png", "image/jpeg", "image/heic", "image/heif", "image/gif", "video/mp4",
-    "video/quicktime",
-  ]
 
   public var publishingAvailable: Bool { publishing != nil && !isThreadItem }
 
@@ -490,12 +499,15 @@ public final class ComposerModel {
     canPost(using: publicationPlan)
   }
 
-  func canPost(using plan: @autoclosure () -> PublicationPlan?) -> Bool {
+  func canPost(
+    using plan: @autoclosure () -> PublicationPlan?, allowActivePosting: Bool = false
+  ) -> Bool {
     if case .posted = postState { return false }
     if case .confirmedEarlier = postState { return false }
     if case .needsVerification = postState { return false }
     return !hasMarkedText && scheduleDate == nil && publishingAvailable && communityCanPost
-      && postState != .posting && !mediaIntentLocked && !handedOffToThread
+      && (allowActivePosting || (postState != .posting && !immediateSendPending))
+      && !mediaIntentLocked && !handedOffToThread
       && !outcomeIsUnknown
       && !checkingPublication && saveState != .saving && !importing && !selectingAttachments
       && !editingMedia
@@ -550,9 +562,35 @@ public final class ComposerModel {
     else { return false }
     return true
   }
-  public func applyUnsent(_ snapshot: UnsentTaskSnapshot) {
-    guard snapshot.draft.id == draft.id, snapshot.draft.owner == owner.id else { return }
+  func hasUnsavedDifferences(from reference: Draft) -> Bool {
+    ComposerSendIntent(self) != ComposerSendIntent(reference, owner: owner, text: reference.text)
+  }
+
+  func recordObservedRevision(_ revision: UUID?) {
+    guard let revision, !observedDraftRevisions.contains(revision) else { return }
+    observedDraftRevisions.append(revision)
+  }
+
+  func isEarlierRevision(_ candidate: UUID, than current: UUID) -> Bool {
+    guard candidate != current,
+      let candidateIndex = observedDraftRevisions.firstIndex(of: candidate),
+      let currentIndex = observedDraftRevisions.firstIndex(of: current)
+    else { return false }
+    return candidateIndex < currentIndex
+  }
+
+  @discardableResult
+  public func applyUnsent(_ snapshot: UnsentTaskSnapshot) -> Bool {
+    guard snapshot.draft.id == draft.id, snapshot.draft.owner == owner.id else { return false }
+    if let receipt = snapshot.receipt, receipt.owner != owner { return false }
+    // Another window may act on the same draft ID while this editor holds unsaved changes.
+    // Never overwrite or dismiss local edits; keep them intact and surface a conflict.
+    if edited || hasUnsavedDifferences(from: snapshot.draft) {
+      saveState = .conflict
+      return false
+    }
     draft = snapshot.draft
+    recordObservedRevision(draft.revision)
     editableText = draft.text
     editableTarget = draft.target
     attachments = draft.attachments
@@ -560,6 +598,7 @@ public final class ComposerModel {
     options = draft.options
     videoSource = draft.videoSource
     edited = false
+    return true
   }
   public func moveToX(using model: UnsentPostsModel, at date: Date?) async -> Bool {
     guard !hasMarkedText, model.owner == owner, !movingToX,
@@ -570,14 +609,23 @@ public final class ComposerModel {
     movingToX = true
     defer { movingToX = false }
     guard let snapshot = await model.move(draft, at: date) else { return false }
-    applyUnsent(snapshot)
+    _ = applyUnsent(snapshot)
     return snapshot.outcome == .confirmed
   }
 
   /// Saves the draft, then asks X to post it; true once X confirmed the post.
   @discardableResult
   public func post() async -> Bool {
+    await post(confirmedIntent: nil)
+  }
+
+  @discardableResult
+  func post(confirmedIntent: ComposerSendIntent?) async -> Bool {
     guard canPost, let publishing else { return false }
+    let intent = confirmedIntent ?? ComposerSendIntent(self)
+    guard ComposerSendIntent(self) == intent else { return false }
+    let previousState = postState
+    postState = .posting
     let restored: PublishTaskSnapshot?
     do { restored = try await publishing.restore(draft, owner: owner) } catch {
       Diagnostics(category: .persistence).record(
@@ -585,7 +633,6 @@ public final class ComposerModel {
       postState = .failed(.preparing)
       return false
     }
-    guard !hasMarkedText, scheduleDate == nil else { return false }
     if let existing = restored {
       applyPublication(existing)
       if case .completed = existing.phase { return true }
@@ -598,8 +645,19 @@ public final class ComposerModel {
       }
       if existing.phase.isRunning { return await waitForPublication() }
     }
+    guard !Task.isCancelled, !hasMarkedText, scheduleDate == nil,
+      ComposerSendIntent(self) == intent,
+      canPost(using: publicationPlan, allowActivePosting: true)
+    else {
+      if postState == .posting { postState = previousState }
+      return false
+    }
     postState = .posting
-    guard await save(), !hasMarkedText else {
+    guard await save(), !Task.isCancelled, !hasMarkedText,
+      ComposerSendIntent(self) == intent,
+      ComposerSendIntent(draft, owner: owner, text: draft.text) == intent,
+      canPost(using: publicationPlan, allowActivePosting: true)
+    else {
       postState = .failed(.preparing)
       return false
     }
@@ -660,134 +718,4 @@ public final class ComposerModel {
     }
     checkingPublication = false
   }
-
-  func waitForPublication() async -> Bool {
-    guard let publishing else { return false }
-    for await snapshots in await publishing.updates(owner: owner) {
-      guard !Task.isCancelled else { return false }
-      guard let snapshot = snapshots.first(where: { $0.id == draft.id }) else { continue }
-      applyPublication(snapshot)
-      if !snapshot.phase.isRunning {
-        if case .completed = snapshot.phase { return true }
-        return false
-      }
-    }
-    return false
-  }
-
-  func applyPublication(_ snapshot: PublishTaskSnapshot) {
-    guard snapshot.owner == owner, snapshot.id == draft.id else { return }
-    publication = snapshot
-    retainProgress(snapshot.draft)
-    switch snapshot.phase {
-    case .preparing, .uploading, .metadata, .publishing, .verifying: postState = .posting
-    case .needsVerification(let post): postState = .needsVerification(post)
-    case .completed(let post):
-      // Another editor may have submitted this draft while this window kept local changes.
-      // Confirmation applies to the submitted snapshot, never to those unsaved edits.
-      edited =
-        target != snapshot.draft.target || text != snapshot.draft.text
-        || attachments != snapshot.draft.attachments
-        || poll != snapshot.draft.poll
-      postState = .posted(post)
-    case .confirmedEarlier(let post):
-      edited =
-        target != snapshot.draft.target || text != snapshot.draft.text
-        || attachments != snapshot.draft.attachments
-        || poll != snapshot.draft.poll
-      postState = .confirmedEarlier(post)
-    case .failed(let stage): postState = .failed(stage)
-    case .cancelled: postState = .cancelled
-    case .interrupted(let reason): postState = .interrupted(reason)
-    }
-  }
-
-  public func attachmentUploadState(for attachment: DraftAttachment)
-    -> ComposerAttachmentUploadState
-  {
-    attachmentUploadState(for: attachment, canPost: canPost)
-  }
-
-  func displayAttachmentUploadState(for attachment: DraftAttachment)
-    -> ComposerAttachmentUploadState
-  {
-    attachmentUploadState(for: attachment, canPost: displayCanPost)
-  }
-
-  private func attachmentUploadState(
-    for attachment: DraftAttachment, canPost: @autoclosure () -> Bool
-  )
-    -> ComposerAttachmentUploadState
-  {
-    let state = ComposerAttachmentUploadState.resolve(
-      attachment: attachment,
-      draftID: draft.id,
-      draftOwner: draft.owner,
-      owner: owner,
-      publication: publication,
-      expectedCategory: uploads.category(attachment, .post),
-      canRetry: false,
-      sendDelayActive: sendDelay.isWaiting || sendDelay.phase == .paused)
-    guard case .failed = state else { return state }
-    return .failed(canRetry: canPost() && !sendDelay.locksEditing)
-  }
-
-  public func cancelPost() async {
-    _ = await publishing?.cancel(draft.id, owner: owner)
-  }
-
-  var canReviewPublication: Bool {
-    postState == .failed(.publishing) && outcomeIsUnknown
-      && !checkingPublication && !importing && !selectingAttachments && !editingMedia
-      && saveState != .saving && (!edited || canSave)
-  }
-
-  /// Leaving to inspect X preserves both new edits and the unresolved publication claim.
-  /// A successful handoff never means the post was absent or may be sent again.
-  func prepareForPublicationReview() async -> Bool {
-    guard canReviewPublication, let attempt = publication?.publicationAttempt else { return false }
-    if edited {
-      guard await save(), !edited else { return false }
-    }
-    do {
-      try await drafts.validateOwner(owner)
-      try Task.checkCancellation()
-      return canReviewPublication && !edited && publication?.publicationAttempt == attempt
-    } catch { return false }
-  }
-
-  func finishReviewedReply(attempt: UUID) async -> Bool {
-    guard isReplyTarget, canReviewPublication, publication?.publicationAttempt == attempt,
-      let publishing, await prepareForPublicationReview(),
-      publication?.publicationAttempt == attempt, let revision = draft.revision
-    else { return false }
-    checkingPublication = true
-    defer { checkingPublication = false }
-    do {
-      try await publishing.finishReviewedReply(
-        draft.id, owner: owner, revision: revision, attempt: attempt)
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  /// An explicit person-checked boundary, never invoked automatically by retry or reopening.
-  public func acknowledgePostReview() async {
-    guard postState == .failed(.publishing), let publishing,
-      let attempt = publication?.publicationAttempt
-    else { return }
-    do {
-      guard
-        let saved = try await publishing.acknowledgeUncertainPost(
-          draft.id, owner: owner, attempt: attempt)
-      else { return }
-      retainProgress(saved)
-      publication = nil
-      postState = .idle
-    } catch {
-      postState = .failed(.publishing)
-    }
-  }
-
 }

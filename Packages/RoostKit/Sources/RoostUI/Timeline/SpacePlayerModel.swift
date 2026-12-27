@@ -18,7 +18,6 @@ final class SpacePlayerModel {
   }
 
   var phase: PlaybackPhase { playback.phase }
-  var position: Double? { session?.position }
   private(set) var player: AVPlayer?
   private(set) var space: AudioSpaceSummary?
   private(set) var broadcast: LiveBroadcastSummary?

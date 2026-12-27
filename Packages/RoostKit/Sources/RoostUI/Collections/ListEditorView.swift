@@ -16,9 +16,6 @@ nonisolated struct ListEditorValidation: Equatable, Sendable {
 
   let nameCount: Int
   let descriptionCount: Int
-  let nameOverLimit: Bool
-  let descriptionOverLimit: Bool
-  let nameStartsWithNumber: Bool
   let issues: [ListEditorValidationIssue]
 
   static func evaluate(_ details: ListDetails) -> Self {
@@ -40,9 +37,6 @@ nonisolated struct ListEditorValidation: Equatable, Sendable {
     return Self(
       nameCount: nameCount,
       descriptionCount: descriptionCount,
-      nameOverLimit: nameOverflow > 0,
-      descriptionOverLimit: descriptionOverflow > 0,
-      nameStartsWithNumber: startsWithNumber,
       issues: issues)
   }
 }
@@ -104,16 +98,30 @@ nonisolated struct ListEditorValidation: Equatable, Sendable {
             Section {
               Button("Check your lists") {
                 Task {
-                  if let recovered = await manager.checkOwnedListsForUncertainCreation(
+                  _ = await manager.checkOwnedListsForUncertainCreation(
                     matching: details, owner: owner)
-                  {
-                    completed(recovered)
-                    dismiss()
-                  }
                 }
               }
               .disabled(working || manager.cooldown.waiting)
               .accessibilityIdentifier("list-check-owned")
+              ForEach(manager.uncertainCreationCandidates, id: \.id) { candidate in
+                Button {
+                  recoveryLink = "https://x.com/i/lists/\(candidate.id)"
+                } label: {
+                  VStack(alignment: .leading, spacing: ReadingStyle.lineGap) {
+                    Text(verbatim: candidate.name)
+                    if let description = candidate.description, !description.isEmpty {
+                      Text(verbatim: description)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    }
+                    Text(verbatim: "x.com/i/lists/\(candidate.id)")
+                      .font(.footnote.monospaced())
+                      .foregroundStyle(.secondary)
+                  }
+                }
+                .accessibilityIdentifier("list-create-candidate-" + candidate.id)
+              }
               Text(
                 "Open the list you just created on X, then paste its link. Roost checks its owner and saved details without creating another list."
               )

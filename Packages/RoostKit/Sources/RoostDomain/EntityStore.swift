@@ -45,10 +45,6 @@ struct EntityStore {
     fileprivate let partition: Partition
     let changedPosts: Set<PostIdentity>
     let changedUsers: Set<UserIdentity>
-    var stagedEntityCount: Int {
-      partition.posts.count + partition.users.count + partition.viewers.count
-        + partition.relationships.count
-    }
   }
 
   /// Media entries keep their identity order; only an entry this response restated without
@@ -736,15 +732,6 @@ struct EntityStore {
     if partitions[account]?.postsByConversation[conversation]?.isEmpty == true {
       partitions[account]?.postsByConversation.removeValue(forKey: conversation)
     }
-  }
-
-  func retainedCounts(account: AccountID) -> (
-    posts: Int, viewers: Int, users: Int, relationships: Int
-  ) {
-    (
-      partitions[account]?.posts.count ?? 0, partitions[account]?.viewers.count ?? 0,
-      partitions[account]?.users.count ?? 0, partitions[account]?.relationships.count ?? 0
-    )
   }
 
   mutating func remove(account: AccountID) { partitions.removeValue(forKey: account) }

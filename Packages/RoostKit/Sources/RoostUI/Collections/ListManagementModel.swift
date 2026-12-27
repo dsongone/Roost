@@ -26,6 +26,8 @@ public final class ListManagementModel {
   public private(set) var membership: [String: [UserIdentity: Bool]] = [:]
   public private(set) var addedMembers: [String: [UserRowModel]] = [:]
   public private(set) var error: ListManagementError?
+  /// Read-only owned-list matches suggested after an uncertain creation; never auto-confirmed.
+  public private(set) var uncertainCreationCandidates: [ListSummary] = []
   public private(set) var cacheFailed = false
   private var directoryReadAfter: ContinuousClock.Instant?
   private var memberDirectoryReadAfter: [String: ContinuousClock.Instant] = [:]
@@ -72,6 +74,7 @@ public final class ListManagementModel {
     membership = [:]
     addedMembers = [:]
     error = nil
+    uncertainCreationCandidates = []
     cacheFailed = false
     directoryReadAfter = nil
     memberDirectoryReadAfter = [:]
@@ -111,28 +114,44 @@ public final class ListManagementModel {
       try await manager.recoverCreation(list, owner: owner)
     }
   }
-  /// Reads owned lists without re-sending any creation request and recovers the unconfirmed
-  /// receipt when a single owned list uniquely matches the attempted creation details.
+  /// Reads owned lists without re-sending any creation request and surfaces matching owned lists
+  /// as read-only candidates. Never auto-confirms an uncertain creation receipt from field
+  /// matching alone because page 1 may be paginated/incomplete or match an older list.
+  @discardableResult
   public func checkOwnedListsForUncertainCreation(
     matching details: ListDetails, owner: AccountRef
   ) async -> ListSummary? {
-    await perform(owner: owner, key: Self.creationKey, change: .creation) { [reader] manager in
+    guard manager != nil, !isInvalidated, self.owner == owner, !cooldown.waiting,
+      !busyLists.contains(Self.creationKey)
+    else { return nil }
+    let token = generation
+    busyLists.insert(Self.creationKey)
+    defer {
+      if current(owner, token) {
+        busyLists.remove(Self.creationKey)
+      }
+    }
+    do {
       let owned = try await reader.ownedLists(owner: owner)
+      guard current(owner, token) else { return nil }
       let trimmedName = details.name.trimmingCharacters(in: .whitespacesAndNewlines)
       let trimmedDescription = details.description.trimmingCharacters(in: .whitespacesAndNewlines)
-      let candidates = owned.filter { item in
+      uncertainCreationCandidates = owned.filter { item in
         let itemDescription = (item.description ?? "").trimmingCharacters(
           in: .whitespacesAndNewlines)
-        let privacyMatches = item.isPrivate.map { $0 == details.isPrivate } ?? true
         return item.ownerID == owner.id.userID
           && item.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedName
           && itemDescription == trimmedDescription
-          && privacyMatches
+          && item.isPrivate == details.isPrivate
       }
-      guard candidates.count == 1, let match = candidates.first else {
-        throw ListManagementError.uncertainCreation
-      }
-      return try await manager.recoverCreation(match.id, owner: owner)
+      error = .uncertainCreation
+      return nil
+    } catch {
+      guard current(owner, token) else { return nil }
+      cooldown.record(error)
+      uncertainCreationCandidates = []
+      self.error = .uncertainCreation
+      return nil
     }
   }
   func update(_ list: String, details: ListDetails, owner: AccountRef) async -> ListSummary? {
@@ -274,7 +293,10 @@ public final class ListManagementModel {
       guard current(owner, token) else { return nil }
       if let key { busyLists.remove(key) }
       if cacheChanges, result != nil {
-        if change == .creation { directoryReadAfter = .now }
+        if change == .creation {
+          directoryReadAfter = .now
+          uncertainCreationCandidates = []
+        }
         revision += 1
       }
       return result

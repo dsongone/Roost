@@ -1,7 +1,6 @@
 public import Foundation
 import RoostDomain
 public import RoostIdentity
-import RoostNetworking
 
 /// A GIPHY preview is loaded without any X credential: no Authorization, no cookie, and no
 /// redirect off the reviewed GIPHY media hosts. It is the only authorization a GIF preview may

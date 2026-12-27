@@ -71,7 +71,6 @@
             )
           }
         }
-        // The page's own state, last.
         if loading || failure != nil || model.phase == .failed || model.cooldown.waiting {
           Section {
             LocalRequestCooldownNotice(cooldown: model.cooldown)

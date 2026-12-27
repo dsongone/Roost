@@ -14,7 +14,6 @@ public enum TypeaheadNormalizer {
   public static func decode(_ data: JSONValue, context: TypeaheadContext, query: String) throws
     -> TypeaheadResults
   {
-    guard data.objectValue != nil else { throw TypeaheadDecodingError.unusable }
     if let errors = data.at(["errors"])?.arrayValue, !errors.isEmpty {
       throw TypeaheadDecodingError.unusable
     }
@@ -34,9 +33,11 @@ public enum TypeaheadNormalizer {
       {
         avatars[id] = url
       }
-      if eligibility[id] == nil, !order.contains(id) { order.append(id) }
-      eligibility[id] = TypeaheadUser.merge(
+      let merged = TypeaheadUser.merge(
         eligibility[id] ?? nil, row.at(["can_media_tag"])?.boolValue)
+      if eligibility.updateValue(merged, forKey: id) == nil {
+        order.append(id)
+      }
       if display[id] == nil, let username = row.at(["screen_name"])?.stringValue,
         !username.isEmpty
       {

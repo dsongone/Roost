@@ -58,7 +58,6 @@ public struct ReviewedListFollowCatalog: Sendable {
 public struct LiveListFollowing: ListFollowChanging {
   private let sender: LiveRequestSender
   private let catalog: ReviewedListFollowCatalog?
-  private let challenges: ChallengeCoordinator
 
   public init(
     context: LiveRequestContext,
@@ -66,7 +65,6 @@ public struct LiveListFollowing: ListFollowChanging {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   public func setFollowing(_ desired: Bool, list: String, owner: AccountRef) async throws {

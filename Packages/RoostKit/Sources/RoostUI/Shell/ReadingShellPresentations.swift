@@ -11,9 +11,6 @@
   extension ReadingShell {
     func noticeLifecycle<Content: View>(_ content: Content) -> some View {
       content
-        .onChange(of: account) {
-          notices.clear()
-        }
         .onChange(of: features.cachedPublishing?.unsentModel(owner: account)?.localCopyResult) {
           guard navigation.account == account, accountVisible,
             service.current?.accounts.contains(where: {
@@ -102,8 +99,6 @@
         },
         mediaSaved: { presentation in
           guard presentation.owner == account, navigation.account == account else { return }
-          notices.resultNotice = nil
-          notices.failedDeletion = nil
           notices.mediaSave = ShellMediaSaveNotice(
             presentation: presentation, owner: account, tab: navigation.selectedTab)
         },
@@ -708,8 +703,6 @@
           notices.resultNotice = nil
         }
         .task(id: timerKey) {
-          // Publication notices with a post link stay for 10 s; other auto-dismissing notices
-          // (deleted, X draft, scheduled, or a saved draft while Drafts is open) stay for 5 s.
           // VoiceOver disables auto-dismiss, and background time is excluded (the full delay
           // restarts when the scene returns to the foreground).
           guard scenePhase == .active, let notice = notices.resultNotice,

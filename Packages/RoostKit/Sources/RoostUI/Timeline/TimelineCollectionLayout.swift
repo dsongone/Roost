@@ -161,17 +161,6 @@
       engine.frame(for: id)
     }
 
-    func stickyDisplayFrame() -> CGRect? {
-      guard hasStickySectionControls, engine.hasStickySectionControls, let cv = collectionView
-      else {
-        return nil
-      }
-      let visibleTop = cv.contentOffset.y + cv.adjustedContentInset.top
-      let displayY = TimelineStickySectionPolicy.displayY(
-        naturalY: engine.stickyNaturalY, visibleTop: visibleTop)
-      return CGRect(x: 0, y: displayY, width: engine.width, height: engine.stickyHeight)
-    }
-
     func isStickyPinned() -> Bool {
       guard hasStickySectionControls, engine.hasStickySectionControls, let cv = collectionView
       else {

@@ -90,6 +90,8 @@ public final class FilterRulesModel {
   public private(set) var saveFailed = false
   /// Rule lists being added or checked, by source.
   public private(set) var listActivity: [String: RuleListActivity] = [:]
+  /// Rule lists with a removal queued or writing, blocking overlapping updates.
+  public private(set) var removingListIDs: Set<String> = []
   /// The last check of each rule list in use.
   public private(set) var listStatus: [String: RuleListOutcome] = [:]
   public private(set) var hardLaborActivity: HardLaborActivity?
@@ -139,25 +141,7 @@ public final class FilterRulesModel {
   public func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    generation += 1
-    hardLaborToken += 1
-    hardLaborBackgroundTask?.cancel()
-    hardLaborBackgroundTask = nil
-    local = []
-    bundles = []
-    keywordLists = [:]
-    hardLabor = .disabled
-    unreadableSources = []
-    rejection = nil
-    storedRejections = []
-    saveFailed = false
-    pendingSaves = 0
-    saving = false
-    listActivity = [:]
-    listStatus = [:]
-    hardLaborActivity = nil
-    hardLaborStatus = nil
-    reservedOrdinals = [:]
+    resetState()
     filters = TimelineFilters(
       account: nil, revision: generation << 32, rules: .empty, settled: true)
     state = .idle
@@ -168,7 +152,7 @@ public final class FilterRulesModel {
     startLoad()
   }
 
-  private func startLoad() {
+  private func resetState() {
     generation += 1
     hardLaborToken += 1
     hardLaborBackgroundTask?.cancel()
@@ -184,10 +168,15 @@ public final class FilterRulesModel {
     pendingSaves = 0
     saving = false
     listActivity = [:]
+    removingListIDs = []
     listStatus = [:]
     hardLaborActivity = nil
     hardLaborStatus = nil
     reservedOrdinals = [:]
+  }
+
+  private func startLoad() {
+    resetState()
     filters = TimelineFilters(
       account: owner?.id, revision: generation << 32, rules: .empty, settled: owner == nil)
     guard let account = owner else {
@@ -459,6 +448,7 @@ public final class FilterRulesModel {
   public func addRuleList(_ file: GitHubRuleFile) async -> RuleListOutcome {
     guard let owner, state == .ready, lists != nil else { return .discarded }
     let id = file.sourceID
+    guard !removingListIDs.contains(id) else { return .discarded }
     guard !bundles.contains(where: { $0.manifest.source.id == id }),
       !unreadableSources.contains(id), listActivity[id] == nil
     else { return .duplicate }
@@ -475,7 +465,7 @@ public final class FilterRulesModel {
   /// Resolves the list's ref again; a new commit is verified before it replaces the old one.
   @discardableResult
   public func updateRuleList(_ id: String) async -> RuleListOutcome {
-    guard let owner, state == .ready, lists != nil,
+    guard let owner, state == .ready, lists != nil, !removingListIDs.contains(id),
       let bundle = bundles.first(where: { $0.manifest.source.id == id }),
       let file = bundle.manifest.github
     else { return .discarded }
@@ -487,9 +477,11 @@ public final class FilterRulesModel {
   }
 
   public func removeRuleList(_ id: String) {
-    guard let owner, state == .ready, bundles.contains(where: { $0.manifest.source.id == id })
+    guard let owner, state == .ready, !removingListIDs.contains(id),
+      bundles.contains(where: { $0.manifest.source.id == id })
     else { return }
-    // Any check still running for this list is dropped.
+    // Any check still running or queued for this list is dropped and cannot re-add it.
+    removingListIDs.insert(id)
     nextListToken += 1
     listTokens[id] = nextListToken
     listActivity[id] = nil
@@ -503,9 +495,15 @@ public final class FilterRulesModel {
         try await store.removeBundle(id, owner: owner)
         await self?.removed(id, generation: expected)
       } catch {
-        self?.saveFinished(failed: true, generation: expected)
+        self?.removeFailed(id, generation: expected)
       }
     }
+  }
+
+  private func removeFailed(_ id: String, generation expected: UInt64) {
+    guard !isInvalidated, generation == expected else { return }
+    removingListIDs.remove(id)
+    saveFinished(failed: true, generation: expected)
   }
 
   private func removed(_ id: String, generation expected: UInt64) async {
@@ -514,6 +512,7 @@ public final class FilterRulesModel {
     let compiled = await FilterRuleSet.compileInBackground(
       local + nextBundles.flatMap(\.rules), reusing: filters.rules)
     guard !isInvalidated, generation == expected else { return }
+    removingListIDs.remove(id)
     bundles = nextBundles
     applyCompiled(compiled)
     saveFinished(failed: false, generation: expected)
@@ -530,7 +529,10 @@ public final class FilterRulesModel {
     let expected = generation
     listTokens[id] = token
     listActivity[id] = current == nil ? .adding : .updating
-    func live() -> Bool { generation == expected && listTokens[id] == token }
+    func live() -> Bool {
+      !isInvalidated && generation == expected && listTokens[id] == token
+        && !removingListIDs.contains(id)
+    }
     defer { if live() { listActivity[id] = nil } }
 
     let manifest: FilterRuleBundleManifest
@@ -561,20 +563,35 @@ public final class FilterRulesModel {
     let store = self.store
     let outcome: RuleListOutcome = await withCheckedContinuation { continuation in
       enqueue { [weak self] in
+        // Re-check membership, removal state, and token on the serialized queue BEFORE writing
+        // to the store so an overlapping removal can never be undone by a queued update.
+        guard let self, !self.isInvalidated, self.generation == expected,
+          self.listTokens[id] == token, !self.removingListIDs.contains(id)
+        else {
+          continuation.resume(returning: .discarded)
+          return
+        }
+        let present = self.bundles.contains(where: { $0.manifest.source.id == id })
+        if current != nil {
+          guard present else {
+            continuation.resume(returning: .discarded)
+            return
+          }
+        } else if present {
+          continuation.resume(returning: .duplicate)
+          return
+        }
         do {
           try await store.saveBundle(bundle, owner: owner)
         } catch {
-          if let self, !self.isInvalidated, self.generation == expected,
-            self.listTokens[id] == token
-          {
+          if !self.isInvalidated, self.generation == expected, self.listTokens[id] == token {
             self.saveFailed = true
           }
           continuation.resume(returning: .saveFailed)
           return
         }
-        // A removal or a newer check queued behind this save decides what stays.
-        guard let self, !self.isInvalidated, self.generation == expected,
-          self.listTokens[id] == token
+        guard !self.isInvalidated, self.generation == expected, self.listTokens[id] == token,
+          !self.removingListIDs.contains(id)
         else {
           continuation.resume(returning: .discarded)
           return
@@ -748,78 +765,5 @@ public final class FilterRulesModel {
       await previous?.value
       await work()
     }
-  }
-}
-
-private nonisolated struct PreparedFilterLoad: Sendable {
-  let stored: StoredFilterRules
-  let compiled: Result<FilterRuleSet, FilterActivationFailure>
-  let feedKeywords: KeywordMatcher
-  let replyKeywords: KeywordMatcher
-  let hardLabor: HardLaborHandleMatcher
-}
-
-private nonisolated enum KeywordSaveResult: Sendable {
-  case saved(KeywordFilterList, KeywordMatcher)
-  case invalid(KeywordFilterValidationError)
-  case failed
-}
-
-private nonisolated enum FilterRulesBackground {
-  static func startLoad(
-    after previous: Task<Void, Never>?,
-    store: any FilterRuleStoring,
-    owner: AccountRef,
-    deliver: @escaping @MainActor @Sendable (PreparedFilterLoad?) -> Void
-  ) -> Task<Void, Never> {
-    Task {
-      await previous?.value
-      let prepared = await loadAndPrepare(store: store, owner: owner)
-      await deliver(prepared)
-    }
-  }
-
-  @concurrent
-  static func loadAndPrepare(
-    store: any FilterRuleStoring, owner: AccountRef
-  ) async -> PreparedFilterLoad? {
-    do {
-      let stored = try await store.read(owner: owner)
-      let compiled = FilterRuleSet.compile(stored.local + stored.bundles.flatMap(\.rules))
-      let feedKeywords = (stored.keywords[.feed] ?? .empty).makeMatcher()
-      let replyKeywords = (stored.keywords[.replies] ?? .empty).makeMatcher()
-      let hardLabor = stored.hardLabor.makeMatcher()
-      return PreparedFilterLoad(
-        stored: stored, compiled: compiled, feedKeywords: feedKeywords,
-        replyKeywords: replyKeywords, hardLabor: hardLabor)
-    } catch {
-      return nil
-    }
-  }
-
-  @concurrent
-  static func prepareAndSaveKeywords(
-    _ text: String, scope: KeywordFilterScope, owner: AccountRef, store: any FilterRuleStoring
-  ) async -> KeywordSaveResult {
-    let list: KeywordFilterList
-    do { list = try KeywordFilterList(text: text) } catch { return .invalid(error) }
-    do {
-      try await store.saveKeywords(list, scope: scope, owner: owner)
-    } catch {
-      return .failed
-    }
-    return .saved(list, list.makeMatcher())
-  }
-
-  @concurrent
-  static func saveHardLaborAndMakeMatcher(
-    _ list: HardLaborFilterList, owner: AccountRef, store: any FilterRuleStoring
-  ) async -> HardLaborHandleMatcher? {
-    do {
-      try await store.saveHardLabor(list, owner: owner)
-    } catch {
-      return nil
-    }
-    return list.makeMatcher()
   }
 }

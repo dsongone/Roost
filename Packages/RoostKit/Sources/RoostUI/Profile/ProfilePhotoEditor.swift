@@ -249,7 +249,6 @@ nonisolated enum ProfilePhotoEditorWork {
     isClosed = true
     generation &+= 1
     preparing = false
-    currentWork?.cancel()
     currentWork = nil
     let pendingWork = Array(activeWork.values)
     for task in pendingWork { task.cancel() }
@@ -363,7 +362,6 @@ nonisolated enum ProfilePhotoEditorWork {
             .disabled(busy)
           }
         }
-        // An editor's status sits in a bar over the bottom edge, as the profile editor's does.
         .pageStatusBars(edge: .bottom) {
           status
         }

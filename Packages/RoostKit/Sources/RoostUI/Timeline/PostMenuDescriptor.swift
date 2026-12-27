@@ -119,33 +119,30 @@ nonisolated enum PostMenuBuilder {
     var nodes: [PostMenuNode] = []
 
     // 1. Top compact palette: Share via…, Copy link, Share as Image
-    if post.canonicalLink != nil || (context.canExportPostImage && post.available && post.id != nil)
-    {
-      var palette: [PostMenuItem] = []
-      if let url = post.canonicalLink {
-        palette.append(
-          PostMenuItem(
-            title: String(localized: "Share via…"),
-            systemImage: "square.and.arrow.up",
-            action: .shareVia(url)))
-        palette.append(
-          PostMenuItem(
-            title: String(localized: "Copy link"),
-            systemImage: "link",
-            action: .copyLink(url)))
-      }
-      if context.canExportPostImage, post.available, post.id != nil {
-        palette.append(
-          PostMenuItem(
-            title: String(localized: "Share as image"),
-            systemImage: "photo.on.rectangle.angled",
-            identifier: "post-share-image",
-            action: .shareAsImage(exportTranslation)))
-      }
-      if !palette.isEmpty {
-        nodes.append(.compactPalette(palette))
-        nodes.append(.divider)
-      }
+    var palette: [PostMenuItem] = []
+    if let url = post.canonicalLink {
+      palette.append(
+        PostMenuItem(
+          title: String(localized: "Share via…"),
+          systemImage: "square.and.arrow.up",
+          action: .shareVia(url)))
+      palette.append(
+        PostMenuItem(
+          title: String(localized: "Copy link"),
+          systemImage: "link",
+          action: .copyLink(url)))
+    }
+    if context.canExportPostImage, post.available, post.id != nil {
+      palette.append(
+        PostMenuItem(
+          title: String(localized: "Share as image"),
+          systemImage: "photo.on.rectangle.angled",
+          identifier: "post-share-image",
+          action: .shareAsImage(exportTranslation)))
+    }
+    if !palette.isEmpty {
+      nodes.append(.compactPalette(palette))
+      nodes.append(.divider)
     }
 
     // 2. Open in new window
@@ -426,7 +423,6 @@ nonisolated enum PostMenuBuilder {
           title: String(localized: "Save all post media (\(media.count))"),
           systemImage: "square.and.arrow.down.on.square",
           identifier: "media-save-all",
-          disabled: media.isEmpty,
           action: .saveMedia(media.map(\.id), nil)))
     ]
     let videos = media.filter { $0.kind == .video }

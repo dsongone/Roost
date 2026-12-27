@@ -1,4 +1,3 @@
-import CryptoKit
 public import Foundation
 internal import GRDB
 import RoostDiagnostics
@@ -68,10 +67,6 @@ public actor MediaLayoutLockStore: MediaLayoutLockStoring {
     self.flushDelay = flushDelay
   }
   deinit { flushTask?.cancel() }
-
-  nonisolated static func partitionDigest(for account: AccountID) -> String {
-    (try? Data.sortedJSON(account).sha256Hex) ?? Data(account.storageKey.utf8).sha256Hex
-  }
 
   /// Synchronous removal of `account`'s media layout data (both SQLite and any legacy JSON file).
   public nonisolated static func removeAccountFileOnDisk(root: URL, account: AccountID) throws {

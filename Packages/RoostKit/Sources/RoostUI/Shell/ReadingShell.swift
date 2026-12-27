@@ -14,6 +14,7 @@
     let synthetic: Bool
     @Binding var managingAccounts: Bool
     let sessionRecovery: SessionRecoveryPrompt?
+    let allowsShareImport: Bool
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.openURL) var openURL
     @Environment(\.readingDiagnostics.appOpeningRequests) var openingRequests
@@ -66,7 +67,7 @@
     package init(
       account: AccountRef, service: AccountService, features: any ReadingFeaturesProviding,
       navigation: SceneNavigation, synthetic: Bool, managingAccounts: Binding<Bool>,
-      sessionRecovery: SessionRecoveryPrompt? = nil
+      sessionRecovery: SessionRecoveryPrompt? = nil, allowsShareImport: Bool = true
     ) {
       self.account = account
       self.service = service
@@ -75,6 +76,7 @@
       self.synthetic = synthetic
       _managingAccounts = managingAccounts
       self.sessionRecovery = sessionRecovery
+      self.allowsShareImport = allowsShareImport
       _actionConfirmation = State(initialValue: ActionConfirmation(owner: account))
       _keyboard = State(initialValue: ReadingKeyboardCoordinator(owner: account))
       _chrome = State(initialValue: ReadingChromeCoordinator(owner: account))
@@ -236,8 +238,12 @@
           pinned.sceneActivity(scenePhase == .active, renderingID: pinned.renderingID)
         }
         .modifier(PinnedNetworkPathSync(network: features.reading.network, pinned: pinned))
-        // Coming back from another app's share sheet imports pending shares.
-        .task(id: scenePhase == .active) { await importShares() }
+        // Coming back from another app's share sheet imports pending shares only into the
+        // main window's active ready account, never a secondary/post window.
+        .task(id: canImportShares) {
+          guard canImportShares else { return }
+          await importShares()
+        }
         // Cache retention waits until the opening pages have read their snapshots, so it never
         // competes with them; leaving the foreground first cancels the wait.
         .task(id: scenePhase == .active) {
@@ -281,6 +287,5 @@
         }
     }
 
-    /// The bottom notices: which one shows, when a newer one replaces it, and when it fades.
   }
 #endif

@@ -227,9 +227,11 @@ public actor PublishCoordinator {
     }
     guard draft.revision != nil else { return nil }
     if let receipt = try await drafts.publication(for: draft.id, owner: owner) {
+      try Task.checkCancellation()
       if receipt.post != nil, !receipt.verificationPending {
         await cleanupConfirmedPublication(receipt, owner: owner)
       }
+      try Task.checkCancellation()
       let snapshot = restoredSnapshot(for: draft, receipt: receipt, owner: owner)
       if let active = jobs[draft.id], active.snapshot.phase.isRunning {
         guard active.snapshot.owner == owner else {
@@ -240,6 +242,13 @@ public actor PublishCoordinator {
       jobs[draft.id] = Job(snapshot: snapshot, revisions: [receipt.revision])
       changed()
       return snapshot
+    }
+    try Task.checkCancellation()
+    if let active = jobs[draft.id], active.snapshot.phase.isRunning {
+      guard active.snapshot.owner == owner else {
+        throw PublishFailure(stage: .preparing, draft: draft)
+      }
+      return active.snapshot
     }
     if reconcileRestoredWithoutReceipt(draft, owner: owner) {
       changed()
@@ -328,6 +337,7 @@ public actor PublishCoordinator {
   }
 
   private func reconcileRestoredWithoutReceipt(_ draft: Draft, owner: AccountRef) -> Bool {
+    guard jobs[draft.id]?.snapshot.phase.isRunning != true else { return false }
     var mutated = false
     if let existing = jobs[draft.id], existing.snapshot.owner != owner {
       jobs[draft.id] = nil
@@ -341,7 +351,13 @@ public actor PublishCoordinator {
       case .completed(let post), .confirmedEarlier(let post):
         updateJobSnapshot(previous, phase: .confirmedEarlier(post), draft: draft)
         mutated = true
-      default: break
+      case .failed, .cancelled, .interrupted, .needsVerification:
+        // No durable publication receipt exists and the draft moved to a newer user-edited
+        // revision, so any earlier non-running failure/cancel/interruption is superseded.
+        jobs[draft.id] = nil
+        mutated = true
+      case .preparing, .uploading, .metadata, .publishing, .verifying:
+        break
       }
     }
     return mutated

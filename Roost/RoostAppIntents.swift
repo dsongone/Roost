@@ -14,10 +14,6 @@ struct PostIntent: AppIntent {
   }
   @Dependency private var requests: AppOpeningRequests
   init() {}
-  @MainActor init(requests: AppOpeningRequests, content: String? = nil) {
-    self.content = content
-    self.requests = requests
-  }
   @MainActor func perform() async throws -> some IntentResult {
     try requests.submit(.compose(content ?? ""))
     return .result()
@@ -63,10 +59,6 @@ struct TabIntent: AppIntent {
   }
   @Dependency private var requests: AppOpeningRequests
   init() {}
-  @MainActor init(requests: AppOpeningRequests, tab: RoostIntentTab) {
-    self.tab = tab
-    self.requests = requests
-  }
   @MainActor func perform() async throws -> some IntentResult {
     try requests.submit(.tab(tab.appTab))
     return .result()

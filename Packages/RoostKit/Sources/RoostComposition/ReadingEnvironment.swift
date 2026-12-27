@@ -22,8 +22,6 @@ public import RoostUI
   @ObservationIgnored private let sharedReading: SharedReadingResources
   @ObservationIgnored private let sharedSettings: SharedSettingsResources
   @ObservationIgnored private let sharedActions: SharedActionResources
-  @ObservationIgnored private let sharedCollections: SharedCollectionResources
-  @ObservationIgnored private let sharedMediaSaving: SharedMediaSavingResources
   @ObservationIgnored let sessions: AccountSessionCoordinator
   @ObservationIgnored private let fallbackScope: AccountScope
   public private(set) var activeScope: AccountScope?
@@ -31,7 +29,6 @@ public import RoostUI
   @ObservationIgnored private let makePublishing: () -> PublishingServices
   @ObservationIgnored private var sensitiveMediaSyncTask: Task<Void, Never>?
   @ObservationIgnored private var memoryWarningObserver: MemoryWarningObserver?
-  @ObservationIgnored private var didWaitForInitialActiveAccountRead = false
 
   deinit {
     sensitiveMediaSyncTask?.cancel()
@@ -94,8 +91,6 @@ public import RoostUI
     }
   ) async throws {
     try Task.checkCancellation()
-    guard !didWaitForInitialActiveAccountRead else { return }
-    didWaitForInitialActiveAccountRead = true
     guard let scope = activeScope, let active = scope.owner else { return }
 
     let rootPreferences = sharedSettings.preferences
@@ -240,8 +235,6 @@ public import RoostUI
     self.sharedReading = sharedReading
     self.sharedSettings = sharedSettings
     self.sharedActions = sharedActions
-    self.sharedCollections = sharedCollections
-    self.sharedMediaSaving = sharedMediaSaving
 
     var resolvePublishingRef: (() -> PublishingServices)?
     var resolveCachedPublishingRef: (() -> PublishingServices?)?
@@ -305,6 +298,10 @@ public import RoostUI
     -> ShareImportReport?
   {
     guard let shares = core.shares, !core.scope.importingShares else { return nil }
+    guard let snapshot = core.service.current,
+      snapshot.activeAccount == account.id,
+      snapshot.accounts.contains(where: { $0.reference == account && $0.status == .ready })
+    else { return nil }
     core.scope.importingShares = true
     defer { core.scope.importingShares = false }
     return await shares.importPending(into: account, includeMessages: includeMessages)
@@ -381,10 +378,8 @@ public import RoostUI
   }
 
   private func performSynchronize(_ snapshot: SessionSnapshot) async {
-    guard snapshot.revision >= core.scope.revision else { return }
     let isRetrySameRevision =
       core.scope.completedRevision == snapshot.revision && !core.scope.failedSteps.isEmpty
-    core.scope.revision = snapshot.revision
     var nextFailedSteps: Set<String> = []
 
     func shouldRun(_ step: String) -> Bool {
@@ -419,7 +414,6 @@ public import RoostUI
       core.scope.completedRevision = snapshot.revision
       return
     }
-    core.scope.maintenancePasses &+= 1
     core.scope.maintainedAccounts = nil
     let owners = Set(snapshot.accounts.map(\.reference))
     let pollJournalAvailable = await recordStep(
@@ -431,6 +425,10 @@ public import RoostUI
     await sharedActions.pollVoting.synchronize(owners, journalAvailable: pollJournalAvailable)
     guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
     await sharedActions.interactions.synchronize(owners)
+    guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
+    await sharedReading.exploreSettings?.retain(owners)
+    guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
+    await sharedReading.trendFeedback?.retain(owners)
     guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
 
     guard await applySelection(snapshot) else { return }
@@ -495,6 +493,7 @@ public import RoostUI
     for account in next.values {
       guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
       await sharedReading.reader.synchronizeAccount(account)
+      await sharedReading.sharedTranslator.synchronizeAccount(account)
       await core.media.synchronizeAccount(account)
       await core.mediaLayouts.synchronizeAccount(account)
       await sharedReading.mediaLayout.warm(account: account.id)
@@ -518,6 +517,7 @@ public import RoostUI
         // freshly written disk snapshots or store state on a late removal notification.
         await core.store.synchronizeAccount(reloggedOwner)
         await core.cache.synchronizeAccount(reloggedOwner)
+        await sharedReading.sharedTranslator.synchronizeAccount(reloggedOwner)
         if let rev = newlyRemovedFromStream[id] {
           core.scope.processedRemovals[id] = rev
         }
@@ -547,6 +547,7 @@ public import RoostUI
         continue
       }
       await sharedReading.images.clearMemory(scope: .account(id))
+      await sharedReading.sharedTranslator.removeAccountIfNotActive(id)
       let clearedPage = await recordStep("pageClear:\(id.userID)", .pageRetentionFailed) {
         try await core.cache.clearIfNotActive(account: id)
       }
@@ -588,10 +589,16 @@ public import RoostUI
         guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
         let translations = await recordStep("translationRetention", .mediaRetentionFailed) {
           let known = Set(next.keys).union(core.service.credentialAuthority.activeAccountIDs())
-          try await core.translationCache.retainAccounts(known)
+          await sharedReading.sharedTranslator.retainAccounts(known)
+          let knownAfterDrain = Set(next.keys).union(
+            core.service.credentialAuthority.activeAccountIDs())
+          try await core.translationCache.retainAccounts(knownAfterDrain)
           let pending = Set((try await core.persistence.pendingRemovals()).map(\.account))
+          let knownForDB = knownAfterDrain.union(
+            core.service.credentialAuthority.activeAccountIDs())
+          guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
           try RoostCacheDatabase.retainAccounts(
-            root: core.root, retainedAccounts: known, pendingRemovalAccounts: pending)
+            root: core.root, retainedAccounts: knownForDB, pendingRemovalAccounts: pending)
         }
         guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
         let seen = await recordStep("seenRetention", .seenRetentionFailed) {
@@ -599,8 +606,10 @@ public import RoostUI
           try await core.seen.retainAccounts(known)
           if let dbDir = core.persistence.databaseFileURL?.deletingLastPathComponent() {
             let pending = Set((try await core.persistence.pendingRemovals()).map(\.account))
+            let knownForDB = known.union(core.service.credentialAuthority.activeAccountIDs())
+            guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }
             try RoostReadingDatabase.retainAccounts(
-              root: dbDir, retainedAccounts: known, pendingRemovalAccounts: pending)
+              root: dbDir, retainedAccounts: knownForDB, pendingRemovalAccounts: pending)
           }
         }
         guard core.scope.revision == snapshot.revision, !Task.isCancelled else { return }

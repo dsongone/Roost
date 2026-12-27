@@ -56,6 +56,7 @@ struct GalleryZoomAnchorModifier: ViewModifier {
 @MainActor
 final class GalleryPresentationBridge {
   var isCurrentPhotoZoomed = false
+  var isCurrentMediaViewable = true
   var hasInternalOverlay = false
   weak var playback: GalleryPlaybackModel?
   var onSelectionChanged: ((MediaIdentity) -> Void)?
@@ -67,6 +68,21 @@ final class GalleryPresentationBridge {
 
   var isNativeFullScreen: Bool {
     playback?.nativeFullScreen == true
+  }
+
+  func setCurrentPhotoZoomed(_ zoomed: Bool) {
+    isCurrentPhotoZoomed = isCurrentMediaViewable && zoomed
+  }
+
+  func resetPhotoZoom() {
+    isCurrentPhotoZoomed = false
+  }
+
+  func updateViewingAllowed(_ allowed: Bool) {
+    isCurrentMediaViewable = allowed
+    if !allowed {
+      isCurrentPhotoZoomed = false
+    }
   }
 
   func notifySelectionChanged(_ id: MediaIdentity) {
@@ -482,7 +498,7 @@ final class GalleryPresentationBridge {
     var allowsInteractiveDismissNow: Bool {
       GalleryTransitionPolicy.shouldAllowInteractiveDismiss(
         mediaKind: item.media.kind,
-        isCurrentPhotoZoomed: bridge.isCurrentPhotoZoomed,
+        isCurrentPhotoZoomed: bridge.isCurrentMediaViewable && bridge.isCurrentPhotoZoomed,
         isHoldingPlaybackRate: bridge.isHoldingPlaybackRate,
         isNativeFullScreen: bridge.isNativeFullScreen,
         hasPresentedOverlay: presentedViewController != nil || bridge.hasInternalOverlay)
@@ -534,7 +550,8 @@ final class GalleryPresentationBridge {
       let direction = (abs(velocity.x) > 1 || abs(velocity.y) > 1) ? velocity : translation
       return GalleryPhotoZoomPolicy.shouldBeginDragDismiss(
         allowsDragDismiss: true,
-        zoomScale: bridge.isCurrentPhotoZoomed ? 2 : GalleryPhotoZoomPolicy.minimumScale,
+        zoomScale: (bridge.isCurrentMediaViewable && bridge.isCurrentPhotoZoomed)
+          ? 2 : GalleryPhotoZoomPolicy.minimumScale,
         direction: direction)
     }
 

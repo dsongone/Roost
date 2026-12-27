@@ -32,7 +32,9 @@ struct RuleListRow: View {
       } else if let file = bundle.manifest.github, !file.pinsCommit, filters.canFetchRuleLists {
         Button("Update") { Task { await filters.updateRuleList(id) } }
           .buttonStyle(.borderless)
-          .disabled(filters.state != .ready)
+          .disabled(
+            filters.state != .ready || filters.saving || filters.removingListIDs.contains(id)
+          )
           .accessibilityIdentifier("update-rule-list")
       }
     }

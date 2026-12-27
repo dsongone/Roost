@@ -118,10 +118,14 @@ extension TimelinePageView {
           }
         },
         onLoadEarlierWindow: {
-          model.loadWindow()
+          if model.renderingID == renderingID, model.owns(query: query, account: account) {
+            model.loadWindow()
+          }
         },
         onLoadLaterWindow: {
-          model.loadWindow(later: true)
+          if model.renderingID == renderingID, model.owns(query: query, account: account) {
+            model.loadWindow(later: true)
+          }
         },
         onRecordStackDepth: { label in
           recordTimelineStackDepth(label)
@@ -245,7 +249,6 @@ extension TimelinePageView {
 
     func collectionNavigationLifecycle<Content: View>(_ content: Content) -> some View {
       content
-        .environment(\.timelinePageVisible, pageVisible)
         .onChange(of: pageVisible) {
           if !pageVisible { homeReselection.reset() }
         }
@@ -385,11 +388,12 @@ extension TimelinePageView {
       if isLocalSearch {
         if query.timeline == .community {
           if let community = Self.firstCommunity(in: model.localSearchRows) {
+            let readStartedAt = pageState?.lastRefresh?.startedAt
             result.items.append(.localSearchCommunityHeader)
             result.contents[.localSearchCommunityHeader] = .localSearchCommunityHeader(
-              .init(community: community, readStartedAt: pageState?.lastRefresh?.startedAt))
+              .init(community: community, readStartedAt: readStartedAt))
             result.signatures[.localSearchCommunityHeader] = .localSearchCommunityHeader(
-              community: community)
+              community: community, readStartedAt: readStartedAt)
           }
           if showsLoadedSearch {
             result.items.append(.communityLocalSearchControls)
@@ -492,8 +496,6 @@ extension TimelinePageView {
           let refreshing =
             pageState?.loads[.refresh].isLoading == true
             || (refreshFailure == nil && model.awaitingRefresh)
-          let listDeleted =
-            query.owner.map { listManagement?.deleted.contains($0) == true } == true
           let entriesRemain =
             pageState?.entries.contains {
               if case .item(.cursor) = $0.content { return false }
@@ -616,7 +618,7 @@ extension TimelinePageView {
                     showsWindowGaps: true, section: section))
                 result.signatures[segID] = .row(
                   version: version, focused: focused, revealedPosts: revealedPosts, loads: loads,
-                  canReadEarlier: canReadEarlier, windowLoading: windowLoading,
+                  readStartedAt: nil, canReadEarlier: canReadEarlier, windowLoading: windowLoading,
                   showsWindowGaps: true, isPreheated: false, mediaGrid: false, section: section)
                 result.rowVersions[segID] = version
               case .block(_, let blockIndex, _):
@@ -640,7 +642,7 @@ extension TimelinePageView {
                     showsWindowGaps: true, section: section))
                 result.signatures[segID] = .row(
                   version: version, focused: focused, revealedPosts: revealedPosts, loads: loads,
-                  canReadEarlier: canReadEarlier, windowLoading: windowLoading,
+                  readStartedAt: nil, canReadEarlier: canReadEarlier, windowLoading: windowLoading,
                   showsWindowGaps: true, isPreheated: false, mediaGrid: false, section: section)
                 result.rowVersions[segID] = version
               }
@@ -651,6 +653,9 @@ extension TimelinePageView {
             if rowIsGridTile {
               result.itemModes[itemID] = .gridTile
             }
+            let rowReadStartedAt: ContinuousClock.Instant? =
+              Self.rowUsesReadStartedAt(row, query: query)
+              ? pageState?.lastRefresh?.startedAt : nil
             result.contents[itemID] = .row(
               .init(
                 row: row, version: version, focused: focused, revealedPosts: revealedPosts,
@@ -659,9 +664,9 @@ extension TimelinePageView {
                 showsWindowGaps: !isLocalSearch, mediaGrid: rowIsGridTile, section: .full))
             result.signatures[itemID] = .row(
               version: version, focused: focused, revealedPosts: revealedPosts, loads: loads,
-              canReadEarlier: canReadEarlier, windowLoading: windowLoading,
-              showsWindowGaps: !isLocalSearch, isPreheated: false, mediaGrid: rowIsGridTile,
-              section: .full)
+              readStartedAt: rowReadStartedAt, canReadEarlier: canReadEarlier,
+              windowLoading: windowLoading, showsWindowGaps: !isLocalSearch, isPreheated: false,
+              mediaGrid: rowIsGridTile, section: .full)
             result.rowVersions[itemID] = version
 
             if headerMatch.isCommunity, showsLoadedSearch, model.loadedLocalPostCount > 0,

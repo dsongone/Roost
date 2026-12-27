@@ -9,7 +9,6 @@ enum NotificationRequestValidation {
     switch operation {
     case "advanced_filters":
       if method == "GET" {
-        guard values.isEmpty else { throw .disallowedValue }
         return
       }
       let keys: Set<String> = [
@@ -32,7 +31,11 @@ enum NotificationRequestValidation {
       guard let text = values[key]?.stringValue,
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         text.utf8.count <= (create ? 16_384 : 1024),
-        !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+        !text.unicodeScalars.contains(where: {
+          create
+            ? $0.properties.generalCategory == .control
+            : CharacterSet.controlCharacters.contains($0)
+        }),
         !create || text.count <= 140
       else { throw .disallowedValue }
       if destroy {

@@ -9,7 +9,6 @@ import RoostMedia
 import RoostNetworking
 import RoostPersistence
 import RoostPlatform
-import RoostShare
 import RoostUI
 
 @MainActor final class SharedReadingResources {
@@ -190,7 +189,12 @@ extension ReadingAssemblyCore {
         }
         return (try? await configStore.load()) ?? .default
       })
-    let sharedTranslator = SharedPostTranslator(source: routing, persistentCache: cache)
+    let sharedTranslator = SharedPostTranslator(
+      source: routing, persistentCache: cache, credentialAuthority: service.credentialAuthority)
+    sharedTranslatorRemovalToken = service.addAccountRemovalCleanup {
+      [weak sharedTranslator] account in
+      await sharedTranslator?.removeAccount(account)
+    }
     let translationSettings = TranslationSettingsModel(
       configStore: configStore,
       keyStore: keyStore,

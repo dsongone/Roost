@@ -143,7 +143,9 @@ public actor LiveListManagement: ListManaging {
       result = try await sender.send(
         profile.endpoint, bearer: profile.bearer, transactionIDs: profile.transactionIDs,
         owner: owner, browser: browser,
-        challengePolicy: .stopWithoutReplay, beforeSend: { try await claim.begin() },
+        challengePolicy: .stopWithoutReplay,
+        beforeSend: { try await claim.begin() },
+        wasDispatched: { claim.markDispatched() },
         record: { record(profile.endpoint, operation: "create-ack", failure: $0, status: $1) },
         build: {
           try .graphQL(
@@ -161,11 +163,12 @@ public actor LiveListManagement: ListManaging {
           return result
         })
     } catch {
-      try await claim.releaseIfUnsent(error)
+      try await claim.releaseIfUnsent()
       throw error
     }
-    guard let receipt = try await journal.receipt(owner: owner), receipt.details == details,
-      !receipt.confirmed
+    guard let operation = await claim.operation,
+      let receipt = try await journal.receipt(owner: owner),
+      receipt.operation == operation, receipt.details == details, !receipt.confirmed
     else { throw ListManagementError.corruptJournal }
     try await journal.identify(result.id, operation: receipt.operation, owner: owner)
     try await journal.confirm(operation: receipt.operation, owner: owner)
@@ -354,6 +357,7 @@ private actor ListCreationClaim {
   let details: ListDetails
   let owner: AccountRef
   var operation: UUID?
+  private let dispatched = PostActionDispatch()
   init(journal: ListCreationJournal, details: ListDetails, owner: AccountRef) {
     self.journal = journal
     self.details = details
@@ -362,12 +366,11 @@ private actor ListCreationClaim {
   func begin() async throws {
     operation = try await journal.claim(details, owner: owner).operation
   }
-  func releaseIfUnsent(_ error: any Error) async throws {
-    guard let operation, let failure = error as? RequestFailure else { return }
-    switch failure {
-    case .unavailable, .invalidRequest, .scheduling:
-      try await journal.releaseUnsent(operation: operation, owner: owner)
-    default: break
-    }
+  nonisolated func markDispatched() {
+    dispatched.mark()
+  }
+  func releaseIfUnsent() async throws {
+    guard let operation, !dispatched.dispatched else { return }
+    try await journal.releaseUnsent(operation: operation, owner: owner)
   }
 }

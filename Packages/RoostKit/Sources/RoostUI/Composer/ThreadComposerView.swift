@@ -56,8 +56,8 @@
     @State private var confirmingClose = false
     @State private var pendingPostedPartURL: URL?
     @State private var confirmingStopSend = false
-    @State private var confirmingDelete = false
-    @State private var confirmingNotSent = false
+    @State private var pendingDeletionGroup: ThreadDraft?
+    @State private var pendingNotSentConfirmation: ThreadUncertainAcknowledgement?
     @State private var recoveryLink = ""
     @State private var removalGroup: ThreadDraft?
     @State private var removalIDs: [UUID] = []
@@ -179,6 +179,7 @@
                 }
               }
             }
+            .disabled(model.isEmpty)
             Button(
               model.discardsWholeThreadOnClose ? "Discard thread" : "Discard changes",
               role: .destructive
@@ -197,37 +198,52 @@
             "Delete this part?", isPresented: $confirmingPartRemoval
           ) {
             Button("Delete part", role: .destructive) {
-              guard model.group == removalGroup else { return }
+              let targetGroup = removalGroup
+              let ids = removalIDs
+              removalGroup = nil
+              removalIDs = []
+              guard model.group == targetGroup else { return }
               let offsets = IndexSet(
                 model.group.items.indices.filter {
-                  removalIDs.contains(model.group.items[$0].id)
+                  ids.contains(model.group.items[$0].id)
                 })
               Task { await model.remove(offsets) }
             }
-            Button("Cancel", role: .cancel) { removalIDs = [] }
+            Button("Cancel", role: .cancel) {
+              removalGroup = nil
+              removalIDs = []
+            }
           } message: {
             Text("Only this unsent part is deleted. Posts already sent to X remain.")
           }
           .alert(
-            "Delete the local thread draft?", isPresented: $confirmingDelete
-          ) {
+            "Delete the local thread draft?",
+            isPresented: Binding(
+              get: { pendingDeletionGroup != nil },
+              set: { if !$0 { pendingDeletionGroup = nil } }),
+            presenting: pendingDeletionGroup
+          ) { target in
             Button("Delete local thread draft", role: .destructive) {
-              Task { await model.deleteLocalDraft() }
+              pendingDeletionGroup = nil
+              Task { await model.deleteLocalDraft(expected: target) }
             }
-            Button("Cancel", role: .cancel) {}
-          } message: {
+            Button("Cancel", role: .cancel) { pendingDeletionGroup = nil }
+          } message: { _ in
             Text("Posts already sent to X will remain.")
           }
           .alert(
-            "Confirm this part was not sent?", isPresented: $confirmingNotSent
-          ) {
+            "Confirm this part was not sent?",
+            isPresented: Binding(
+              get: { pendingNotSentConfirmation != nil },
+              set: { if !$0 { pendingNotSentConfirmation = nil } }),
+            presenting: pendingNotSentConfirmation
+          ) { confirmation in
             Button("I checked: not sent") {
-              if case .uncertain(let attempt) = model.publication?.phase {
-                Task { await model.acknowledgeNotSent(attempt: attempt) }
-              }
+              pendingNotSentConfirmation = nil
+              Task { await model.acknowledgeNotSent(confirmation) }
             }
-            Button("Cancel", role: .cancel) {}
-          } message: {
+            Button("Cancel", role: .cancel) { pendingNotSentConfirmation = nil }
+          } message: { _ in
             Text(
               "Check your profile and replies first. If the post exists, use its link to confirm it. A mistaken confirmation can create a duplicate."
             )
@@ -410,7 +426,7 @@
         if !model.savedIsEmpty && !model.hasUnsavedContinuation {
           ReadingMenu {
             Button("Delete local thread draft", systemImage: "trash", role: .destructive) {
-              confirmingDelete = true
+              pendingDeletionGroup = model.group
             }
             .disabled(!model.canEdit || model.sendDelay.locksEditing)
             .accessibilityIdentifier("thread-delete-local")
@@ -735,9 +751,12 @@
           .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
           .composerField()
           .accessibilityIdentifier("thread-recovery-link")
-        Button("I checked my profile and replies") { confirmingNotSent = true }
-          .font(.footnote).buttonStyle(.borderless)
-          .disabled(model.busy).accessibilityIdentifier("thread-not-sent-review")
+        Button("I checked my profile and replies") {
+          pendingNotSentConfirmation = model.pendingUncertainAcknowledgement
+        }
+        .font(.footnote).buttonStyle(.borderless)
+        .disabled(model.busy || model.pendingUncertainAcknowledgement == nil)
+        .accessibilityIdentifier("thread-not-sent-review")
       default: EmptyView()
       }
     }

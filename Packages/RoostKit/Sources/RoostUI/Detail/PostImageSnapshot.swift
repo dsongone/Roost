@@ -223,10 +223,6 @@ nonisolated struct PostImageSnapshot: Sendable, Equatable {
     }
   }
 
-  var characterCount: Int {
-    characterCount(includesTranslation: true)
-  }
-
   func characterCount(includesTranslation: Bool) -> Int {
     contents.reduce(repostedBy?.utf16.count ?? 0) { sum, value in
       let articleBlocks = value.article?.body?.blocks.map { Optional($0.text.rawText) } ?? []
@@ -253,9 +249,6 @@ struct PostImageExportRequest: Identifiable {
 }
 struct PostImageExportAction {
   let open: @MainActor (PostRowModel, PostImageTranslation?) -> Void
-  init(open: @escaping @MainActor (PostRowModel, PostImageTranslation?) -> Void) {
-    self.open = open
-  }
   @MainActor func callAsFunction(
     _ post: PostRowModel, translation: PostImageTranslation? = nil
   ) {

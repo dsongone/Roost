@@ -32,14 +32,6 @@ private actor ScriptedPaginationSource: TimelineDataSource {
     requests.filter { $0.direction == .append }.count
   }
 
-  func enqueueRefresh(_ response: Response) {
-    refreshResponses.append(response)
-  }
-
-  func enqueueAppend(_ response: Response) {
-    appendResponses.append(response)
-  }
-
   func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {
     requests.append((ticket.direction, ticket.cursor?.token))
     let response: Response
@@ -74,7 +66,6 @@ private actor ScriptedPaginationSource: TimelineDataSource {
   }
 
   func validate(_ lease: RequestLease) {}
-  func release(_ lease: RequestLease) {}
 }
 
 /// Bottom pagination boundaries across `TimelinePageModel`, `TimelineContinuation`, and

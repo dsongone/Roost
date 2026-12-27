@@ -86,6 +86,8 @@ extension TimelinePageView {
         reconcilePreheatedFocalPost()
         presentMediaIfNeeded()
       }
+      .onChange(of: model.acceptedFilterRevision) { presentMediaIfNeeded() }
+      .onChange(of: filters.settled) { presentMediaIfNeeded() }
       .onChange(of: model.cacheState) { reconcilePreheatedFocalPost() }
       .onChange(of: model.detailDeletedByYou) { reconcilePreheatedFocalPost() }
       .onChange(of: pagePhase) { reconcilePreheatedFocalPost() }
@@ -552,7 +554,7 @@ extension TimelinePageView {
   }
 
   func presentMediaIfNeeded() {
-    guard !handledMedia, let initialMedia else { return }
+    guard !handledMedia, let initialMedia, filters.settled else { return }
     let index: Int
     switch initialMedia {
     case .photo(let value), .video(let value): index = value
@@ -560,7 +562,10 @@ extension TimelinePageView {
     guard let focalPostID = Self.routeFocalPostID(query),
       let selection = Self.mediaDeepLinkSelection(
         focalPostID: focalPostID, index: index, rows: rows,
-        settings: sensitiveSettings?.settings(for: account))
+        settings: sensitiveSettings?.settings(for: account),
+        revealedPosts: revealed,
+        acceptedFilterRevision: model.acceptedFilterRevision,
+        expectedFilterRevision: filters.revision)
     else { return }
     presentGallery(
       GalleryItem(
@@ -571,6 +576,33 @@ extension TimelinePageView {
     handledMedia = true
   }
 
+  /// Whether this row renders a Follow, Join, or Pin control gated on a read-freshness barrier
+  /// (`readStartedAt`), so same-content reloads must reconfigure it even when its version stays
+  /// unchanged.
+  nonisolated static func rowUsesReadStartedAt(
+    _ row: TimelineEntryRow, query: QueryIdentity
+  ) -> Bool {
+    switch query.timeline {
+    case .list:
+      return row.children.contains {
+        if case .list(let list) = $0.content { return list.id == query.owner }
+        return false
+      }
+    case .listDiscovery:
+      return row.children.contains {
+        if case .list = $0.content { return true }
+        return false
+      }
+    case .community:
+      return row.children.contains {
+        if case .community(let community) = $0.content { return community.id == query.owner }
+        return false
+      }
+    default:
+      return false
+    }
+  }
+
   /// The route names one post; `/photo/N` opens only that post's media.
   nonisolated static func routeFocalPostID(_ query: QueryIdentity) -> PostIdentity? {
     guard query.timeline == .post, let owner = query.owner, !owner.isEmpty else { return nil }
@@ -578,12 +610,18 @@ extension TimelinePageView {
   }
 
   /// Select the focal child before any duplicate occurrence, and never fall back to another
-  /// post when the focal post's media is missing or masked.
+  /// post when the focal post's media is missing, masked, or folded behind an unrevealed filter.
   nonisolated static func mediaDeepLinkSelection(
     focalPostID: PostIdentity?, index: Int, rows: [TimelineEntryRow],
-    settings: SensitiveMediaSettings? = nil
+    settings: SensitiveMediaSettings? = nil,
+    revealedPosts: Set<String> = [],
+    acceptedFilterRevision: UInt64? = nil,
+    expectedFilterRevision: UInt64? = nil
   ) -> MediaDeepLinkSelection? {
     guard let focalPostID, index >= 0 else { return nil }
+    if let expectedFilterRevision, acceptedFilterRevision != expectedFilterRevision {
+      return nil
+    }
     let children = rows.flatMap { row in row.children.map { (row.id, row.focalChildID, $0) } }
     func post(in child: TimelineChildRow) -> PostRowModel? {
       guard case .post(let post) = child.content,
@@ -596,6 +634,7 @@ extension TimelinePageView {
     }
     let selected = focalChild ?? children.first { _, _, child in post(in: child) != nil }
     guard let selected, let post = post(in: selected.2),
+      post.filtered == nil || post.id.map({ revealedPosts.contains($0.postID) }) == true,
       post.media.indices.contains(index),
       post.mediaAccess(settings: settings, revealed: false).isAllowed
     else { return nil }

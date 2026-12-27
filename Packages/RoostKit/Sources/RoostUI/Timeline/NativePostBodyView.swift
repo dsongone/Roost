@@ -69,18 +69,19 @@
 
       self.accessibilityIdentifier = accessibilityIdentifier
       self.accessibilityLabel = layout.plainText
+      var customActions: [UIAccessibilityCustomAction] = []
       if layout.links.isEmpty {
-        accessibilityCustomActions = nil
         linkHitControl.isHidden = true
         linkHitControl.layout = nil
         linkHitControl.onOpenURL = nil
       } else {
-        accessibilityCustomActions = layout.links.map { target in
-          UIAccessibilityCustomAction(name: target.displayText) { [weak self] _ in
-            self?.onOpenURL?(target.url)
-            return true
-          }
-        }
+        customActions.append(
+          contentsOf: layout.links.map { target in
+            UIAccessibilityCustomAction(name: target.displayText) { [weak self] _ in
+              self?.onOpenURL?(target.url)
+              return true
+            }
+          })
         linkHitControl.isHidden = false
         linkHitControl.tintColor = linkColor
         linkHitControl.layout = layout
@@ -111,12 +112,20 @@
           y: placement.lastLineMidY - size.height / 2,
           width: size.width,
           height: size.height)
+        customActions.append(
+          UIAccessibilityCustomAction(name: showMoreTitle) { [weak self] _ in
+            guard let self, self.hasShowMore else { return false }
+            self.showMoreControl.onPress?()
+            return true
+          })
       } else {
         hasShowMore = false
         showMoreControl.isHidden = true
         showMoreControl.onPress = nil
         showMoreControl.accessibilityIdentifier = nil
       }
+
+      accessibilityCustomActions = customActions.isEmpty ? nil : customActions
 
       if needsRedraw {
         setNeedsDisplay()
@@ -223,15 +232,12 @@
       super.init(frame: .zero)
       backgroundColor = .clear
 
-      let initialFont = UIFont.systemFont(ofSize: ReadingTypography()[keyPath: style.size])
-      statusLabel.font = initialFont
       statusLabel.textColor = .secondaryLabel
       statusLabel.numberOfLines = 1
       statusLabel.lineBreakMode = .byTruncatingTail
       statusLabel.isHidden = true
       addSubview(statusLabel)
 
-      dotLabel.font = initialFont
       dotLabel.textColor = .secondaryLabel
       dotLabel.text = "·"
       dotLabel.isAccessibilityElement = false

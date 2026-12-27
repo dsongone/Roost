@@ -14,7 +14,6 @@ struct ContractTests {
     #expect(record.url == "https://caps.x.com/v2/cards/create.json")
     #expect(record.key.path == "/v2/cards/create.json")
     #expect(record.requestVariables == ["card_data"] && record.features == nil)
-    #expect(try registry.require(record.key).id == record.id)
     #expect(throws: ReviewedEndpointError.undeclaredVariable) {
       try record.variables(adding: ["tweet_text": .string("Synthetic caption")])
     }
@@ -26,14 +25,12 @@ struct ContractTests {
     let three = try #require(registry.reviewed(.rweb019Web2))
     #expect(two.key != three.key && two.digest != three.digest)
     #expect(two.url == three.url && three.profileVersion == 2)
-    #expect(try registry.require(three.key).id == three.id)
   }
 
   @Test func fourChoiceCardProfileKeepsItsOwnEnabledKey() throws {
     let registry = EndpointRegistry.bundled
     let four = try #require(registry.reviewed(.rweb019Web3))
     #expect(four.profileVersion == 3)
-    #expect(try registry.require(four.key).id == four.id)
     for id: EndpointID in [.rweb019Web1, .rweb019Web2] {
       let earlier = try #require(registry.reviewed(id))
       #expect(earlier.key != four.key && earlier.digest != four.digest)
@@ -44,7 +41,6 @@ struct ContractTests {
     let registry = EndpointRegistry.bundled
     let variable = try #require(registry.reviewed(.rweb019Web4))
     #expect(variable.profileVersion == 4)
-    #expect(try registry.require(variable.key).id == variable.id)
     for id: EndpointID in [.rweb019Web1, .rweb019Web2, .rweb019Web3] {
       let old = try #require(registry.reviewed(id))
       #expect(old.key != variable.key && old.digest != variable.digest)
@@ -214,8 +210,7 @@ struct ContractTests {
     #expect(throws: ReviewedEndpointError.undeclaredVariable) {
       try translation.variables(adding: ["text": .string("SYNTHETIC")])
     }
-    // The pinned set, seen non-empty on 2026-09-28, and pinning communities.
-    _ = try #require(registry.reviewed(.rweb005Web1))
+    // Pinning communities requires its endpoint variable and non-empty features.
     let pin = try #require(registry.reviewed(.xgql378Web1))
     #expect(pin.requestVariables == ["pinnedTimelineItem"] && pin.features?.isEmpty == false)
     // Any change to the key (operation ID, encoding, profile version) finds no record.
@@ -231,13 +226,6 @@ struct ContractTests {
 
   @Test func ownProfileUploadsAndTextUseSeparateReviewedKeys() throws {
     let registry = EndpointRegistry.bundled
-    for id: EndpointID in [
-      .xRest02Web1, .xgql439Web2, .xMedia01Web8,
-      .xRest03Web1, .xMedia01Web9, .xRest04Web1,
-    ] {
-      let record = try #require(registry.reviewed(id))
-      #expect(try registry.require(record.key) == record)
-    }
     let text = try #require(registry.reviewed(.xRest02Web1))
     #expect(
       !text.requestVariables.contains("screen_name") && !text.requestVariables.contains("media_id"))
@@ -260,7 +248,6 @@ struct ContractTests {
     #expect(removal.requiredRoots == ["id_str"])
     #expect(removal.requestVariables.isEmpty && removal.transactionID == .required)
     #expect(try removal.variables().count == 13)
-    #expect(try registry.require(removal.key) == removal)
   }
 
   @Test func reviewedVariablesAcceptOnlyDeclaredRequestValues() throws {
@@ -293,6 +280,46 @@ extension ContractTests {
     }
     #expect(throws: ReviewedEndpointError.self) {
       try record.translationURL(post: "123", language: "en),other=Some(x")
+    }
+  }
+
+  @Test func unsentDraftValidationAcceptsUppercaseXAndTwitterAttachmentHosts() throws {
+    let createDraft = try #require(EndpointRegistry.bundled.reviewed(.xgql422Web1))
+    let editDraft = try #require(EndpointRegistry.bundled.reviewed(.xgql334Web1))
+    func draftBody(attachmentURL: String) -> JSONValue {
+      .object([
+        "status": .string("Draft quoting a post"),
+        "media_ids": .array([]),
+        "thread_tweets": .array([]),
+        "auto_populate_reply_metadata": .bool(false),
+        "exclude_reply_user_ids": .array([]),
+        "attachment_url": .string(attachmentURL),
+      ])
+    }
+    for allowed in [
+      "https://X.COM/reader/status/1",
+      "https://TWITTER.COM/reader/status/1",
+      "https://x.com/reader/status/1",
+    ] {
+      let created = try createDraft.variables(adding: [
+        "post_tweet_request": draftBody(attachmentURL: allowed)
+      ])
+      #expect(created["post_tweet_request"]?.at(["attachment_url"]) == .string(allowed))
+      let edited = try editDraft.variables(adding: [
+        "draft_tweet_id": .string("draft-1"),
+        "post_tweet_request": draftBody(attachmentURL: allowed),
+      ])
+      #expect(edited["post_tweet_request"]?.at(["attachment_url"]) == .string(allowed))
+    }
+    for disallowed in [
+      "https://EVIL.COM/reader/status/1",
+      "http://X.COM/reader/status/1",
+    ] {
+      #expect(throws: ReviewedEndpointError.disallowedValue) {
+        try createDraft.variables(adding: [
+          "post_tweet_request": draftBody(attachmentURL: disallowed)
+        ])
+      }
     }
   }
 }

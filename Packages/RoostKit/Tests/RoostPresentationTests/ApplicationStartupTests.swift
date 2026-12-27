@@ -1,9 +1,7 @@
-import Foundation
 import RoostTestSupport
 import Testing
 
 @testable import RoostComposition
-@testable import RoostUI
 
 private enum StartupFailure: Error { case expected }
 

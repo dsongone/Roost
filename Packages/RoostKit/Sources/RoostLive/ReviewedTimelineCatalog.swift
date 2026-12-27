@@ -18,11 +18,6 @@ public struct ReviewedTimelineCatalog: TimelineRequestCatalog {
 
   public func profile(for query: QueryIdentity, browser: BrowserProfile) -> TimelineRequestProfile?
   {
-    if !query.excludedTopicIDs.isEmpty {
-      guard case .home(_, .ranked, let excludedTopicIDs) = TimelineQuery(query) else { return nil }
-      return excludingTopicsProfile(
-        excludedTopicIDs: excludedTopicIDs, query: query, browser: browser)
-    }
     if let lookup = EntityLookup(query) {
       return entityLookupProfile(lookup, query: query, browser: browser)
     }

@@ -99,7 +99,6 @@ struct DiagnosticReportsView: View {
           }
         }
       }
-      // The page's own state, last.
       if loading || loadFailed {
         Section {
           if loading { StatusRow(working: Text("Loading…")) }

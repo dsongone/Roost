@@ -21,7 +21,6 @@ public enum GifCatalogNormalizer {
   }
 
   static func page(_ data: JSONValue, path: [String]) throws -> GifPage {
-    guard data.objectValue != nil else { throw GifDecodingError.unusable }
     if let errors = data.at(["errors"])?.arrayValue, !errors.isEmpty {
       throw GifDecodingError.unusable
     }

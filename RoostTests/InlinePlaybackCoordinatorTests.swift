@@ -114,7 +114,6 @@ import Testing
     coordinator.evaluateNow(forceImmediate: true)
     #expect(auto.isSelectedByController)
 
-    // User paused.
     auto.markManualPause()
     coordinator.tileDidPause(id: auto.id)
     coordinator.evaluateNow(forceImmediate: true)
@@ -137,7 +136,6 @@ import Testing
     coordinator.evaluateNow(forceImmediate: true)
     #expect(auto.isVisibleInViewport && auto.isSelectedByController)
 
-    // Page hidden.
     coordinator.setPageVisibility(visible: false, playbackSuspended: false)
     coordinator.evaluateNow(forceImmediate: true)
     #expect(!auto.isVisibleInViewport && !auto.isSelectedByController)

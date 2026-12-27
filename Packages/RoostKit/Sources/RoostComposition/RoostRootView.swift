@@ -25,16 +25,20 @@
     @State private var managingAccounts = false
     @State private var directLogin: LoginPresentation? = nil
     @State private var directLoginError: String? = nil
-    @State private var launchAppearance = LaunchAppearance.read()
+    @State private var launchAppearance: LaunchAppearance
     public init(model: ApplicationModel) {
       self.model = model
       postWindow = nil
       isPostWindow = false
+      _launchAppearance = State(
+        initialValue: model.usesIsolatedNamespace ? LaunchAppearance() : LaunchAppearance.read())
     }
     public init(model: ApplicationModel, postWindow: PostWindowRoute?) {
       self.model = model
       self.postWindow = postWindow
       isPostWindow = true
+      _launchAppearance = State(
+        initialValue: model.usesIsolatedNamespace ? LaunchAppearance() : LaunchAppearance.read())
     }
     private var selectedAccount: AccountSessionSnapshot? {
       guard let snapshot = model.service?.current else { return nil }
@@ -103,7 +107,9 @@
         .onChange(of: shownAppearance) { _, shown in
           guard let shown, shown != launchAppearance else { return }
           launchAppearance = shown
-          shown.write()
+          if !model.usesIsolatedNamespace {
+            shown.write()
+          }
         }
     }
 
@@ -134,7 +140,8 @@
                 navigation: navigation, synthetic: model.usesSyntheticLogin,
                 managingAccounts: $managingAccounts,
                 sessionRecovery: isPostWindow
-                  ? nil : sessionRecoveryPrompt(for: account, service: service)
+                  ? nil : sessionRecoveryPrompt(for: account, service: service),
+                allowsShareImport: !isPostWindow
               )
               .id(account.reference)
             } else {
@@ -464,7 +471,6 @@
     let account: AccountRef
   }
 
-  /// What the reading environment was last brought up to date with.
   private struct ReadingSync: Hashable {
     let revision: UInt64?
     let reading: ObjectIdentifier?
@@ -506,7 +512,6 @@
     private func fallbackLine(
       _ account: AccountSessionSnapshot, among accounts: [AccountSessionSnapshot]
     ) -> String? {
-      guard username(account) == nil else { return nil }
       let name = distinguishingName(account, among: accounts)
       return name == displayName(account) ? nil : name
     }
@@ -635,7 +640,6 @@
             }
             .accessibilityIdentifier("accounts-list")
           } else {
-            // The same brand header as About, and the one action that moves this page forward.
             VStack(spacing: BrandHeader.actionSpacing) {
               BrandHeader()
               Button("Sign in with X") { beginLogin() }

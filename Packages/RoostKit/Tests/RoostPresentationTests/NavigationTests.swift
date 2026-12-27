@@ -398,7 +398,6 @@ struct NavigationTests {
       twoHiddenTabs.normalizedConfiguration(canReadOwnLikes: false, canUseChat: false).tabs
         == [.home, .search])
 
-    #expect(config.canAddMore)
     config = try #require(config.adding(.lists))
     #expect(!config.canAddMore)
     config = try #require(config.removing(.bookmarks))

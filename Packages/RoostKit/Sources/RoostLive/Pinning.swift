@@ -68,7 +68,6 @@ public struct ReviewedPinningCatalog: Sendable {
 public struct LivePinning: PinnedTimelinesChanging {
   private let sender: LiveRequestSender
   private let catalog: ReviewedPinningCatalog?
-  private let challenges: ChallengeCoordinator
 
   /// Without a catalog nothing can be pinned (local test accounts never reach X).
   public init(
@@ -77,7 +76,6 @@ public struct LivePinning: PinnedTimelinesChanging {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   static func item(_ target: PinnedTimelineTarget) -> JSONValue {

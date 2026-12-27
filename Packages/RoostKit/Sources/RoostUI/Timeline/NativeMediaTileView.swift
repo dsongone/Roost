@@ -19,7 +19,6 @@
       let columnWidth: CGFloat
       let scale: CGFloat
       let isCarouselCurrent: Bool
-      let revealedMediaWarning: Bool
       let zoomIdentity: ReadingZoomIdentity?
       let zoomScope: ReadingZoomScope?
       let playbackContext: MediaPlaybackContext?
@@ -51,7 +50,7 @@
     private let openControl = UIControl()
     let imageView = UIImageView()
     private let placeholderIcon = UIImageView()
-    private let retryButton = UIButton(type: .system)
+    let retryButton = UIButton(type: .system)
     let playerView = NativeInlinePlayerView()
     let bufferingIndicator = UIActivityIndicatorView(style: .medium)
     let playControl = BoundedPostControl()
@@ -85,7 +84,6 @@
     var registeredPlaybackID: UUID?
     var lastPlaybackTaskInput: PlaybackTaskInput?
     var playbackTask: Task<Void, Never>?
-    /// Shows the buffering spinner once a stall has lasted `bufferingDelay`.
     var bufferingReveal: Task<Void, Never>?
     var countdownTimer: Timer?
     var systemAutoplayEnabled: Bool = unsafe UIAccessibility.isVideoAutoplayEnabled
@@ -309,7 +307,6 @@
         columnWidth: current.columnWidth,
         scale: current.scale,
         isCarouselCurrent: isCurrent,
-        revealedMediaWarning: current.revealedMediaWarning,
         zoomIdentity: current.zoomIdentity,
         zoomScope: current.zoomScope,
         playbackContext: current.playbackContext,
@@ -342,13 +339,10 @@
       tearDownResources()
       config = nil
       imageView.image = nil
-      imageView.isHidden = false
       placeholderIcon.isHidden = true
       retryButton.isHidden = true
       altButton.isHidden = true
       playControl.prepareForReuse()
-      playControl.isHidden = true
-      failureBanner.isHidden = true
       lastReportedBounds = .zero
     }
 
@@ -457,6 +451,7 @@
           if self.imageView.image == nil {
             self.placeholderIcon.isHidden = false
             self.retryButton.isHidden = false
+            self.setNeedsLayout()
           }
         }
       }

@@ -66,7 +66,6 @@ PACKAGE_RESOLVED_PATHS = (
 OPTIONAL_WORKSPACE_RESOLVED_PATH = 'Roost.xcworkspace/xcshareddata/swiftpm/Package.resolved'
 
 FORBIDDEN_VALIDATION_FLAGS = ('-skipMacroValidation', '-skipPackagePluginValidation')
-FORBIDDEN_PRODUCTION_MACRO_TOKENS = ('swift-syntax', 'SwiftSyntax')
 
 # Apple framework ownership boundaries across RoostKit source targets.
 FRAMEWORK_OWNERS = {

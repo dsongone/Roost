@@ -1,6 +1,4 @@
-import Observation
 import UIKit
-import WebKit
 
 /// Rendering is checked on actual display callbacks; waiting never invents a render delay.
 @MainActor private final class NativeFrames: NSObject {
@@ -47,33 +45,4 @@ import WebKit
   frames.start()
   defer { frames.stop() }
   _ = try await frames.events.next()
-}
-
-/// Synthetic pages explicitly signal DOM readiness and completion of their scripted work.
-@MainActor @Observable final class TestWebSignals: NSObject, WKScriptMessageHandler {
-  private(set) var ready = false
-  private(set) var finished = false
-  init(_ configuration: WKWebViewConfiguration) {
-    super.init()
-    configuration.userContentController.add(self, name: "roostTestSignals")
-    configuration.userContentController.addUserScript(
-      WKUserScript(
-        source: """
-          (() => {
-            const notify = kind => webkit.messageHandlers.roostTestSignals.postMessage(kind);
-            let finished = false;
-            Object.defineProperty(window, '__finished', {
-              configurable: true, get: () => finished,
-              set: value => { finished = value; if (value === true) notify('finished'); }
-            });
-            document.addEventListener('DOMContentLoaded', () => notify('ready'), {once:true});
-          })();
-          """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-  }
-  func userContentController(
-    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
-  ) {
-    if message.body as? String == "ready" { ready = true }
-    if message.body as? String == "finished" { finished = true }
-  }
 }

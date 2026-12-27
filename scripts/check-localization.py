@@ -21,7 +21,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Each catalog with the sources whose strings it translates.
 CATALOGS = [
     ([ROOT / 'Packages/RoostKit/Sources/RoostComposition', ROOT / 'Packages/RoostKit/Sources/RoostUI',
       ROOT / 'Packages/RoostKit/Sources/RoostApplication', ROOT / 'Packages/RoostKit/Sources/RoostPlatform',
@@ -40,7 +39,6 @@ INITIALIZERS = (
     'Stepper|DatePicker|GroupBox|PhotosPicker|ControlGroup|Summary|PageStatusBarButton|'
     'ModalConfirmButton|ReadingMenu')
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
-FIRST_LITERAL = re.compile(r'\b(?:' + INITIALIZERS + r')\(\s*' + LITERAL)
 LOCALIZED = re.compile(r'String\(\s*localized:\s*' + LITERAL)
 PROMPT = re.compile(r'\bprompt:\s*' + LITERAL)
 SPECIFIER = re.compile(r'%(?:(\d+)\$)?(lld|ld|d|@|lf|f)')

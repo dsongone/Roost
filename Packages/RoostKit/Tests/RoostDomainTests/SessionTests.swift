@@ -224,4 +224,93 @@ struct SessionTests {
     try await registry.select(first)
     await #expect(throws: SessionError.self) { try await registry.validate(firstPage) }
   }
+
+  @Test func completeLoginAndCompleteRemovalPublishOncePerMutation() async throws {
+    let registry = try await emptyRegistry()
+    let stream = await registry.snapshots()
+    var iterator = stream.makeAsyncIterator()
+    let initial = try #require(await iterator.next())
+    #expect(initial.revision == 1)
+
+    _ = try await add(first, to: registry)
+    // Drain the stream up to the current snapshot revision before checking single-bump login.
+    let beforeLogin = await registry.snapshot()
+    var latest = initial
+    while latest.revision < beforeLogin.revision {
+      latest = try #require(await iterator.next())
+    }
+
+    let login = try await registry.beginLogin()
+    let secondRef = try await registry.prepareLogin(login, account: second)
+    let afterBegin = await registry.snapshot()
+    while latest.revision < afterBegin.revision {
+      latest = try #require(await iterator.next())
+    }
+
+    try await registry.completeLogin(
+      login, registration: AccountRegistration(id: second, loginContextID: login.contextID),
+      cookieRevision: 1)
+    let afterComplete = await registry.snapshot()
+    #expect(afterComplete.revision == afterBegin.revision + 1)
+    #expect(afterComplete.activeAccount == second)
+    let emittedComplete = try #require(await iterator.next())
+    #expect(emittedComplete.revision == afterBegin.revision + 1)
+    #expect(emittedComplete.activeAccount == second)
+
+    // Next mutation (`activateLocalSession`) must immediately follow with +1 (no hidden duplicate).
+    try await registry.activateLocalSession(secondRef)
+    let emittedActivate = try #require(await iterator.next())
+    #expect(emittedActivate.revision == afterBegin.revision + 2)
+
+    // Removing the active account (`second`) switches back to `first` in a single publish.
+    let removal = try await registry.beginRemoval(second)
+    let afterBeginRemoval = await registry.snapshot()
+    var synced = emittedActivate
+    while synced.revision < afterBeginRemoval.revision {
+      synced = try #require(await iterator.next())
+    }
+    _ = try await registry.completeRemoval(removal)
+    let afterRemoval = await registry.snapshot()
+    #expect(afterRemoval.revision == afterBeginRemoval.revision + 1)
+    #expect(afterRemoval.activeAccount == first)
+    let emittedRemoval = try #require(await iterator.next())
+    #expect(emittedRemoval.revision == afterBeginRemoval.revision + 1)
+    #expect(emittedRemoval.activeAccount == first)
+  }
+
+  @Test func ownerQuarantineChecksGenerationAndReadyStateAtomically() async throws {
+    let registry = try await emptyRegistry()
+    let gen1 = try await add(first, to: registry)
+    let gen2 = try await add(first, to: registry)
+    #expect(gen2.sessionGeneration > gen1.sessionGeneration)
+
+    let beforeStale = await registry.snapshot()
+    // Stale generation 1 cannot quarantine ready generation 2.
+    let staleResult = await registry.quarantine(gen1, diagnostic: .corruptCredential)
+    #expect(!staleResult)
+    let afterStale = await registry.snapshot()
+    #expect(afterStale.revision == beforeStale.revision)
+    #expect(afterStale.accounts.first { $0.id == first }?.status == .ready)
+    #expect(afterStale.accounts.first { $0.id == first }?.reference == gen2)
+
+    // Matching ready generation transitions once; duplicate call returns false without publishing.
+    let currentResult = await registry.quarantine(gen2, diagnostic: .corruptCredential)
+    #expect(currentResult)
+    let afterQuarantine = await registry.snapshot()
+    #expect(afterQuarantine.revision == beforeStale.revision + 1)
+    #expect(afterQuarantine.accounts.first { $0.id == first }?.status == .recoverableInvalidSession)
+
+    let duplicateResult = await registry.quarantine(gen2, diagnostic: .corruptCredential)
+    #expect(!duplicateResult)
+    #expect(await registry.snapshot().revision == afterQuarantine.revision)
+
+    // An initializing (not yet ready) session is not transitioned by owner quarantine.
+    let login = try await registry.beginLogin()
+    let initializing = try await registry.prepareLogin(login, account: second)
+    try await registry.completeLogin(
+      login, registration: AccountRegistration(id: second, loginContextID: login.contextID),
+      cookieRevision: 1)
+    #expect(await registry.quarantine(initializing, diagnostic: .corruptCredential) == false)
+    #expect(await registry.snapshot().accounts.first { $0.id == second }?.status == .initializing)
+  }
 }

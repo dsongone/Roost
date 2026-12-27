@@ -132,7 +132,6 @@ struct ProfileEditorView: View {
               websiteField.focused($focused, equals: .website)
             }
           } footer: {
-            // Why the profile cannot be saved, where every editor says it.
             if !ProfileEditValidation.valid(model.fields), model.canEditFields {
               StatusRow(
                 tone: .failure,

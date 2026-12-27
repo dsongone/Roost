@@ -12,7 +12,6 @@ enum PlaybackControl { case paused, waiting, playing }
 @MainActor @Observable final class PlaybackState {
   private(set) var phase = PlaybackPhase.idle
   private(set) var hasFirstFrame = false
-  private(set) var latestAccessSample: VideoPlaybackAccessSample?
   @ObservationIgnored private var control = PlaybackControl.waiting
   @ObservationIgnored private var played = false
   @ObservationIgnored private var firstFrame: PlaybackSpan?
@@ -43,7 +42,6 @@ enum PlaybackControl { case paused, waiting, playing }
   }
   func recordAccessSample(_ sample: VideoPlaybackAccessSample) {
     guard phase != .idle, phase != .failed else { return }
-    latestAccessSample = sample
     diagnostics.recordPlaybackAccess(sample)
   }
   func ended() {
@@ -66,7 +64,6 @@ enum PlaybackControl { case paused, waiting, playing }
     stall = nil
     played = false
     hasFirstFrame = false
-    latestAccessSample = nil
     control = .waiting
     phase = .idle
   }

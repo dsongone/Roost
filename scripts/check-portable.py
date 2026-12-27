@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -172,14 +173,22 @@ def main(argv: list[str] | None = None):
         results = list(pool.map(run_check, checks))
 
     failed = []
+    skipped = []
     for command, result in results:
         if result.stdout:
             sys.stdout.write(result.stdout)
         if result.stderr:
             if result.returncode != 0 or '-m' not in command:
                 sys.stderr.write(result.stderr)
+            else:
+                match = re.search(r'OK \(skipped=(\d+)\)', result.stderr)
+                if match:
+                    label = command[-1] if '-p' in command else ' '.join(command[1:])
+                    skipped.append(f'{label} ({match.group(1)})')
         if result.returncode:
             failed.append(' '.join(command[1:]))
+    if skipped:
+        print('NOTE: skipped unit tests: ' + ', '.join(skipped))
     for name in failed:
         print('FAIL: ' + name, file=sys.stderr)
     print(('FAIL' if failed else 'PASS') + f': {len(checks) - len(failed)}/{len(checks)} portable checks')

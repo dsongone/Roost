@@ -43,10 +43,6 @@ extension PhotoUploadPreparation {
     guard crop.sourceWidth == info.width, crop.sourceHeight == info.height,
       crop.sourceOrientation == info.orientation
     else { throw MediaEditError.sourceChanged }
-    let sideways = (crop.quarterTurns ?? 0) % 2 == 1
-    let width = (crop.width * Double(sideways ? info.height : info.width)).rounded(.up)
-    let height = (crop.height * Double(sideways ? info.width : info.height)).rounded(.up)
-    guard width >= 1, height >= 1 else { throw MediaEditError.invalidSelection }
   }
 
   /// The selected upright pixels, decoded once from the original and held in memory.

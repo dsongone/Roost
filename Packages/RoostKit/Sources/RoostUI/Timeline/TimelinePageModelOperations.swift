@@ -77,7 +77,6 @@ extension TimelinePageModel {
         projectedSnapshot = snapshot
         acceptedSequence = sequence
         acceptedFilterRevision = filterRevision
-        installedRulesRevision = filters.revision
         installHomePostInteraction(update, snapshot: snapshot)
         installedPresentationInputRevision = settings
         presentationRevision = UUID()
@@ -443,7 +442,7 @@ extension TimelinePageModel {
       guard jobs[.refresh] == nil else { return }
       if case .loading = state?.loads[.refresh] { return }
     }
-    if direction == .refresh {
+    if direction == .refresh || windowLater != nil {
       gapPrefetch?.cancel()
       for (direction, job) in jobs {
         if case .middle(let id) = direction { prefetchedGaps[id] = nil }
@@ -465,6 +464,10 @@ extension TimelinePageModel {
     let readNotBefore: ContinuousClock.Instant? =
       reason == .confirmation ? (requiredReadAfter ?? .now) : requiredReadAfter
     let stateBeforeAppend = (direction == .append && windowLater == nil) ? state : nil
+    let windowIntent: AwaitingWindowIntent? = windowLater.flatMap { later in
+      guard let checkpoint = later ? state?.laterWindow : state?.earlierWindow else { return nil }
+      return AwaitingWindowIntent(binding: binding, later: later, checkpoint: checkpoint)
+    }
     let task = Task { @MainActor [weak self, reader] in
       var withoutPath = false
       var committedAppend = false
@@ -483,24 +486,24 @@ extension TimelinePageModel {
         }
         if direction == .append, windowLater == nil { committedAppend = true }
         self?.recordCache(saved, token: token)
-        if direction == .refresh { self?.refreshed(token, notBefore: readNotBefore) }
+        if direction == .refresh {
+          self?.refreshed(token, notBefore: windowLater == nil ? readNotBefore : nil)
+        }
       } catch {
         guard self?.jobs[direction]?.id == id, self?.renderingID == token else { return }
-        if direction == .refresh { self?.retryShowsLatest = showLatest }
+        if direction == .refresh, windowLater == nil { self?.retryShowsLatest = showLatest }
         // Direction-specific failure is emitted by the domain store.
         let failure = TimelineReader.failure(of: error)
         if direction == .append { self?.appendFailure = (id, failure) }
         withoutPath = failure == .offline
-        if self?.renderingID == token {
-          self?.cooldown.record(error)
-          // A verification or account stop must not restart when SwiftUI reactivates a
-          // covered page. Transient failures (transport, decoding, rate limits) may read again
-          // on the next automatic chance; offline reads keep their one-new-path recovery below.
-          if Self.stopsAutomaticReads(failure) {
-            self?.automaticRefreshBlocked = true
-            self?.pendingRefresh = nil
-            self?.awaitingPath.removeAll()
-          }
+        self?.cooldown.record(error)
+        // A verification or account stop must not restart when SwiftUI reactivates a
+        // covered page. Transient failures (transport, decoding, rate limits) may read again
+        // on the next automatic chance; offline reads keep their one-new-path recovery below.
+        if Self.stopsAutomaticReads(failure) {
+          self?.automaticRefreshBlocked = true
+          self?.pendingRefresh = nil
+          self?.awaitingPath.removeAll()
         }
       }
       if committedAppend {
@@ -508,7 +511,8 @@ extension TimelinePageModel {
       }
       self?.finish(direction, id: id, token: token)
       if withoutPath {
-        self?.failedWithoutPath(direction, since: generation, reason: reason, token: token)
+        self?.failedWithoutPath(
+          direction, since: generation, reason: reason, window: windowIntent, token: token)
       }
     }
     jobs[direction] = Job(id: id, task: task, reason: reason, readNotBefore: readNotBefore)
@@ -622,8 +626,6 @@ extension TimelinePageModel {
     }
     return ViewportUpdate(anchor: anchor, observation: viewportObservation)
   }
-  /// The actual ownership sequence counts boundary submissions, independent of frame callbacks.
-  var viewportSubmissionCount: UInt64 { viewportObservation }
   @discardableResult
   public func saveViewport() -> Task<Void, Never>? {
     guard let reader, let binding, let update = viewportUpdate() else { return nil }
@@ -706,5 +708,71 @@ extension TimelinePageModel {
     cacheState = .fresh
     refreshShowsLatest = false
     if let notBefore { confirmedReadAfter = max(confirmedReadAfter ?? notBefore, notBefore) }
+  }
+
+  struct AwaitingWindowIntent: Sendable, Equatable {
+    let binding: TimelineBinding
+    let later: Bool
+    let checkpoint: TimelineWindowCheckpoint
+  }
+
+  struct AwaitingPathIntent: Sendable, Equatable {
+    let generation: UInt64
+    let reason: ReadReason
+    let window: AwaitingWindowIntent?
+  }
+
+  var hasReadyExplicitAwaitingWindow: Bool {
+    guard let binding, path.isSatisfied else { return false }
+    return awaitingPath.values.contains { intent in
+      guard intent.reason == .explicit, path.generation > intent.generation,
+        let window = intent.window
+      else { return false }
+      let current = window.later ? state?.laterWindow : state?.earlierWindow
+      return window.binding == binding && current == window.checkpoint
+        && state?.windowCheckpoints.contains(window.checkpoint) == true
+    }
+  }
+
+  func retryAwaitingPath() {
+    guard sceneActive, phase == .ready, let binding, path.isSatisfied,
+      !automaticRefreshBlocked
+    else { return }
+    let ready = awaitingPath.filter {
+      path.generation > $0.value.generation
+        && ($0.value.reason != .automatic || automaticRefreshEnabled)
+    }
+    guard !ready.isEmpty else { return }
+    // A window navigation replaces the whole window: validate its binding and checkpoint, then
+    // retry via `loadWindow(later:)` instead of falling back to ordinary pagination.
+    if let (direction, intent) = ready.first(where: { $0.value.window != nil }),
+      let window = intent.window
+    {
+      awaitingPath[direction] = nil
+      let currentCheckpoint = window.later ? state?.laterWindow : state?.earlierWindow
+      guard window.binding == binding,
+        currentCheckpoint == window.checkpoint,
+        state?.windowCheckpoints.contains(window.checkpoint) == true
+      else { return }
+      loadWindow(later: window.later)
+      return
+    }
+    // A refresh replaces every other direction's context, so it goes alone.
+    if let refresh = ready[.refresh] {
+      retryRefresh(reason: refresh.reason)
+      return
+    }
+    for (direction, intent) in ready { load(direction, reason: intent.reason) }
+  }
+
+  func failedWithoutPath(
+    _ direction: LoadDirection, since generation: UInt64, reason: ReadReason,
+    window: AwaitingWindowIntent? = nil, token: UUID
+  ) {
+    guard token == renderingID else { return }
+    awaitingPath[direction] = AwaitingPathIntent(
+      generation: generation, reason: reason, window: window)
+    // The path may already have changed while this read was in flight.
+    retryAwaitingPath()
   }
 }

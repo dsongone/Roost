@@ -1,10 +1,12 @@
 import Foundation
 import RoostAppleBridges
+import RoostComposition
 import RoostCredentials
 import RoostPlatform
 import Testing
 import WebKit
 
+@testable import Roost
 @testable import RoostPersistence
 
 /// WebKit's named data stores are shared by the whole process, so these tests run one at a time.
@@ -145,7 +147,18 @@ import WebKit
     try await WebKitContextStore().remove(contextID)
   }
 
-  @Test func hostUsesIsolatedApplicationStorage() {
+  @Test @MainActor func hostUsesIsolatedApplicationStorage() throws {
     #expect(ProcessInfo.processInfo.environment["ROOST_TEST_MODE"] == "1")
+    let host = try #require(RoostApp.hostModelForTesting)
+    let namespaceID = try #require(host.namespaceID)
+    #expect(host.usesIsolatedNamespace)
+    #expect(host.storageNamespacePathComponent == "Roost-UI-Tests/\(namespaceID.uuidString)")
+    if let reading = host.reading {
+      #expect(reading.tabCustomizationKey.contains("Roost-UI-Tests/\(namespaceID.uuidString)"))
+    }
+    let testConfig = RoostApp.launchConfiguration(environment: ["ROOST_TEST_MODE": "1"])
+    #expect(testConfig.namespaceID != nil)
+    let prodConfig = RoostApp.launchConfiguration(environment: [:])
+    #expect(prodConfig.namespaceID == nil)
   }
 }

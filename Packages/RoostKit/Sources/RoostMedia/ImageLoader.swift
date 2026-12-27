@@ -134,12 +134,18 @@ public actor ImageLoader: ImageLoading {
       }
     }
   }
+  private enum CacheWriteStatus: Sendable { case pending, saved, failed, cancelled }
+  /// Tracks whether an active background cache write is still reusable before its completion hops
+  /// back to the actor. Allocated only when a background disk write task is actually scheduled.
+  private final class CacheWriteBox: Sendable {
+    private let value = Mutex(CacheWriteStatus.pending)
+    var isReusable: Bool { value.withLock { $0 == .pending || $0 == .saved } }
+    func complete(_ status: CacheWriteStatus) { value.withLock { $0 = status } }
+  }
   /// Tracks one cache write shared across consumers of the same HTTP transfer. Holds no response
-  /// bytes or decoded images so the receipt stays reusable even after a fast write completes.
+  /// bytes or decoded images so late consumers can share the settled disk expiry.
   private final class SharedCacheWrite: Sendable {
-    let receipt: ImageCacheWrite
     private let expiresAt = Mutex<Date?>(nil)
-    init(receipt: ImageCacheWrite) { self.receipt = receipt }
     var storedExpiresAt: Date? {
       get { expiresAt.withLock { $0 } }
       set { expiresAt.withLock { $0 = newValue } }
@@ -200,7 +206,7 @@ public actor ImageLoader: ImageLoading {
     let bytes: Int
     let image: DecodedImage
     let expiresAt: Date
-    let receipt: ImageCacheWrite
+    let status: CacheWriteBox
     let varyFields: [String]
     let transferID: UUID
     let sharedWrite: SharedCacheWrite
@@ -307,7 +313,6 @@ public actor ImageLoader: ImageLoading {
     let mayCache =
       !names.contains("no-store") && !requiresValidation && !unsupportedVary
       && !(privateResponse && request.access == .publicResource)
-    var cacheWrite: ImageCacheWrite?
     if startedEpoch == cacheEpoch, startedScopeEpoch == scopeEpochs[scope] {
       if mayCache {
         let decision = cacheableCommit(transfer.shared, for: key)
@@ -320,7 +325,7 @@ public actor ImageLoader: ImageLoading {
           let writeKey = WriteKey(
             key: key, access: request.access, credential: credential, varyFields: varyFields,
             cacheEpoch: startedEpoch, scopeEpoch: startedScopeEpoch)
-          cacheWrite = persist(
+          persist(
             response.body, decoded: decoded, writeKey: writeKey, transfer: transfer.shared,
             maxAge: maxAge)
         }
@@ -344,9 +349,7 @@ public actor ImageLoader: ImageLoading {
         }
       }
     }
-    return LoadedImage(
-      decoded: decoded, candidate: candidate, source: .network, isStale: false,
-      cacheWrite: cacheWrite)
+    return LoadedImage(decoded: decoded, candidate: candidate, source: .network, isStale: false)
   }
 
   @discardableResult
@@ -440,14 +443,14 @@ public actor ImageLoader: ImageLoading {
   private func persist(
     _ data: Data, decoded: DecodedImage, writeKey: WriteKey, transfer: SharedTransfer,
     maxAge: TimeInterval?
-  ) -> ImageCacheWrite {
+  ) {
     let key = writeKey.key
     let initialExpiresAt = maxAge.map { Date().addingTimeInterval($0) } ?? .distantFuture
     if let existing = transfer.write(for: writeKey) {
       remember(
         decoded, key: key, expiresAt: existing.storedExpiresAt ?? initialExpiresAt,
         varyFields: writeKey.varyFields, transferID: transfer.id)
-      return existing.receipt
+      return
     }
     if let previous = latestWrites.removeValue(forKey: key) {
       pendingWrites[previous]?.task.cancel()
@@ -457,23 +460,21 @@ public actor ImageLoader: ImageLoading {
     remember(
       decoded, key: key, expiresAt: initialExpiresAt, varyFields: writeKey.varyFields,
       transferID: transfer.id)
-    let id = UUID()
-    let receipt = ImageCacheWrite()
-    let sharedWrite = SharedCacheWrite(receipt: receipt)
+    let sharedWrite = SharedCacheWrite()
     transfer.store(sharedWrite, for: writeKey)
     let encoded: Data
     do {
       encoded = try CachedBytes(data: data, varyFields: writeKey.varyFields).encoded()
     } catch {
-      receipt.complete(.failed)
-      return receipt
+      return
     }
     let cost = encoded.count.addingReportingOverflow(decoded.byteCost)
     guard !cost.overflow, cost.partialValue <= limits.maximumPendingCacheBytes - pendingWriteBytes
     else {
-      receipt.complete(.skipped)
-      return receipt
+      return
     }
+    let id = UUID()
+    let status = CacheWriteBox()
     let access = writeKey.access
     let credential = writeKey.credential
     let varyFields = writeKey.varyFields
@@ -487,25 +488,24 @@ public actor ImageLoader: ImageLoading {
         let stored = try await cache.store(encoded, for: key, owner: access.owner, maxAge: maxAge)
         try await authorization.validate(access, credential: credential)
         try Task.checkCancellation()
-        receipt.complete(.saved)
+        status.complete(.saved)
         await self?.completeWrite(
           key, id: id, image: decoded, expiresAt: stored.expiresAt, varyFields: varyFields)
       } catch is CancellationError {
-        receipt.complete(.cancelled)
+        status.complete(.cancelled)
         await self?.completeWrite(key, id: id)
       } catch {
-        receipt.complete(.failed)
+        status.complete(.failed)
         await self?.completeWrite(key, id: id)
       }
     }
     pendingWrites[id] = PendingCacheWrite(
       key: key, task: task, bytes: cost.partialValue, image: decoded,
-      expiresAt: initialExpiresAt, receipt: receipt, varyFields: varyFields,
+      expiresAt: initialExpiresAt, status: status, varyFields: varyFields,
       transferID: transferID, sharedWrite: sharedWrite)
     pendingWriteBytes += cost.partialValue
     latestWrites[key] = id
     activeDiskOps[key] = ActiveDiskOp(id: id, sequence: transfer.sequence, task: task)
-    return receipt
   }
   private func completeWrite(
     _ key: MediaByteKey, id: UUID, image: DecodedImage? = nil, expiresAt: Date? = nil,
@@ -656,8 +656,7 @@ public actor ImageLoader: ImageLoading {
         remember(decoded, key: key, expiresAt: expiresAt, varyFields: bytes.varyFields)
       }
       return LoadedImage(
-        decoded: decoded, candidate: candidate, source: .disk, cacheWriteFailed: false,
-        isStale: expiresAt <= Date())
+        decoded: decoded, candidate: candidate, source: .disk, isStale: expiresAt <= Date())
     }
     return nil
   }
@@ -699,25 +698,16 @@ public actor ImageLoader: ImageLoading {
     {
       return LoadedImage(
         decoded: pending.image, candidate: candidate, source: .memory,
-        isStale: pending.expiresAt <= Date(), cacheWrite: pending.receipt)
+        isStale: pending.expiresAt <= Date())
     }
     if let box = remembered(
       key, maximumDimension: request.maximumDimension, allowStale: allowStale),
       try await reusable(box.varyFields, url: candidate.url, access: request.access),
       allowStale || box.expiresAt > Date()
     {
-      let cacheWrite: ImageCacheWrite? =
-        if let id = latestWrites[key], let pending = pendingWrites[id],
-          let transferID = box.transferID, pending.transferID == transferID,
-          !pending.task.isCancelled, [.pending, .saved].contains(pending.receipt.state)
-        {
-          pending.receipt
-        } else {
-          nil
-        }
       return LoadedImage(
-        decoded: box.value, candidate: candidate, source: .memory, cacheWriteFailed: false,
-        isStale: box.expiresAt <= Date(), cacheWrite: cacheWrite)
+        decoded: box.value, candidate: candidate, source: .memory,
+        isStale: box.expiresAt <= Date())
     }
     return nil
   }
@@ -748,7 +738,7 @@ public actor ImageLoader: ImageLoading {
   private func mayReuse(
     _ pending: PendingCacheWrite, request: ImageRequest, allowStale: Bool
   ) -> Bool {
-    !pending.task.isCancelled && [.pending, .saved].contains(pending.receipt.state)
+    !pending.task.isCancelled && pending.status.isReusable
       && (allowStale || pending.expiresAt > Date())
       && (pending.image.requestedMaximumDimension >= request.maximumDimension
         || pending.image.isFullResolution)
@@ -813,12 +803,6 @@ public actor ImageLoader: ImageLoading {
     for size in memoryKeys.removeValue(forKey: key) ?? [] {
       memory.removeObject(forKey: MemoryKey(key, size))
     }
-  }
-  func transferObservations() async -> AsyncStream<CoalescerStatistics> {
-    await reads.observations()
-  }
-  func diskReadObservations() async -> AsyncStream<CoalescerStatistics> {
-    await diskReads.observations()
   }
   func decodeObservations() async -> AsyncStream<ImageDecodeStatistics> {
     await decodes.observations()

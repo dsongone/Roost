@@ -18,7 +18,6 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
   private let sender: LiveRequestSender
   let context: LiveRequestContext
   private let catalog: ReviewedPublishingCatalog?
-  private let challenges: ChallengeCoordinator
   private let quoteAddress: QuoteAddress
   let mixedVerifier: LiveThreadPostVerifier
   private let communityPublisher: LiveCommunityPublisher
@@ -33,7 +32,6 @@ public struct LivePostPublisher: PostCreating, PostDeleting {
     sender = context.sender
     self.context = context
     self.catalog = catalog
-    self.challenges = context.challenges
     self.quoteAddress = quoteAddress
     self.onCreated = onCreated
     mixedVerifier = LiveThreadPostVerifier(context: context, kind: "mixed-media-detail")

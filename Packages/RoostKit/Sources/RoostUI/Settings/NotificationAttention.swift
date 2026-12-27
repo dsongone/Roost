@@ -9,7 +9,6 @@ import SwiftUI
 @MainActor @Observable
 final class NotificationAttention {
   let owner: AccountRef
-  private(set) var unread: Set<String> = []
   private(set) var hasNewAll = false
   private(set) var hasNewMentions = false
   private struct Attention {
@@ -27,7 +26,6 @@ final class NotificationAttention {
     }
     let ids = Set(state.unreadEntries.filter { $0.value }.keys)
     tabs[tab] = Attention(fetchedAt: date, unread: ids)
-    if tab == .all { unread = ids }
   }
   func hasNew(owner: AccountRef, preferences: PreferencesModel, tab: NotificationTab = .all) -> Bool
   {
@@ -47,10 +45,6 @@ final class NotificationAttention {
     case .mentions:
       if hasNewMentions != value { hasNewMentions = value }
     }
-  }
-  func sync(owner: AccountRef, preferences: PreferencesModel) {
-    setHasNew(hasNew(owner: owner, preferences: preferences, tab: .all), for: .all)
-    setHasNew(hasNew(owner: owner, preferences: preferences, tab: .mentions), for: .mentions)
   }
 }
 

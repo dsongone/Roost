@@ -20,8 +20,6 @@ struct NotificationsPage: View {
       Text(verbatim: mentionsTitle).tag(NotificationTab.mentions)
         .accessibilityIdentifier("notification-tab-mentions")
     }
-    // The two pages are stacked under their segments, which sit over the top edge as on the
-    // other pages that switch between stacked timelines (`pageSegments`).
     ZStack {
       ForEach(NotificationTab.allCases.filter(visited.contains), id: \.self) { shown in
         TimelinePageView(

@@ -111,13 +111,6 @@ struct PostTranslationAttempt: Equatable {
   var forceRefresh = false
 }
 
-extension EnvironmentValues {
-  /// X's own translation (D9); nil where no account can ask X.
-  /// The account's likes, reposts and bookmarks; nil where the page cannot change them.
-  /// Deletes the account's own post; nil where the account cannot.
-  /// Follows and unfollows other accounts; nil where the account cannot.
-}
-
 /// The name, its badge and the handle on one line, as X heads a post and a quoted post. The
 /// badge always shows and the name keeps its room before the handle, which shows whole or not at
 /// all: a sliver of a handle reads as noise. The native header draws the same rules.

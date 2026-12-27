@@ -73,19 +73,35 @@ public final class AccountService {
   @ObservationIgnored var cookieCommits: [AccountID: CookieCommitGate] = [:]
   @ObservationIgnored private var activeLogins: Set<UUID> = []
   @ObservationIgnored private var committingContext: UUID?
+  @ObservationIgnored private var deferredEndLoginContext: UUID?
   @ObservationIgnored private var shouldSweepOrphanWebContexts = false
   @ObservationIgnored private var activeOrphanSweep:
     (id: UUID, task: Task<Void, Never>, cancelled: Bool)?
   @ObservationIgnored private var activeOrphanSweepCallers: Set<UUID> = []
   @ObservationIgnored private var registeredReceiptFences: [DurableAccountReceipts] = []
   @ObservationIgnored private var registeredCacheRoots: Set<URL> = []
-  @ObservationIgnored private var observation: Task<Void, Never>?
+  @ObservationIgnored var observation: Task<Void, Never>?
   @ObservationIgnored private(set) var started = false
   /// Invoked synchronously on `@MainActor` (and awaited before `select`/`completeLogin`/`remove`
   /// returns) when the main window switches away from an account or removes one.
   @ObservationIgnored public var onMainAccountDeparted: (@MainActor (AccountID) async -> Void)?
   @ObservationIgnored private var mainAccountDepartureObservers:
     [UUID: @MainActor (AccountID) async -> Void] = [:]
+  @ObservationIgnored private var accountRemovalCleanups:
+    [UUID: @Sendable (AccountID) async -> Void] = [:]
+
+  @discardableResult
+  package func addAccountRemovalCleanup(
+    _ cleanup: @escaping @Sendable (AccountID) async -> Void
+  ) -> UUID {
+    let id = UUID()
+    accountRemovalCleanups[id] = cleanup
+    return id
+  }
+
+  package func removeAccountRemovalCleanup(_ id: UUID) {
+    accountRemovalCleanups.removeValue(forKey: id)
+  }
 
   @discardableResult
   public func addMainAccountDepartureObserver(
@@ -108,7 +124,6 @@ public final class AccountService {
   }
 
   package var sharedAttachments: (any AttachmentStoring)? { attachments }
-  package var sharedAttachmentStore: AttachmentStore? { attachments as? AttachmentStore }
   package var sharedDurableReceipts: DurableAccountReceipts? {
     durableReceipts as? DurableAccountReceipts
   }
@@ -172,28 +187,6 @@ public final class AccountService {
     self.chatPINStore = chatPINStore
     self.attachments = attachments
     self.durableReceipts = durableReceipts
-    self.pointer = pointer
-    self.webContexts = webContexts
-    self.ownsAllWebContexts = ownsAllWebContexts
-    if let defaultCacheRoot {
-      registeredCacheRoots.insert(defaultCacheRoot.standardizedFileURL)
-    }
-  }
-
-  /// Package-scoped test initializer for isolated unit tests that do not own a draft or durable
-  /// receipt lifecycle. Production code must use the public initializer requiring both stores.
-  package init(
-    persistence: PersistenceActor, vault: CredentialVault, pointer: ActiveAccountPointer,
-    webContexts: any WebContextStore, ownsAllWebContexts: Bool = false,
-    chatPINStore: ChatPINStore? = nil, defaultCacheRoot: URL? = nil,
-    diagnostics: Diagnostics = Diagnostics(category: .persistence)
-  ) {
-    self.persistence = persistence
-    self.vault = vault
-    self.diagnostics = diagnostics
-    self.chatPINStore = chatPINStore
-    self.attachments = nil
-    self.durableReceipts = nil
     self.pointer = pointer
     self.webContexts = webContexts
     self.ownsAllWebContexts = ownsAllWebContexts
@@ -427,12 +420,17 @@ public final class AccountService {
     _ owner: AccountRef, failure: SessionRestoreFailure = .authTokenExpired,
     reason: SessionAuthReason = .expiredToken
   ) async -> Bool {
-    guard
-      current?.accounts.contains(where: { $0.reference == owner && $0.status == .ready }) == true
-    else { return false }
-    restoreFailures[owner.id] = failure
-    await registry.quarantine(owner.id, diagnostic: .corruptCredential)
-    accept(await registry.snapshot())
+    guard started else { return false }
+    guard await registry.quarantine(owner, diagnostic: .corruptCredential) else {
+      return false
+    }
+    let latest = await registry.snapshot()
+    accept(latest)
+    if latest.accounts.contains(where: {
+      $0.reference == owner && $0.status == .recoverableInvalidSession
+    }) {
+      restoreFailures[owner.id] = failure
+    }
     diagnostics.record(
       .sessionRecoveryFailed, cause: .authentication, stage: reason.diagnosticStage)
     return true
@@ -642,7 +640,10 @@ public final class AccountService {
 
   public func endLogin(_ lease: LoginLease) async {
     // Once local commit begins it owns completion, even if a scene disappears.
-    guard committingContext != lease.contextID else { return }
+    if committingContext == lease.contextID {
+      deferredEndLoginContext = lease.contextID
+      return
+    }
     await registry.cancelLogin(lease)
     activeLogins.remove(lease.contextID)
     do {
@@ -664,14 +665,21 @@ public final class AccountService {
   public func completeLogin(_ candidate: WebLoginCandidate, lease: LoginLease) async throws {
     guard started else { throw AccountServiceError.notReady }
     guard !isMutating else { throw AccountServiceError.busy }
-    try await registry.validateLogin(lease)
     isMutating = true
-    committingContext = lease.contextID
+    var validated = false
     defer {
+      if validated {
+        committingContext = nil
+        if deferredEndLoginContext == lease.contextID {
+          deferredEndLoginContext = nil
+        }
+        activeLogins.remove(lease.contextID)
+      }
       isMutating = false
-      committingContext = nil
-      activeLogins.remove(lease.contextID)
     }
+    try await registry.validateLogin(lease)
+    committingContext = lease.contextID
+    validated = true
     let previousActive = current?.activeAccount
     var journalCreated = false
     var committed = false
@@ -742,6 +750,15 @@ public final class AccountService {
           hasPendingCleanup = true
           await registry.quarantine(candidate.account, diagnostic: .cleanupFailed)
         }
+      } else if deferredEndLoginContext == lease.contextID {
+        let cleanup = Task { @MainActor in
+          let batch = try await self.persistence.loadAccounts()
+          let retained =
+            batch.accounts.contains { $0.registration.loginContextID == lease.contextID }
+            || batch.invalid.contains { $0.contextID == lease.contextID }
+          if !retained { try await self.webContexts.remove(lease.contextID) }
+        }
+        do { try await cleanup.value } catch { hasPendingCleanup = true }
       }
       await registry.cancelLogin(lease)
       accept(await registry.snapshot())
@@ -814,6 +831,9 @@ public final class AccountService {
   private func cleanupRemoval(_ plan: AccountRemovalPlan) async throws {
     credentialAuthority.removeAccount(plan.account)
     await credentialAuthority.drainActivePublishes(for: plan.account)
+    for cleanup in Array(accountRemovalCleanups.values) {
+      await cleanup(plan.account)
+    }
     var cacheRoots = registeredCacheRoots
     var persistedReceiptRoots: Set<ApplicationSupportRoot> = []
     if let manifestURL = serviceRootsManifestURL {

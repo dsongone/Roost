@@ -8,7 +8,6 @@ import RoostText
 /// needs observable state. Its completion wakes the matching counter and eligibility check.
 @MainActor @Observable final class UnsentEditorMetrics: LazyStateInitializable {
   nonisolated static let maximumThreadPartCount = 24
-  nonisolated static let asynchronousUTF8Threshold = ComposerTextCounting.synchronousByteLimit
 
   nonisolated enum MeasurementTarget: Hashable, Sendable {
     case root
@@ -63,9 +62,6 @@ import RoostText
     PostLength.remaining(text)
   }
 
-  var cachedThreadPartCount: Int { entries.count - (hasCachedRoot ? 1 : 0) }
-  var hasCachedRoot: Bool { entries[.root] != nil }
-
   func reset() {
     cancelPendingMeasurements()
     sessionID = UUID()
@@ -119,38 +115,6 @@ import RoostText
     _ = completion(for: target).revision
     guard let result = entries[target], result.text == text else { return nil }
     return result.remaining
-  }
-
-  func rootRemaining(for text: String) -> Int {
-    count(text, for: .root)
-  }
-
-  func threadPartRemaining(id: UUID, text: String, partIDs: [UUID]) -> Int {
-    syncThreadPartIDs(partIDs)
-    return count(text, for: activePartIDs.contains(id) ? .threadPart(id) : nil)
-  }
-
-  func eligibility(
-    for content: UnsentContent, scheduled: Bool, partIDs: [UUID]
-  ) -> UnsentEligibility {
-    syncThreadPartIDs(partIDs)
-    return UnsentEligibility.content(content, scheduled: scheduled) { index, text in
-      count(text, for: target(at: index))
-    }
-  }
-
-  func isSaveDisabled(
-    editable: Bool,
-    hasRemoteChanges: @autoclosure () -> Bool,
-    content: UnsentContent,
-    scheduled: Bool,
-    date: Date,
-    now: Date = .now,
-    partIDs: [UUID]
-  ) -> Bool {
-    !editable || !hasRemoteChanges()
-      || eligibility(for: content, scheduled: scheduled, partIDs: partIDs) != .supported
-      || (scheduled && (try? ScheduleTime.seconds(date, now: now)) == nil)
   }
 
   func displayRootRemaining(for text: String) -> Int? {

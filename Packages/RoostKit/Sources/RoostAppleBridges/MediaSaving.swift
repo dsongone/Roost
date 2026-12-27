@@ -20,10 +20,7 @@ public nonisolated protocol PhotoLibrarySaving: Sendable {
 }
 
 public nonisolated struct SystemPhotoLibrary: PhotoLibrarySaving {
-  private let onSave: (@Sendable (String, MediaSaveKind) -> Void)?
-  public init(onSave: (@Sendable (String, MediaSaveKind) -> Void)? = nil) {
-    self.onSave = onSave
-  }
+  public init() {}
   public func authorization() async -> PhotoSaveAuthorization {
     Self.map(PHPhotoLibrary.authorizationStatus(for: .addOnly))
   }
@@ -31,14 +28,11 @@ public nonisolated struct SystemPhotoLibrary: PhotoLibrarySaving {
     Self.map(await PHPhotoLibrary.requestAuthorization(for: .addOnly))
   }
   public func save(_ file: URL, as kind: MediaSaveKind) async throws {
-    let createdID = Mutex<String?>(nil)
     try await PHPhotoLibrary.shared().performChanges {
       let request = PHAssetCreationRequest.forAsset()
       request.addResource(
         with: kind == .photo ? .photo : .video, fileURL: file, options: nil)
-      createdID.withLock { $0 = request.placeholderForCreatedAsset?.localIdentifier }
     }
-    if let id = createdID.withLock({ $0 }) { onSave?(id, kind) }
   }
   private static func map(_ status: PHAuthorizationStatus) -> PhotoSaveAuthorization {
     switch status {
@@ -209,8 +203,6 @@ public nonisolated struct MediaSaver: Sendable {
       } catch {
         throw MediaSaveFailure.contentRestricted
       }
-    } else if !MediaAccess(warning: nil, isRevealed: false).canDownload(media) {
-      throw MediaSaveFailure.contentRestricted
     }
     try Task.checkCancellation()
   }

@@ -309,7 +309,6 @@ private struct RecentSearchesSection: View {
       ForEach(recent) { entry in
         RecentSearchRow(entry: entry, choose: choose)
           .accessibilityIdentifier("recent-search-" + entry.id.uuidString)
-          // One search can go without clearing the rest, as in reading history.
           .swipeActions {
             Button("Remove", role: .destructive) { remove(entry) }
           }

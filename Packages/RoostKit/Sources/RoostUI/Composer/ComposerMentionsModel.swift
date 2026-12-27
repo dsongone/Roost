@@ -24,7 +24,6 @@ public enum ComposerCompletion: Sendable, Equatable {
   }
 }
 
-/// One completion row: a person or a topic. Never a third kind.
 public enum ComposerCandidate: Sendable, Equatable, Identifiable {
   case person(MentionCandidate)
   case topic(String)

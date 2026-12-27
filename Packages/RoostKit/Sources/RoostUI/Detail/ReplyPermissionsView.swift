@@ -1,6 +1,94 @@
-import RoostDomain
+package import RoostDomain
 import RoostIdentity
 import SwiftUI
+
+/// Tracks local toggle edits for one post's content disclosure independently of other sheet reads.
+/// Before a confirmed snapshot for the same target has been adopted, edits cannot be submitted
+/// and default `(false, false)` values are never mistaken for user changes.
+package nonisolated struct DisclosureEditorDraft: Sendable, Equatable {
+  package private(set) var target: PostManagementTarget
+  package private(set) var syncedSnapshot: DisclosureSnapshot?
+  package private(set) var editedAI: Bool?
+  package private(set) var editedPaid: Bool?
+
+  package init(target: PostManagementTarget, initialSnapshot: DisclosureSnapshot? = nil) {
+    self.target = target
+    if let initialSnapshot, initialSnapshot.target == target {
+      self.syncedSnapshot = initialSnapshot
+    } else {
+      self.syncedSnapshot = nil
+    }
+  }
+
+  package var isSynced: Bool { syncedSnapshot != nil }
+
+  package var aiOn: Bool {
+    editedAI ?? syncedSnapshot?.disclosure.aiGeneratedMedia ?? false
+  }
+
+  package var paidOn: Bool {
+    editedPaid ?? syncedSnapshot?.disclosure.paidPromotion ?? false
+  }
+
+  package var hasUserEdits: Bool {
+    guard let snapshot = syncedSnapshot else { return false }
+    return aiOn != snapshot.disclosure.aiGeneratedMedia
+      || paidOn != snapshot.disclosure.paidPromotion
+  }
+
+  package func pendingSubmission(against currentSnapshot: DisclosureSnapshot?) -> ContentDisclosure?
+  {
+    guard let syncedSnapshot,
+      let currentSnapshot,
+      currentSnapshot.target == target,
+      syncedSnapshot.target == target
+    else { return nil }
+    let desired = ContentDisclosure(paidPromotion: paidOn, aiGeneratedMedia: aiOn)
+    guard
+      desired.aiGeneratedMedia != currentSnapshot.disclosure.aiGeneratedMedia
+        || desired.paidPromotion != currentSnapshot.disclosure.paidPromotion
+    else { return nil }
+    return desired
+  }
+
+  package mutating func setAI(_ value: Bool) {
+    guard syncedSnapshot != nil else { return }
+    editedAI = value
+  }
+
+  package mutating func setPaid(_ value: Bool) {
+    guard syncedSnapshot != nil else { return }
+    editedPaid = value
+  }
+
+  /// Adopts a newly observed snapshot for `target`, preserving in-progress edits unless
+  /// `discardEdits` is true (e.g. after an explicit recheck or write completion/reset).
+  package mutating func adopt(_ snapshot: DisclosureSnapshot?, discardEdits: Bool = false) {
+    guard let snapshot, snapshot.target == target else {
+      if discardEdits {
+        editedAI = nil
+        editedPaid = nil
+      }
+      return
+    }
+    syncedSnapshot = snapshot
+    if discardEdits {
+      editedAI = nil
+      editedPaid = nil
+    }
+  }
+
+  package mutating func reset(to newTarget: PostManagementTarget, snapshot: DisclosureSnapshot?) {
+    target = newTarget
+    editedAI = nil
+    editedPaid = nil
+    if let snapshot, snapshot.target == newTarget {
+      syncedSnapshot = snapshot
+    } else {
+      syncedSnapshot = nil
+    }
+  }
+}
 
 struct ReplyPermissionsView: View {
   let target: PostManagementTarget
@@ -11,10 +99,26 @@ struct ReplyPermissionsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var confirmed = false
   @State private var pinConfirmed = false
-  @State private var aiOn = false
-  @State private var paidOn = false
+  @State private var disclosureDraft: DisclosureEditorDraft
   @State private var disclosureConfirmed = false
   @State private var confirmingDiscard = false
+
+  init(
+    target: PostManagementTarget,
+    model: ReplyPermissionsModel,
+    disclosures: PostDisclosureModel,
+    pins: ProfilePostPinModel,
+    allowsReplyPermissions: Bool
+  ) {
+    self.target = target
+    self.model = model
+    self.disclosures = disclosures
+    self.pins = pins
+    self.allowsReplyPermissions = allowsReplyPermissions
+    _disclosureDraft = State(
+      initialValue: DisclosureEditorDraft(
+        target: target, initialSnapshot: disclosures.values[target.post]))
+  }
   /// The sheet is named after its only section when the post offers no other, as its menu
   /// item is; that section then needs no header of its own.
   private var onlyDisclosures: Bool {
@@ -61,14 +165,25 @@ struct ReplyPermissionsView: View {
       Text("The content disclosure changes have not been sent to X.")
     }
     .task(id: target) {
-      // The sections read together; the post detail they share is requested once.
+      // The sections read together; each syncs as soon as its own refresh finishes.
       async let pin: Void = pins.refresh(target)
       async let reply: Void = allowsReplyPermissions ? model.refresh(target) : ()
-      async let disclosure: Void = disclosures.available ? disclosures.refresh(target) : ()
+      async let disclosure: Void = refreshDisclosure()
       _ = await (pin, reply, disclosure)
-      syncDisclosureToggles()
+    }
+    .onChange(of: target) { _, newTarget in
+      disclosureDraft.reset(to: newTarget, snapshot: disclosures.values[newTarget.post])
+    }
+    .onChange(of: disclosures.values[target.post]) { _, snapshot in
+      disclosureDraft.adopt(snapshot)
     }
     .accessibilityIdentifier("post-management-sheet")
+  }
+
+  private func refreshDisclosure() async {
+    guard disclosures.available else { return }
+    await disclosures.refresh(target)
+    disclosureDraft.adopt(disclosures.values[target.post])
   }
 
   /// Who can reply, with how reading and changing it went.
@@ -126,34 +241,42 @@ struct ReplyPermissionsView: View {
     Section {
       if disclosureBusy { StatusRow(working: Text("Checking content disclosures…")) }
       if let value = disclosures.values[target.post], value.target == target {
-        Toggle("Made with AI", isOn: $aiOn)
-          .disabled(
-            disclosureBusy || disclosures.failure(for: target.post) == .unknown
-              || !value.disclosure.canEditDeclarations
-          )
-          .accessibilityIdentifier("content-disclosure-ai")
-        Toggle("Paid partnership", isOn: $paidOn)
-          .disabled(
-            disclosureBusy || disclosures.failure(for: target.post) == .unknown
-              || !value.disclosure.canEditDeclarations
-          )
-          .accessibilityIdentifier("content-disclosure-paid")
-        if aiOn != value.disclosure.aiGeneratedMedia
-          || paidOn != value.disclosure.paidPromotion
-        {
+        let disclosureBlocked =
+          !disclosureDraft.isSynced || disclosureBusy
+          || disclosures.isWriteBlocked(for: target.post)
+          || !value.disclosure.canEditDeclarations
+        Toggle(
+          "Made with AI",
+          isOn: Binding(
+            get: {
+              disclosureDraft.isSynced
+                ? disclosureDraft.aiOn : value.disclosure.aiGeneratedMedia
+            },
+            set: { disclosureDraft.setAI($0) })
+        )
+        .disabled(disclosureBlocked)
+        .accessibilityIdentifier("content-disclosure-ai")
+        Toggle(
+          "Paid partnership",
+          isOn: Binding(
+            get: {
+              disclosureDraft.isSynced
+                ? disclosureDraft.paidOn : value.disclosure.paidPromotion
+            },
+            set: { disclosureDraft.setPaid($0) })
+        )
+        .disabled(disclosureBlocked)
+        .accessibilityIdentifier("content-disclosure-paid")
+        if let desired = disclosureDraft.pendingSubmission(against: value) {
           // The switches are the choice; applying them needs no second confirmation.
           Button("Update content disclosure") {
             disclosureConfirmed = false
-            let desired = ContentDisclosure(paidPromotion: paidOn, aiGeneratedMedia: aiOn)
             Task {
               disclosureConfirmed = await disclosures.change(desired, target: target)
-              if !disclosureConfirmed { syncDisclosureToggles() }
+              disclosureDraft.adopt(disclosures.values[target.post], discardEdits: true)
             }
           }
-          .disabled(
-            disclosureBusy || disclosures.failure(for: target.post) == .unknown
-              || !value.disclosure.canEditDeclarations
-          )
+          .disabled(disclosureBlocked)
           .accessibilityIdentifier("content-disclosure-apply")
         }
       }
@@ -167,7 +290,7 @@ struct ReplyPermissionsView: View {
           disclosureConfirmed = false
           Task {
             await disclosures.refresh(target)
-            syncDisclosureToggles()
+            disclosureDraft.adopt(disclosures.values[target.post], discardEdits: true)
           }
         }
         .disabled(disclosureBusy)
@@ -198,13 +321,7 @@ struct ReplyPermissionsView: View {
 
   /// The switches differ from X's labels and wait for "Update content disclosure".
   private var disclosureEdited: Bool {
-    guard let value = disclosures.values[target.post], value.target == target else { return false }
-    return aiOn != value.disclosure.aiGeneratedMedia || paidOn != value.disclosure.paidPromotion
-  }
-  private func syncDisclosureToggles() {
-    guard let value = disclosures.values[target.post], value.target == target else { return }
-    aiOn = value.disclosure.aiGeneratedMedia
-    paidOn = value.disclosure.paidPromotion
+    disclosureDraft.pendingSubmission(against: disclosures.values[target.post]) != nil
   }
 
   private var pinSection: some View {
@@ -227,15 +344,18 @@ struct ReplyPermissionsView: View {
         ) {
           pinConfirmed = false
           Task { pinConfirmed = await pins.change(!pinned, target: target) }
-        }.disabled(pinBusy)
+        }.disabled(pinBusy || pins.isWriteBlocked)
           .accessibilityIdentifier("profile-post-pin-change")
       }
-      if pins.failed.contains(target.post) {
+      if pins.failed.contains(target.post) || pins.unconfirmedWrite {
         StatusRow(
           tone: .unknown,
           Text("Couldn't confirm the profile pin. Check again before trying another change."))
       }
-      if pins.values[target.post] == nil, pins.pending.isEmpty {
+      if pins.values[target.post] == nil || pins.failed.contains(target.post)
+        || pins.unconfirmedWrite,
+        pins.pending.isEmpty
+      {
         Button("Check profile pin") {
           pinConfirmed = false
           Task { await pins.refresh(target) }
@@ -275,7 +395,7 @@ struct ReplyPermissionsView: View {
     }
     .pickerStyle(.inline)
     .labelsHidden()
-    .disabled(replyBusy || model.failure(for: target.post) == .unknown)
+    .disabled(replyBusy || model.isWriteBlocked(for: target.post))
   }
 
   @ViewBuilder private func failureMessage(_ failure: PostManagementFailure, reply: Bool)

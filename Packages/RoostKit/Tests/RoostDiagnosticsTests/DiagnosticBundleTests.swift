@@ -189,4 +189,46 @@ struct DiagnosticBundleTests {
         atPath: second.url.deletingLastPathComponent().path
       ).isEmpty)
   }
+
+  @Test func metricArchiveReportsClassifySummarizedLegacyUnsupportedAndUnreadableFiles()
+    async throws
+  {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let metricsDir = root.appendingPathComponent("metrics")
+    let archive = MetricArchive(directory: metricsDir)
+    let summary = try #require(
+      MetricSummary(
+        periodStart: Date(timeIntervalSince1970: 1_700_000_000),
+        periodEnd: Date(timeIntervalSince1970: 1_700_086_400),
+        includesMultipleAppVersions: false, cpuSeconds: 1.5))
+
+    let summarizedURL = try await archive.store(
+      Data(#"{"count":1}"#.utf8), summary: summary, now: Date(timeIntervalSince1970: 1_700_000_001))
+    let legacyURL = try await archive.store(
+      Data(#"{"count":2}"#.utf8), summary: nil, now: Date(timeIntervalSince1970: 1_700_000_002))
+    let unsupportedURL = metricsDir.appendingPathComponent(
+      "metric-2023-11-15T00:00:03.000Z-unsupported.json")
+    try Data(#"{"roostMetricsV1":{"schemaVersion":99}}"#.utf8).write(to: unsupportedURL)
+    let unreadableURL = metricsDir.appendingPathComponent(
+      "metric-2023-11-15T00:00:04.000Z-unreadable.json")
+    try Data("{not-valid-json".utf8).write(to: unreadableURL)
+
+    #expect(try MetricArchive.summary(in: Data(contentsOf: summarizedURL)) == summary)
+    #expect(try MetricArchive.summary(in: Data(contentsOf: legacyURL)) == nil)
+    #expect(throws: (any Error).self) {
+      _ = try MetricArchive.summary(in: Data(contentsOf: unsupportedURL))
+    }
+
+    let reports = try await archive.reports()
+    let byID = Dictionary(uniqueKeysWithValues: reports.map { ($0.id, $0) })
+    #expect(byID[summarizedURL.lastPathComponent]?.status == .summarized)
+    #expect(byID[summarizedURL.lastPathComponent]?.summary == summary)
+    #expect(byID[legacyURL.lastPathComponent]?.status == .legacy)
+    #expect(byID[legacyURL.lastPathComponent]?.summary == nil)
+    #expect(byID[unsupportedURL.lastPathComponent]?.status == .unsupportedSummary)
+    #expect(byID[unsupportedURL.lastPathComponent]?.summary == nil)
+    #expect(byID[unreadableURL.lastPathComponent]?.status == .unreadable)
+    #expect(byID[unreadableURL.lastPathComponent]?.summary == nil)
+  }
 }

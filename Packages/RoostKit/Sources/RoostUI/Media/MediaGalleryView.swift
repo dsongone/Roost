@@ -98,9 +98,14 @@ struct MediaGalleryView: View {
     let base = surface.access ?? item.viewingAccess
     return item.revealed ? base.revealedForViewing() : base
   }
-  private var canView: Bool {
-    owns && access.canView(item.media)
+  private func canView(_ media: Media) -> Bool {
+    owns && access.canView(media)
       && item.playbackContext?.accepts(item.owner) != false
+  }
+  private var canView: Bool { canView(item.media) }
+  private var allowedMediaIDs: Set<MediaIdentity> {
+    guard owns, item.playbackContext?.accepts(item.owner) != false else { return [] }
+    return Set(item.collection.filter { access.canView($0) }.map(\.id))
   }
   private var canSave: Bool { canView && access.canRequestDownload(item.media) }
   private var playbackQuality: VideoQuality {
@@ -109,10 +114,10 @@ struct MediaGalleryView: View {
   private var savedCount: Int { item.collection.filter { isSaved($0.id) }.count }
   private var isPhoto: Bool { item.media.kind == .image }
   private var videoImmersive: Bool {
-    owns && item.media.kind == .video && !showsVideoTools && (fullscreen || landscapeViewport)
+    canView && item.media.kind == .video && !showsVideoTools && (fullscreen || landscapeViewport)
   }
   private var immersive: Bool {
-    videoImmersive || (owns && isPhoto && photoChromeHidden)
+    videoImmersive || (canView && isPhoto && photoChromeHidden)
   }
   var body: some View {
     return NavigationStack {
@@ -160,7 +165,6 @@ struct MediaGalleryView: View {
               .transition(ReadingStyle.insertion(reduced: reduceMotion, anchor: .top))
           }
         }
-        // The hold that shows the rate is what brings the toast in and takes it away.
         .animation(
           ReadingStyle.motion(reduced: reduceMotion), value: playback.isHoldingPlaybackRate)
       }
@@ -176,6 +180,13 @@ struct MediaGalleryView: View {
     .preferredColorScheme(.dark)
     .onAppear {
       bridge?.playback = playback
+      bridge?.updateViewingAllowed(canView)
+      if !canView {
+        photoChromeHidden = false
+        fullscreen = false
+        showsVideoTools = false
+        currentPhotoZoomed = false
+      }
     }
     .task(
       id: PlaybackInput(
@@ -219,12 +230,14 @@ struct MediaGalleryView: View {
     .onChange(of: surface.access) {
       if !access.isAllowed {
         close()
-        sharing.cancel()
-        batch?.cancel()
       }
     }
     .onChange(of: canView) {
+      bridge?.updateViewingAllowed(canView)
       if !canView {
+        photoChromeHidden = false
+        fullscreen = false
+        showsVideoTools = false
         currentPhotoZoomed = false
         close()
         if item.playbackContext?.accepts(item.owner) == false { requestDismiss() }
@@ -237,8 +250,10 @@ struct MediaGalleryView: View {
       sharing.cancel()
       fullscreen = false
       showsVideoTools = false
+      if !canView { photoChromeHidden = false }
       currentPhotoZoomed = false
       bridge?.notifySelectionChanged(item.selectedID)
+      bridge?.updateViewingAllowed(canView)
     }
     .onChange(of: batch?.running) {
       if batch?.running == true { saveNoticeDismissed = false }
@@ -251,10 +266,13 @@ struct MediaGalleryView: View {
     }
     .sheet(isPresented: $showsResults) {
       if let batch, let saver {
+        let allowedIDs = allowedMediaIDs
         MediaSaveResultsView(
           presentation: MediaSavePresentation(
             owner: item.owner, media: item.collection, batch: batch),
-          saver: saver, images: images, environment: environment, allowed: canView)
+          saver: saver, images: images, environment: environment,
+          allowed: owns && item.playbackContext?.accepts(item.owner) != false,
+          canViewMedia: { allowedIDs.contains($0.id) })
       }
     }
     .sheet(
@@ -282,7 +300,8 @@ struct MediaGalleryView: View {
   }
   private var galleryContent: some View {
     VStack(spacing: 0) {
-      if canView {
+      let allowedIDs = allowedMediaIDs
+      if !allowedIDs.isEmpty {
         #if os(iOS)
           if item.collection.count == 1 {
             page(item.media)
@@ -292,6 +311,7 @@ struct MediaGalleryView: View {
               selectedID: Binding(
                 get: { item.selectedID }, set: { item.selectedID = $0 }
               ),
+              allowedIDs: allowedIDs,
               isScrollEnabled: !playback.isHoldingPlaybackRate,
               reduceMotion: reduceMotion
             ) { media in
@@ -373,11 +393,19 @@ struct MediaGalleryView: View {
     #endif
   }
   private var galleryTitle: Text { Text(item.media.kind == .animatedGIF ? "GIF" : "Media") }
+  private var showsAltDescription: Bool {
+    canView
+      && item.media.alt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+  }
+  private var showsOriginalQualityAction: Bool {
+    canView && item.media.kind == .image && !original.contains(item.media.id)
+      && imageQuality != .explicit(.original)
+  }
+  private var showsVideoQualityControl: Bool {
+    canView && item.media.kind == .video
+  }
   private var hasLeadingBottomControls: Bool {
-    (owns && item.media.alt?.isEmpty == false)
-      || (item.media.kind == .image && !original.contains(item.media.id)
-        && imageQuality != .explicit(.original))
-      || (owns && item.media.kind == .video)
+    showsAltDescription || showsOriginalQualityAction || showsVideoQualityControl
   }
   #if os(iOS)
     /// The notices over the media sit right above the bar of controls, so they never cover it.
@@ -458,14 +486,12 @@ struct MediaGalleryView: View {
     }
   }
   @ViewBuilder private var leadingBottomControls: some View {
-    if owns, item.media.alt?.isEmpty == false {
+    if showsAltDescription {
       MediaDescriptionButton(
         description: item.media.alt, isImage: item.media.kind == .image, placement: .center,
-        inCapsule: true)
+        inCapsule: true, allowed: canView)
     }
-    if item.media.kind == .image, !original.contains(item.media.id),
-      imageQuality != .explicit(.original)
-    {
+    if showsOriginalQualityAction {
       // A text title: the collapse arrows it had read as leaving full screen.
       Button {
         original.insert(item.media.id)
@@ -483,7 +509,7 @@ struct MediaGalleryView: View {
       .accessibilityLabel(Text("Original quality"))
       .accessibilityShowsLargeContentViewer()
     }
-    if owns, item.media.kind == .video {
+    if showsVideoQualityControl {
       ReadingMenu {
         Picker(
           "Video playback quality",
@@ -563,9 +589,10 @@ struct MediaGalleryView: View {
             Text("Save current media at quality")
           }.accessibilityIdentifier("media-download-quality")
         }
-        if item.collection.count > 1 {
+        let viewableCollection = item.collection.filter { canView($0) }
+        if viewableCollection.count > 1 {
           Divider()
-          MediaSaveScopeActions(media: item.collection) { ids, selection in
+          MediaSaveScopeActions(media: viewableCollection) { ids, selection in
             if let selection {
               for id in ids { batch?.select(selection, for: id) }
             }
@@ -663,20 +690,28 @@ struct MediaGalleryView: View {
   /// How far below the top the immersive video's controls sit: under AVKit's transport row.
   private static let immersiveControlsTop: CGFloat = 52
   private func page(_ media: Media) -> some View {
-    GalleryMediaPage(
+    let mediaAllowed = canView(media)
+    return GalleryMediaPage(
       media: media, owner: item.owner, selection: item,
       images: images, environment: environment, playback: playback,
+      allowed: mediaAllowed,
       originalQuality: Binding(
         get: { original.contains(media.id) },
         set: { if $0 { original.insert(media.id) } else { original.remove(media.id) } }),
       resetZoomToken: resetZoomToken,
       retry: { retry = UUID() },
-      toggleChrome: { withAnimation(ReadingStyle.fade) { photoChromeHidden.toggle() } },
+      toggleChrome: {
+        guard canView(media) else { return }
+        withAnimation(ReadingStyle.fade) { photoChromeHidden.toggle() }
+      },
       onSelectedZoomedChange: { zoomed in
         if media.id == item.selectedID {
+          let effectiveZoomed = canView(media) && zoomed
           // "Reset zoom" comes into the bar with the zoom, and leaves with it.
-          withAnimation(ReadingStyle.motion(reduced: reduceMotion)) { currentPhotoZoomed = zoomed }
-          bridge?.isCurrentPhotoZoomed = zoomed
+          withAnimation(ReadingStyle.motion(reduced: reduceMotion)) {
+            currentPhotoZoomed = effectiveZoomed
+          }
+          bridge?.setCurrentPhotoZoomed(effectiveZoomed)
         }
       })
   }

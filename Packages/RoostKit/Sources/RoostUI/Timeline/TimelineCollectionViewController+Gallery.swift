@@ -314,7 +314,6 @@
       dismissedGalleryID = session.itemID
       presentedGallery = nil
       guard let controller = session.controller else { return }
-      session.isDismissing = true
       controller.onDidDismiss = nil
       if controller.presentingViewController != nil {
         controller.dismiss(animated: animated) { [weak controller] in

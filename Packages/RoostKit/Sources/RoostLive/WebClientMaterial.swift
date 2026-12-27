@@ -97,12 +97,7 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
   private var active: Key?
   private var activeRevision: UInt64 = 0
   #if DEBUG
-    struct DebugFlightStatistics: Sendable, Equatable {
-      let flights: Int
-      let waiters: Int
-    }
     private let report: ProbeReporter?
-    private var flightObserver: (@Sendable (DebugFlightStatistics) -> Void)?
 
     /// `report` receives a value-free outcome of every read (Debug probes only).
     public init(
@@ -123,19 +118,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
       self.onSessionIdentity = onSessionIdentity
       self.verifySession = verifySession
     }
-
-    func observeFlights(_ observer: @escaping @Sendable (DebugFlightStatistics) -> Void) {
-      flightObserver = observer
-      observer(debugFlightStatistics)
-    }
-
-    var debugFlightStatistics: DebugFlightStatistics {
-      DebugFlightStatistics(
-        flights: activeFlights.count,
-        waiters: activeFlights.values.reduce(0) { $0 + (flights[$1]?.waiters.count ?? 0) })
-    }
-
-    private func publishFlightStatistics() { flightObserver?(debugFlightStatistics) }
 
     @concurrent private nonisolated func readContents(owner: AccountRef, profile: BrowserProfile)
       async throws -> Contents
@@ -204,8 +186,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
       self.onSessionIdentity = onSessionIdentity
       self.verifySession = verifySession
     }
-
-    private func publishFlightStatistics() {}
 
     @concurrent private nonisolated func readContents(owner: AccountRef, profile: BrowserProfile)
       async throws -> Contents
@@ -343,7 +323,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
     let waiter = UUID()
     let channel = Delivery.makeStream(bufferingPolicy: .bufferingNewest(1))
     flights[id]?.waiters[waiter] = channel.continuation
-    publishFlightStatistics()
     return Subscription(flightID: id, waiterID: waiter, stream: channel.stream)
   }
 
@@ -357,7 +336,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
         if activeFlights[key] == id { activeFlights.removeValue(forKey: key) }
         flights.removeValue(forKey: id)?.task.cancel()
       }
-      publishFlightStatistics()
       throw CancellationError()
     }
     try Task.checkCancellation()
@@ -385,7 +363,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
       waiter.yield(outcome)
       waiter.finish()
     }
-    publishFlightStatistics()
   }
 
   private func cancelFlights(where matches: (Key) -> Bool) {
@@ -394,7 +371,6 @@ public actor WebClientMaterialCache: WebClientMaterialProviding, WebClientPageLo
     for key in activeFlights.keys.filter(matches) {
       if let id = activeFlights.removeValue(forKey: key) { flights[id]?.task.cancel() }
     }
-    publishFlightStatistics()
   }
 
   public func discard(_ account: AccountID) {
@@ -466,24 +442,15 @@ public struct LiveWebClientPages: WebClientPageLoading {
         finalURL.withLock { $0 = response.url }
         observed?(response)
       })
+    let body: Data
     do {
-      let body = try await pipeline.execute(
+      body = try await pipeline.execute(
         endpoint: endpoint, context: context,
         buildRequest: {
           var request = URLRequest(url: url)
           request.httpMethod = record.method
           return request
         }, decode: { $0.body }, commit: { _, _ in })
-      await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
-      if let landed = finalURL.withLock({ $0 }), Self.isLoginRedirect(landed) {
-        throw WebClientMaterialError.sessionExpired
-      }
-      if let cookieUserID = await service.cookieUserID(for: owner, origin: url),
-        cookieUserID != owner.id.userID
-      {
-        throw WebClientMaterialError.accountMismatch
-      }
-      return String(decoding: body, as: UTF8.self)
     } catch {
       await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
       if let landed = finalURL.withLock({ $0 }), Self.isLoginRedirect(landed) {
@@ -494,6 +461,16 @@ public struct LiveWebClientPages: WebClientPageLoading {
       }
       throw error
     }
+    await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
+    if let landed = finalURL.withLock({ $0 }), Self.isLoginRedirect(landed) {
+      throw WebClientMaterialError.sessionExpired
+    }
+    if let cookieUserID = await service.cookieUserID(for: owner, origin: url),
+      cookieUserID != owner.id.userID
+    {
+      throw WebClientMaterialError.accountMismatch
+    }
+    return String(decoding: body, as: UTF8.self)
   }
 
   private static func isLoginRedirect(_ url: URL) -> Bool {
@@ -520,8 +497,9 @@ public struct LiveWebClientPages: WebClientPageLoading {
     let context = await service.pipelineContext(
       for: request, bearer: bearer, transactions: transactionContext, requireCSRF: true)
     let targetURL = settingsProfile.read.baseURL
+    let screenName: String?
     do {
-      let screenName: String? = try await pipeline.execute(
+      screenName = try await pipeline.execute(
         endpoint: settingsProfile.read, context: context,
         buildRequest: {
           var components = URLComponents(url: targetURL, resolvingAgainstBaseURL: false)
@@ -537,13 +515,6 @@ public struct LiveWebClientPages: WebClientPageLoading {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         },
         commit: { _, _ in })
-      await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
-      if let cookieUserID = await service.cookieUserID(for: owner, origin: targetURL),
-        cookieUserID != owner.id.userID
-      {
-        throw WebClientMaterialError.accountMismatch
-      }
-      return screenName?.isEmpty == false ? screenName : nil
     } catch {
       await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
       if let reason = SessionAuthClassification.reason(for: error) {
@@ -556,6 +527,13 @@ public struct LiveWebClientPages: WebClientPageLoading {
       }
       throw error
     }
+    await service.finishRequest(id: request.lease.requestID, account: request.lease.credential)
+    if let cookieUserID = await service.cookieUserID(for: owner, origin: targetURL),
+      cookieUserID != owner.id.userID
+    {
+      throw WebClientMaterialError.accountMismatch
+    }
+    return screenName?.isEmpty == false ? screenName : nil
   }
 
   public func script(_ url: URL, profile: BrowserProfile) async throws -> String {

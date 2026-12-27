@@ -80,12 +80,15 @@ import RoostIdentity
     guard source.filterIsActive else { return }
     let generation = self.generation
     round = Task { [weak self, weak source] in
-      guard let self, let source else { return }
+      guard let self, let source, self.generation == generation, !Task.isCancelled,
+        source.filterIsActive
+      else { return }
       await self.run(source, generation: generation)
     }
   }
 
   private func run(_ source: some LoadedPostFilterSource, generation: UInt64) async {
+    guard self.generation == generation, !Task.isCancelled, source.filterIsActive else { return }
     guard var cursor = source.olderPageCursor else {
       phase = .finished
       return
@@ -96,6 +99,10 @@ import RoostIdentity
     while true {
       let result = await source.loadOlderPage()
       guard self.generation == generation, !Task.isCancelled else { return }
+      guard source.filterIsActive else {
+        phase = .idle
+        return
+      }
       switch result {
       case .failed(let failure):
         phase = .failed(failure)

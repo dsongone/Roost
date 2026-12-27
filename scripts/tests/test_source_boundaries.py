@@ -866,7 +866,6 @@ let package = Package(
             with self.assertRaisesRegex(AssertionError, 'must not exist'):
                 MOD.check_repository(base)
 
-        # Missing one lockfile fails
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             self._write_grdb_repo(base)
@@ -874,7 +873,6 @@ let package = Package(
             with self.assertRaisesRegex(AssertionError, 'Missing Package.resolved'):
                 MOD.check_repository(base)
 
-        # Mismatched pins across lockfiles fails
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             self._write_grdb_repo(base)
@@ -882,14 +880,12 @@ let package = Package(
             with self.assertRaisesRegex(AssertionError, 'pins differ'):
                 MOD.check_repository(base)
 
-        # Missing NOTICE entry fails
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             self._write_grdb_repo(base, notice='Roost has no deps\n')
             with self.assertRaisesRegex(AssertionError, 'NOTICE: missing required license entry'):
                 MOD.check_repository(base)
 
-        # Forbidden -skipMacroValidation flag in script fails
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             self._write_grdb_repo(base)

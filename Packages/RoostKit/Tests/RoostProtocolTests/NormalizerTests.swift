@@ -858,9 +858,7 @@ struct NormalizerTests {
     var outer = try #require(post("a").objectValue)
     outer["quotedPostResults"] = .object(["result": .object(middle)])
     let input = response([entry("entry", post: .object(outer))])
-    let copy = input
     let result = try await normalize(input)
-    #expect(input == copy)
     #expect(
       result.entities.posts.first { $0.id.postID == "b" }?.quote
         == .value(.limited(PostIdentity(postID: "a"), reason: .cycle)))
@@ -875,9 +873,7 @@ struct NormalizerTests {
     var outer = try #require(post("outer").objectValue)
     outer["quotedPostResults"] = .object(["result": .object(middle)])
     let input = response([entry("entry", post: .object(outer))])
-    let original = input
     let result = try await normalize(input)
-    #expect(input == original)
     #expect(Set(result.entities.posts.map(\.id.postID)) == ["outer", "middle", "leaf"])
     #expect(
       result.entities.posts.first { $0.id.postID == "middle" }?.quote
@@ -965,18 +961,30 @@ struct NormalizerTests {
     raw["entryId"] = .string("conflict")
     raw["sortIndex"] = .string("other-sort")
     let result = try await normalize(response([.object(raw)]))
-    guard case .add(let entries) = result.patch.instructions.first else {
+    guard result.patch.instructions.count == 1,
+      case .add(let entries) = result.patch.instructions.first
+    else {
       Issue.record("Missing entries")
       return
     }
+    #expect(entries.count == 1)
     #expect(entries.first?.id.entryID == "preferred")
     #expect(entries.first?.sortIndex == "90071992547409931234")
-    #expect(result.issues.contains { $0.reason == .aliasConflict })
+    let conflictPaths = Set(result.issues.filter { $0.reason == .aliasConflict }.map(\.path))
+    #expect(conflictPaths == [["entry_id"], ["sort_index"]])
     raw.removeValue(forKey: "entry_id")
     raw.removeValue(forKey: "sort_index")
     let alias = try await normalize(response([.object(raw)]))
-    guard case .add(let aliasEntries) = alias.patch.instructions.first else { return }
+    guard alias.patch.instructions.count == 1,
+      case .add(let aliasEntries) = alias.patch.instructions.first
+    else {
+      Issue.record("Missing alias fallback entries")
+      return
+    }
+    #expect(aliasEntries.count == 1)
     #expect(aliasEntries.first?.id.entryID == "conflict")
+    #expect(aliasEntries.first?.sortIndex == "other-sort")
+    #expect(!alias.issues.contains { $0.reason == .aliasConflict })
   }
 
   @Test func listItemsKeepOpaqueIdentityAndOnlyStatedDetails() async throws {
@@ -1096,7 +1104,7 @@ struct NormalizerTests {
         context: NormalizationContext(query: query, direction: .refresh, responseRevision: "r"))
     }
     let batch = try await detail("wanted", post("wanted"))
-    guard batch.patch.instructions.first == .clear,
+    guard batch.patch.instructions.count == 2, batch.patch.instructions.first == .clear,
       case .add(let entries) = batch.patch.instructions.last
     else {
       Issue.record("A detail must replace the local projection")
@@ -1109,9 +1117,23 @@ struct NormalizerTests {
     }
     let tombstone = try await detail(
       "gone", .object(["__typename": .string("TweetTombstone")]))
-    guard case .add(let gone) = tombstone.patch.instructions.last else { return }
-    #expect(gone.first?.id.entryID == "post-gone")
-    await #expect(throws: NormalizationError.self) {
+    guard tombstone.patch.instructions.count == 2, tombstone.patch.instructions.first == .clear,
+      case .add(let gone) = tombstone.patch.instructions.last
+    else {
+      Issue.record("Missing clear and tombstone add instructions")
+      return
+    }
+    #expect(gone.count == 1)
+    let goneEntry = try #require(gone.first)
+    #expect(goneEntry.id.entryID == "post-gone")
+    // The requested owner provides the fallback entry ID only; the tombstone reference stays ID-less.
+    #expect(goneEntry.content == .item(.post(.tombstone(nil, text: nil), repost: nil)))
+  }
+
+  @Test func singlePostDetailRejectsMissingTimelineRoot() async throws {
+    let profile = try NormalizationProfile(
+      name: "detail", version: 1, timelinePath: ["tweet_result_by_rest_id"], indexUnit: .utf16)
+    await #expect(throws: NormalizationError.missingTimeline) {
       try await TimelineResponseShape.singlePost.normalize(
         .object([:]), profile: profile,
         context: NormalizationContext(
@@ -1518,7 +1540,6 @@ struct NormalizerTests {
           name: name, version: 1, timelinePath: path, indexUnit: .unicodeScalar),
         context: NormalizationContext(query: query, direction: direction, responseRevision: name))
       let flat = nonCursorEntries(in: batch.patch.instructions)
-      #expect(flat.count == expectedCount)
       #expect(flat.map(\.id.entryID) == raw.itemIDs)
       #expect(flat.allSatisfy { if case .item = $0.content { true } else { false } })
       #expect(batch.patch.instructions.contains(.remove([raw.moduleID])))

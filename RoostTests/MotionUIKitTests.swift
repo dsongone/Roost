@@ -225,7 +225,6 @@ struct MotionUIKitTests {
     #expect(!onScreen.compensatesOffset)
     #expect(try #require(layout.frame(for: ids[7])).minY == belowBefore + 40)
 
-    // No change, no context.
     #expect(
       layout.heightChangeContext(rowHeight + 40, for: ids[6], at: IndexPath(item: 6, section: 0))
         == nil)

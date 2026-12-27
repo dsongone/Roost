@@ -189,8 +189,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
   var inFlightBodies: Set<String> = []
   private typealias PageReadFlights = CoalescedReadFlights<QueryIdentity, String, PageBodyRead>
   private var pageReads = PageReadFlights()
-  @TaskLocal static var pageReadTaskDidFinish: (@Sendable (QueryIdentity) -> Void)?
-  var activePageReadCountForTesting: Int { pageReads.count }
   private var pageWriteEpochs: [AccountID: UInt64] = [:]
   var memory: LRUCache<QueryIdentity, Envelope>
   var memoryQueries: [QueryIdentity] = []
@@ -366,14 +364,7 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     credentialRevisions[owner.id] = max(credentialRevisions[owner.id] ?? 0, revision)
   }
 
-  package var activeEntityWriteCount: Int { entityWrites.count }
   private static let maximumTrackedEntityMetadata = 128
-
-  package var trackedEntityMetadataCount: Int {
-    relationshipFieldOrders.values.reduce(0) { $0 + $1.count }
-      + confirmedRelationshipRevisions.values.reduce(0) { $0 + $1.count }
-      + profileArchiveOrders.values.reduce(0) { $0 + $1.count }
-  }
 
   private func pruneTrackedEntityMetadataIfNeeded(for account: AccountID) {
     let limit = Self.maximumTrackedEntityMetadata
@@ -471,10 +462,32 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     }
   }
 
+  private enum FastPublishOutcome<Value: Sendable>: Sendable {
+    case committed(Value)
+    case needsWrite
+  }
+
+  private func existingBodyMatches(_ target: URL, expected data: Data) throws -> Bool {
+    try rejectSymlink(target)
+    guard FileManager.default.fileExists(atPath: target.path) else { return false }
+    let values = try target.resourceValues(forKeys: [
+      .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+    ])
+    guard values.isSymbolicLink != true else { throw TimelineCacheError.unsafePath }
+    guard values.isRegularFile == true, values.fileSize == data.count else { return false }
+    guard
+      let existing = try? TimelineCacheNames.boundedRead(target, maximumBytes: data.count),
+      existing == data
+    else { return false }
+    return true
+  }
+
   /// Stages `data` outside the publish lock into `directory/.staging-*`, then atomically moves it
-  /// into `directory/<accountDigest>/<bodyDigest>.page` (unless an equal-size regular file already
-  /// exists) and invokes `commit` inside `withPublishLock`. This guarantees a concurrent
-  /// `removeAccountDirectoryOnDisk` can never delete a re-logged-in session's newly staged body.
+  /// into `directory/<accountDigest>/<bodyDigest>.page` (unless an identical regular file already
+  /// exists, verified by exact byte comparison both before and inside `withPublishLock`) and
+  /// invokes `commit` inside `withPublishLock`. This guarantees a concurrent
+  /// `removeAccountDirectoryOnDisk` can never delete a re-logged-in session's newly staged body
+  /// and equal-length corrupt `.page` files are atomically replaced on rewrite.
   private func publishBodyAndCommit<T: Sendable>(
     _ data: Data, accountDigest: String, bodyDigest: String,
     owner: AccountRef, credentialRevision: UInt64? = nil,
@@ -483,20 +496,17 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     let accountDir = directory.appendingPathComponent(accountDigest, isDirectory: true)
     let target = accountDir.appendingPathComponent(bodyDigest + ".page", isDirectory: false)
     try rejectSymlink(directory)
+    try rejectSymlink(accountDir)
     try names.createDirectory(directory, root: directory)
-    if FileManager.default.fileExists(atPath: target.path),
-      let values = try? target.resourceValues(forKeys: [
-        .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-      ]),
-      values.isSymbolicLink != true, values.isRegularFile == true, values.fileSize == data.count
-    {
-      return try withPublishLock(owner: owner, credentialRevision: credentialRevision) {
-        if !FileManager.default.fileExists(atPath: target.path) {
-          try self.ensureSafeDirectory(accountDir)
-          try AtomicCacheFile.writeStage(data, target, synchronize: nil)
-        }
-        return try commit()
+    if try existingBodyMatches(target, expected: data) {
+      let fastOutcome: FastPublishOutcome<T> = try withPublishLock(
+        owner: owner, credentialRevision: credentialRevision
+      ) {
+        try self.ensureSafeDirectory(accountDir)
+        guard try self.existingBodyMatches(target, expected: data) else { return .needsWrite }
+        return .committed(try commit())
       }
+      if case .committed(let value) = fastOutcome { return value }
     }
     let result = Mutex<T?>(nil)
     try withoutActuallyEscaping(commit) { escapingCommit in
@@ -508,11 +518,7 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
             owner: owner, credentialRevision: credentialRevision
           ) {
             try self.ensureSafeDirectory(accountDir)
-            try self.rejectSymlink(target)
-            if !(FileManager.default.fileExists(atPath: target.path)
-              && (try? target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]))
-                .map({ $0.isRegularFile == true && $0.fileSize == data.count }) == true)
-            {
+            if !(try self.existingBodyMatches(target, expected: data)) {
               try publish()
             }
             return try escapingCommit()
@@ -524,7 +530,7 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     return value
   }
 
-  private func gcOldBodyIfUnreferenced(
+  func gcOldBodyIfUnreferenced(
     db: RoostCacheDatabase, accountKey: String, accountDigest: String, oldBodyDigest: String
   ) {
     let inFlightKey = "\(accountDigest)/\(oldBodyDigest)"
@@ -757,8 +763,8 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
       let outcome: PageReadFlights.Outcome
       do {
         let decoded = try await Self.decodeLargePageBody(
-          path, expectedBytes: expectedBytes, query: query, maximumEntryBytes: limit,
-          afterDecode: afterDecode)
+          path, expectedBytes: expectedBytes, expectedDigest: bodyDigest, query: query,
+          maximumEntryBytes: limit, afterDecode: afterDecode)
         outcome = .value(decoded)
       } catch {
         outcome = .failed(error)
@@ -772,7 +778,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     for query: QueryIdentity, id: UUID, outcome: PageReadFlights.Outcome
   ) {
     pageReads.finish(for: query, id: id, outcome: outcome)
-    Self.pageReadTaskDidFinish?(query)
   }
 
   private func loadPageBody(
@@ -866,7 +871,7 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
           decoded = loaded
         } else {
           decoded = try Self.decodePageBody(
-            path, expectedBytes: row.byteCount, query: query,
+            path, expectedBytes: row.byteCount, expectedDigest: row.bodyDigest, query: query,
             maximumEntryBytes: policy.maximumEntryBytes)
         }
       } catch is CancellationError {
@@ -894,6 +899,11 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
       case .miss(let reason):
         if reason == .corrupt || reason == .incompatible {
           removeCorruptRowIfMatching(db: db, row: row)
+        }
+        if reason == .corrupt {
+          gcOldBodyIfUnreferenced(
+            db: db, accountKey: accountKey, accountDigest: accountDigest,
+            oldBodyDigest: row.bodyDigest)
         }
         return .miss(reason)
       case .decoded(let body, let cost):
@@ -946,7 +956,6 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
     let accountKey = owner.id.storageKey
     let queryDigest = try digest(query)
     let generation = owner.sessionGeneration
-    let nowTs = Date().timeIntervalSince1970
     let existingPayload: Data?? = try db.read { conn in
       guard
         let row = try Row.fetchOne(
@@ -974,10 +983,10 @@ public actor TimelineFileCache: RepostRemovalSaving, PostDeletionSaving, PostInt
         try conn.execute(
           sql: """
             UPDATE timeline_page
-            SET viewport_payload = ?, accessed_at = ?
+            SET viewport_payload = ?
             WHERE account_key = ? AND query_digest = ?
             """,
-          arguments: [encoded, nowTs, accountKey, queryDigest])
+          arguments: [encoded, accountKey, queryDigest])
       }
     }
     latestViewports[query] = LatestViewport(anchor: anchor)

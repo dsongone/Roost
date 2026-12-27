@@ -281,10 +281,6 @@ public import RoostPlatform
   /// The saver is resolved on first use so building a scope does no file or adapter work.
   public var saver: MediaSaver { resolveSaver() }
 
-  package init(saver: MediaSaver, operations: MediaOperations, validator: MediaAccessValidator) {
-    self.init(resolveSaver: { saver }, operations: operations, validator: validator)
-  }
-
   package init(
     resolveSaver: @escaping @MainActor () -> MediaSaver, operations: MediaOperations,
     validator: MediaAccessValidator
@@ -309,10 +305,4 @@ public import RoostPlatform
   var publishing: PublishingServices { get }
   func importShares(into account: AccountRef, includeMessages: Bool) async -> ShareImportReport?
   func maintainCaches() async
-}
-
-extension ReadingFeaturesProviding {
-  package func importShares(into account: AccountRef) async -> ShareImportReport? {
-    await importShares(into: account, includeMessages: true)
-  }
 }

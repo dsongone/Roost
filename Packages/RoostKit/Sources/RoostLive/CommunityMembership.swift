@@ -84,7 +84,6 @@ public struct ReviewedCommunityMembershipCatalog: Sendable {
 public struct LiveCommunityMembership: CommunityMembershipChanging {
   private let sender: LiveRequestSender
   private let catalog: ReviewedCommunityMembershipCatalog?
-  private let challenges: ChallengeCoordinator
 
   public init(
     context: LiveRequestContext,
@@ -92,7 +91,6 @@ public struct LiveCommunityMembership: CommunityMembershipChanging {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
   }
 
   public var requestsAvailable: Bool {

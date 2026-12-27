@@ -109,7 +109,6 @@ public struct LiveTimelineDataSource: TimelineDataSource {
   let transactions: (any TransactionStamping)?
   let webClient: (any WebClientMaterialProviding)?
   let customSources: (any CustomTimelineSourceStoring)?
-  let observations: RequestObservationClock
 
   /// The context's reporter receives a value-free record of every attempt and each raw
   /// response's `data` with its contract ID, for the approved Debug live probes whose fixtures
@@ -127,7 +126,6 @@ public struct LiveTimelineDataSource: TimelineDataSource {
     self.transactions = context.sender.transactions
     self.webClient = context.sender.webClient
     self.customSources = customSources
-    self.observations = context.observations
   }
 
   public func fetch(_ ticket: TimelineLoadTicket) async throws -> TimelineReadDelivery {

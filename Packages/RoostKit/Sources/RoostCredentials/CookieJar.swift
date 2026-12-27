@@ -110,20 +110,66 @@ extension CookieRecord {
     }
   }
 
+  private static let utcGregorian: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    return calendar
+  }()
+  private static let httpWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  private static let httpMonths = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ]
+
   /// Converts a non-expired cookie record back to a Foundation `HTTPCookie` for synchronizing into
-  /// an isolated `WKHTTPCookieStore`. Preserves domain-matching semantics (`hostOnly == false` keeps
-  /// the leading dot) and security attributes.
+  /// an isolated `WKHTTPCookieStore`. Reconstructs through the public `Set-Cookie` parser so
+  /// `isHTTPOnly` is preserved alongside `isSecure`, `hostOnly` domain matching, and `expiresDate`,
+  /// failing closed if Foundation alters any security or identity attribute.
   public func httpCookie(now: Date = Date()) -> HTTPCookie? {
     if let expires, expires <= now { return nil }
-    var properties: [HTTPCookiePropertyKey: Any] = [
-      .name: name,
-      .value: value,
-      .domain: hostOnly ? domain : "." + domain,
-      .path: path,
-    ]
-    if secure { properties[.secure] = "TRUE" }
-    if let expires { properties[.expires] = expires }
-    return HTTPCookie(properties: properties)
+    guard
+      path.unicodeScalars.allSatisfy({
+        $0.isASCII && $0.value >= 32 && $0.value != 127 && $0 != ";"
+      }),
+      let origin = URL(string: "https://\(domain)/")
+    else { return nil }
+    var attributes = ["\(name)=\(value)"]
+    if !hostOnly { attributes.append("Domain=\(domain)") }
+    attributes.append("Path=\(path)")
+    if let expires {
+      guard let formatted = Self.httpCookieDate(expires) else { return nil }
+      attributes.append("Expires=\(formatted)")
+    }
+    if secure { attributes.append("Secure") }
+    if httpOnly { attributes.append("HttpOnly") }
+    let header = attributes.joined(separator: "; ")
+    let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: origin)
+    let expectedDomain = hostOnly ? domain : "." + domain
+    guard cookies.count == 1, let rebuilt = cookies.first,
+      rebuilt.name == name,
+      rebuilt.value == value,
+      rebuilt.domain == expectedDomain,
+      rebuilt.path == path,
+      rebuilt.isSecure == secure,
+      rebuilt.isHTTPOnly == httpOnly,
+      (expires == nil) == (rebuilt.expiresDate == nil)
+    else { return nil }
+    return rebuilt
+  }
+
+  private static func httpCookieDate(_ date: Date) -> String? {
+    guard date.timeIntervalSince1970.isFinite else { return nil }
+    let rounded = Date(timeIntervalSince1970: ceil(date.timeIntervalSince1970))
+    let components = utcGregorian.dateComponents(
+      [.weekday, .day, .month, .year, .hour, .minute, .second], from: rounded)
+    guard let weekday = components.weekday, (1...7).contains(weekday),
+      let day = components.day, let month = components.month, (1...12).contains(month),
+      let year = components.year, (1601...9999).contains(year),
+      let hour = components.hour, let minute = components.minute, let second = components.second
+    else { return nil }
+    func twoDigits(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+    return
+      "\(httpWeekdays[weekday - 1]), \(twoDigits(day)) \(httpMonths[month - 1]) \(year) "
+      + "\(twoDigits(hour)):\(twoDigits(minute)):\(twoDigits(second)) GMT"
   }
 }
 

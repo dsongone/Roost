@@ -193,12 +193,6 @@ public actor ChatOutboxJournal: ChatOutboxCommands {
     guard items.count <= Self.maximumItems else { throw ChatError.outboxFull }
     let perform: () throws -> Void = {
       let url = try self.files.file(owner)
-      if items.isEmpty {
-        if FileManager.default.fileExists(atPath: url.path) {
-          try FileManager.default.removeItem(at: url)
-        }
-        return
-      }
       let data = try JSONEncoder().encode(Record(version: 2, account: owner.id, items: items))
       guard data.count + headroom <= Self.maximumBytes else { throw ChatError.messageTooLarge }
       try self.ensureBackupExcludedDirectory()

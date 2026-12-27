@@ -149,7 +149,6 @@ struct BookmarkSearchSourceBanner: View {
   let searchAgain: () -> Void
 
   var body: some View {
-    // Status bars above the results, in the one status bar look.
     if source == .server {
       PageStatusBar(systemImage: "magnifyingglass", Text("Source: X bookmark search"))
         .accessibilityIdentifier("bookmark-search-server-source")

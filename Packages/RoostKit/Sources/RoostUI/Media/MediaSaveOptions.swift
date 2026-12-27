@@ -46,7 +46,6 @@ struct MediaSaveScopeActions: View {
   let save: ([MediaIdentity], MediaDownloadSelection?) -> Void
   var body: some View {
     Button("Save all post media (\(media.count))") { save(media.map(\.id), nil) }
-      .disabled(media.isEmpty)
       .accessibilityIdentifier("media-save-all")
     let videos = media.filter { $0.kind == .video }
     if !videos.isEmpty, videos.count != media.count {
@@ -187,17 +186,28 @@ struct MediaSaveResultsView: View {
   let environment: MediaEnvironment
   /// The presenting surface still allows viewing this media; otherwise rows keep no pictures.
   var allowed = true
+  /// Optional per-item viewing predicate when the presenting surface tracks item-level access.
+  var canViewMedia: ((Media) -> Bool)? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.readingServices.mediaOperations) private var operations
   @Environment(\.openURL) private var openURL
   private var batch: MediaSaveBatch { presentation.batch }
+  nonisolated static func allowsMediaDisplay(
+    _ media: Media, allowed: Bool, canViewMedia: ((Media) -> Bool)?
+  ) -> Bool {
+    allowed && (canViewMedia?(media) ?? true)
+  }
+  func allowsMediaDisplay(_ media: Media) -> Bool {
+    Self.allowsMediaDisplay(media, allowed: allowed, canViewMedia: canViewMedia)
+  }
   var body: some View {
     NavigationStack {
       ReadingList {
         ForEach(presentation.media.enumerated(), id: \.element.id) { index, media in
           MediaSaveResultRow(
             media: media, index: index, state: batch.states[media.id] ?? .pending,
-            owner: presentation.owner, images: images, environment: environment, allowed: allowed)
+            owner: presentation.owner, images: images, environment: environment,
+            allowed: allowsMediaDisplay(media))
         }
         if batch.running {
           Button("Stop saving") { batch.cancel() }.disabled(batch.cancelling)
@@ -243,7 +253,9 @@ struct MediaSaveResultRow: View {
   let environment: MediaEnvironment
   /// The presenting surface still allows viewing this media.
   var allowed = true
-  private var showsThumbnail: Bool {
+  nonisolated static func allowsContentPreview(
+    allowed: Bool, state: MediaSaveBatch.State
+  ) -> Bool {
     guard allowed else { return false }
     switch state {
     case .failed(.contentRestricted), .failed(.visibilityUnknown),
@@ -252,11 +264,14 @@ struct MediaSaveResultRow: View {
     default: return true
     }
   }
+  private var showsContentPreview: Bool {
+    Self.allowsContentPreview(allowed: allowed, state: state)
+  }
   var body: some View {
     HStack(alignment: .top, spacing: ReadingStyle.cardInset) {
       // Every row keeps the picture's column, so the text lines up with or without one.
       Group {
-        if showsThumbnail, let url = media.previewURL,
+        if showsContentPreview, let url = media.previewURL,
           let resource = try? ImageVariantResolver.resolve(url)
         {
           MediaPreviewTile(aspectRatio: 1) {
@@ -281,7 +296,11 @@ struct MediaSaveResultRow: View {
       VStack(alignment: .leading, spacing: ReadingStyle.componentSpacing) {
         Text("Media \(index + 1)").font(ReadingStyle.name)
         MediaSaveStateLine(state: state)
-        if let alt = media.alt { Text(alt).font(.footnote).foregroundStyle(.secondary) }
+        if showsContentPreview, let alt = media.alt,
+          !alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+          Text(alt).font(.footnote).foregroundStyle(.secondary)
+        }
       }
     }.padding(.vertical, ReadingStyle.inlineGap)
   }

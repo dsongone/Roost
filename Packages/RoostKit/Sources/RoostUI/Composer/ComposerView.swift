@@ -80,7 +80,6 @@
         Text("Reply").hidden()
         Text("Schedule").hidden()
         Text("Continue").hidden()
-        // Post and Schedule fade into each other in the width kept for the longest.
         Text(title).contentTransition(.opacity).animation(ReadingStyle.fade, value: title)
       }.fixedSize()
     }
@@ -273,7 +272,6 @@
     @State var gifs: GifSearchModel
     @State var tagModel: PhotoTagModel
     @State var showingGifPicker = false
-    /// Whether a finger is moving the text.
     @State private var scrollEdge = ComposerScrollEdgeState()
     let unsent: UnsentPostsModel?
     /// The account's images, for the avatar and media of the post answered or quoted.
@@ -670,7 +668,6 @@
     /// The poll comes in where it goes and the text it follows comes to the top in the same
     /// motion (`onChange(of: model.poll != nil)`).
     func addPoll() {
-      guard model.canAddPoll else { return }
       withAnimation(ReadingStyle.motion(reduced: reduceMotion)) { model.addPoll() }
     }
 
@@ -779,7 +776,6 @@
   /// Whether a finger is moving the text, kept off `ComposerView`'s `@State` so following it
   /// redraws nothing.
   @MainActor final class ComposerScrollEdgeState {
-    /// A finger is moving the text (and with it, perhaps, the keyboard). Nothing draws it.
     var userScrolling = false
   }
 

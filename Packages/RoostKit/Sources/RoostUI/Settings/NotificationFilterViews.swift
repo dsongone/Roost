@@ -94,7 +94,6 @@ struct NotificationFiltersView: View {
       }
     }.navigationTitle("Notification filters")
       .task(id: owner) {
-        guard !Task.isCancelled else { return }
         await model.loadIfNeeded()
       }
       .refreshable { await model.load() }
@@ -152,7 +151,6 @@ struct CommunityNotificationsView: View {
       }
     }.navigationTitle("Community notifications")
       .task(id: owner) {
-        guard !Task.isCancelled else { return }
         await model.loadIfNeeded()
       }
       .refreshable { await model.load() }

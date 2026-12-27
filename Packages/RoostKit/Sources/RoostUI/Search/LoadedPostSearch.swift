@@ -34,7 +34,6 @@ public nonisolated enum LoadedPostSearch {
     }
 
     private func contains(_ needle: Data) -> Bool {
-      guard !needle.isEmpty else { return true }
       var start = 0
       while let range = data.range(of: needle, in: start..<data.count) {
         // Byte equality on NFC text is only a candidate. Swift's String.contains requires

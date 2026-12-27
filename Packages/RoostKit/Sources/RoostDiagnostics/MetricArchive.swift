@@ -63,6 +63,10 @@ public actor MetricArchive {
   /// Old archives have no summary. Unknown schemas or corrupt summaries are explicit errors.
   public nonisolated static func summary(in data: Data) throws -> MetricSummary? {
     let payload = try JSONValue.parse(data)
+    return try summary(in: payload)
+  }
+
+  private nonisolated static func summary(in payload: JSONValue) throws -> MetricSummary? {
     guard let value = payload.at(["roostMetricsV1"]) else { return nil }
     return try JSONDecoder().decode(MetricSummary.self, from: JSONEncoder().encode(value))
   }
@@ -89,9 +93,9 @@ public actor MetricArchive {
         .contentModificationDate
       do {
         let data = try readBounded(file)
-        _ = try JSONValue.parse(data)
+        let payload = try JSONValue.parse(data)
         do {
-          let summary = try Self.summary(in: data)
+          let summary = try Self.summary(in: payload)
           return MetricReport(
             id: file.lastPathComponent, archivedAt: date, summary: summary,
             status: summary == nil ? .legacy : .summarized)

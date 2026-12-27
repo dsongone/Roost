@@ -435,12 +435,13 @@ extension NormalizationState {
       let raw = pick(value, spec.aliases)
       viewer[spec.field] = boolean(raw, path: spec.issuePath)
     }
-    let visibility: FieldInput<PostVisibility>
+    let isComplete: Bool
     if case .value = patch.author, case .value = patch.content {
-      visibility = .value(.visible)
+      isComplete = true
     } else {
-      visibility = .missing
+      isComplete = false
     }
+    let visibility: FieldInput<PostVisibility> = isComplete ? .value(.visible) : .missing
     var viewerPatch = PostViewerPatch(
       account: context.query.account, post: id, fields: viewer, visibility: visibility)
     viewerPatch.conversationMuted =
@@ -456,7 +457,7 @@ extension NormalizationState {
     } else {
       patch.possiblySensitive = .missing
     }
-    if case .value = patch.author, case .value = patch.content, context.query.timeline == .post {
+    if isComplete, isFreshReadingDetail(id) {
       patch.sensitiveReadComplete = true
     }
     patch.card = card(value.at(["card"]))
@@ -504,12 +505,10 @@ extension NormalizationState {
     {
       patch.language = .value(normalizedLang)
     }
-    // A full Tweet omits the field when it has no declaration. A preview/partial object did
+    // A full Tweet omits the field when it has no declaration. A preview or partial object did
     // not state the field at all; keeping `.missing` preserves the last read label.
-    patch.disclosure =
-      kind == "TweetPreviewDisplay"
-      ? ContentDisclosure.decode(value.at(["content_disclosure"]))
-      : ContentDisclosure.decodeTweet(value)
+    patch.disclosure = ContentDisclosure.decodeTweet(
+      value, isComplete: kind != "TweetPreviewDisplay" && isComplete)
     entities.posts.append(patch)
     if restrictedPosts.contains(id) {
       entities.postViewers.append(

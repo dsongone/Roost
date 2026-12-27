@@ -379,10 +379,15 @@ struct AccountReceiptStorage {
     synchronized = true
   }
 
+  /// Revokes in-memory authorization for one explicitly removed account before removing files.
+  mutating func revokeOwner(_ account: AccountID) {
+    owners = owners.filter { $0.id != account }
+  }
+
   /// Authoritatively revokes in-memory authorization and deletes on-disk receipt files for one
   /// explicitly removed account.
   mutating func removeAccount(_ account: AccountID) throws {
-    owners = owners.filter { $0.id != account }
+    revokeOwner(account)
     let entry = root.appendingPathComponent(
       try AccountDigest.of(account) + (folders ? "" : ".json"))
     do {
@@ -415,40 +420,22 @@ struct AccountReceiptStorage {
   }
 
   /// Encodes and verifies `data.count <= maximumBytes` BEFORE touching disk via atomic rename.
-  /// Participates in the shared `DurableAccountReceipts` write fence when attached.
+  /// Participates in the shared `DurableAccountReceipts` write fence when attached (unless the
+  /// caller is already executing inside `fence.withWrite`).
   /// An exclusive claim returns the locked file to its sender and cannot replace an existing one.
   func write(
     _ record: some Encodable, to url: URL, owner: AccountRef? = nil, maximumBytes: Int,
-    tooLarge: any Error, onExclusiveClaim: ((FileHandle) -> Void)? = nil
+    tooLarge: any Error, fenced: Bool = true, onExclusiveClaim: ((FileHandle) -> Void)? = nil
   ) throws {
     let data = try JSONEncoder().encode(record)
     guard data.count <= maximumBytes else { throw tooLarge }
     let save = { try AtomicCacheFile().write(data, to: url, onExclusiveClaim: onExclusiveClaim) }
-    if let fence, let owner {
+    if fenced, let fence, let owner {
       try fence.withWrite(owner: owner, save)
-    } else if let fence {
+    } else if fenced, let fence {
       try fence.withWrite(accountFromPath: url, save)
     } else {
       try save()
-    }
-  }
-
-  /// The owner's item files, for a ledger kept in per-account folders.
-  func items(_ owner: AccountRef) throws -> [URL] {
-    let folder = try ownerEntry(owner)
-    guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-    let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-    guard values.isDirectory == true, values.isSymbolicLink != true else {
-      throw ReceiptStoreError.corrupt
-    }
-    return try FileManager.default.contentsOfDirectory(
-      at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-    ).filter { $0.pathExtension == "json" }
-  }
-
-  func remove(_ url: URL) throws {
-    if FileManager.default.fileExists(atPath: url.path) {
-      try FileManager.default.removeItem(at: url)
     }
   }
 
@@ -616,10 +603,6 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
     }
   }
 
-  package func isRemoving(_ account: AccountID) -> Bool {
-    state.withLock { $0.removing.contains(account) }
-  }
-
   package func withWrite<Value>(owner: AccountRef, _ operation: () throws -> Value) throws -> Value
   {
     try state.withLock { s in
@@ -636,19 +619,6 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
     defer { leaveWrite(account: owner.id) }
     onBeforeWrite?(owner.id)
     guard isAdmitted(owner: owner) else { throw OwnershipError.superseded }
-    return try operation()
-  }
-
-  package func withWrite<Value>(account: AccountID, _ operation: () throws -> Value) throws
-    -> Value
-  {
-    try state.withLock { s in
-      guard !s.removing.contains(account) else { throw OwnershipError.superseded }
-      s.inFlight[account, default: 0] += 1
-    }
-    defer { leaveWrite(account: account) }
-    onBeforeWrite?(account)
-    guard !isRemoving(account) else { throw OwnershipError.superseded }
     return try operation()
   }
 
@@ -768,6 +738,9 @@ public final class DurableAccountReceipts: AccountReceiptRemoving, Sendable {
   }
 
   private func removeAccount(_ owner: AccountID, under targetRoot: ApplicationSupportRoot) throws {
+    // Remove staged ListBannerFiles/<digest> multipart bodies BEFORE removing ListBanners receipts
+    // so a symlink/I/O failure leaves the removal incomplete and retryable without orphaning files.
+    try ListBannerJournal.removeTemporaryFiles(for: owner, under: targetRoot.url)
     let digest = try AccountDigest.of(owner)
     for ledger in Self.ledgers {
       let entry = targetRoot.url

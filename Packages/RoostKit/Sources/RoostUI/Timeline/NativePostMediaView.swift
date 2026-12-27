@@ -214,7 +214,6 @@
       onReveal: @escaping () -> Void
     ) {
       self.isMasked = true
-      self.isRTL = isRTL
       self.mediaItems = []
       self.activeTileCount = 0
       scrollView.isHidden = true
@@ -335,7 +334,6 @@
             columnWidth: columnWidth,
             scale: scale,
             isCarouselCurrent: !isCarousel || media.id == activeID,
-            revealedMediaWarning: revealedMediaWarning,
             zoomIdentity: zoomID,
             zoomScope: dependencies.zoomScope,
             playbackContext: playbackContext,

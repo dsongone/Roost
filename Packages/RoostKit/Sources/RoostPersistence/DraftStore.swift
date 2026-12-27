@@ -106,7 +106,6 @@ struct DraftPayload: Codable {
     if allAttachments.contains(where: { !$0.tags.isEmpty }) { return .taggedPhotos }
     return .plain
   }
-  var hasMediaEdits: Bool { allAttachments.contains { $0.edit != nil } }
 
   func validatePollIdentity() throws {
     if let community = target.communityDestination {

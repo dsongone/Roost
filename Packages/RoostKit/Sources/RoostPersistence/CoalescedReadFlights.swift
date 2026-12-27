@@ -26,7 +26,6 @@ struct CoalescedReadFlights<Key: Hashable & Sendable, Stamp: Equatable & Sendabl
     }
 
     func finish(_ outcome: Outcome) {
-      guard result == nil else { return }
       result = outcome
       wakeWaiters()
     }
@@ -52,8 +51,6 @@ struct CoalescedReadFlights<Key: Hashable & Sendable, Stamp: Equatable & Sendabl
   }
 
   private var active: [Key: Flight] = [:]
-
-  var count: Int { active.count }
 
   /// Joins a matching still-running flight or replaces any stale/completed slot with a new flight.
   /// Every returned `Subscription` must be paired with `leave(_:)`.
@@ -93,9 +90,6 @@ struct CoalescedReadFlights<Key: Hashable & Sendable, Stamp: Equatable & Sendabl
   mutating func finish(for key: Key, id: UUID, outcome: Outcome) {
     guard let flight = active[key], flight.id == id, flight.result == nil else { return }
     flight.finish(outcome)
-    if flight.waiters.isEmpty {
-      active.removeValue(forKey: key)
-    }
   }
 
   mutating func invalidate(for key: Key) {

@@ -5,11 +5,6 @@ import RoostDomain
 package import RoostIdentity
 import RoostMedia
 import RoostPlatform
-import SwiftUI
-
-extension EnvironmentValues {
-  /// Saves post media to Photos; nil where saving is not offered.
-}
 
 @MainActor @Observable final class MediaSaveBatch {
   enum State: Equatable {
@@ -69,7 +64,6 @@ extension EnvironmentValues {
       } else {
         guard let state = states[id] else { return nil }
         if case .saved = state { return nil }
-        if state == .preparing || state == .submitting { return nil }
       }
       return media[id]
     }
@@ -141,7 +135,6 @@ extension EnvironmentValues {
     self.owner = owner
     self.maximumRetainedBatches = max(1, maximumRetainedBatches)
   }
-  var retainedBatchCount: Int { batches.count }
   package func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true

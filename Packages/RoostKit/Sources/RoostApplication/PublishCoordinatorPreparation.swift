@@ -108,13 +108,21 @@ extension PublishCoordinator {
     }
     // The new intents have one reviewed shape each: a new post, no poll, no mixture, and a
     // capability that was actually registered. Every check happens before the first write.
+    if plan.issues.contains(.unsupportedRemoteGifWarning) {
+      throw PublishFailure(stage: .preparing, draft: current, cause: .invalidInput)
+    }
     if current.hasUnsupportedMediaIntents || current.creationIntent != .plain {
       guard !plan.issues.contains(.invalidNonPlainIntent) else {
         throw PublishFailure(stage: .preparing, draft: current, cause: .invalidInput)
       }
       if current.creationIntent == .remoteGif {
         guard !plan.issues.contains(.invalidRemoteGif),
-          let gif = current.remoteGif?.remoteGif
+          !plan.issues.contains(.altTextTooLong),
+          let attachment = current.remoteGif,
+          let gif = attachment.remoteGif,
+          let description = PhotoAltText.normalized(attachment.altText),
+          PhotoAltText.remaining(description) >= 0,
+          attachment.sensitiveWarnings.isEmpty
         else { throw PublishFailure(stage: .preparing, draft: current, cause: .invalidInput) }
         guard sourceGifs != nil, metadata != nil, publisher.capabilities.contains(.intent) else {
           throw PublishFailure(stage: .preparing, draft: current, cause: .unavailable)
@@ -185,9 +193,11 @@ extension PublishCoordinator {
           PhotoAltText.remaining(description) >= 0, metadata != nil
         else { throw PublishFailure(stage: .preparing, draft: current) }
       }
-      if attachment.isRemote, description != nil {
-        guard PhotoAltText.remaining(description) >= 0, metadata != nil else {
-          throw PublishFailure(stage: .preparing, draft: current)
+      if attachment.isRemote {
+        guard let description, PhotoAltText.remaining(description) >= 0,
+          attachment.sensitiveWarnings.isEmpty, metadata != nil
+        else {
+          throw PublishFailure(stage: .preparing, draft: current, cause: .invalidInput)
         }
       }
       let staleReceipt: Bool
@@ -196,6 +206,8 @@ extension PublishCoordinator {
         let upload = attachment.upload
         staleReceipt =
           originChanged
+          || (upload?.altText != nil && upload?.altText?.text != description)
+          || upload?.warning != nil
           || (upload?.category != nil && upload?.category != category(attachment, purpose))
       } else if let upload = attachment.upload {
         staleReceipt =

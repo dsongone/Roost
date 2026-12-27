@@ -21,7 +21,8 @@ public enum TimelineNormalizer {
       profile: profile,
       context: NormalizationContext(
         query: QueryIdentity(account: owner.id, timeline: .post, owner: post.postID),
-        direction: .refresh, responseRevision: "created-post"))
+        direction: .refresh, responseRevision: "created-post"),
+      isFreshDetailSource: false)
     guard try state.post(result).identity == post,
       state.entities.posts.contains(where: {
         $0.id == post && $0.author == .value(UserIdentity(userID: owner.id.userID))

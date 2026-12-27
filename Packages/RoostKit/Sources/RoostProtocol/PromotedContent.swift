@@ -11,9 +11,6 @@ public enum PromotedContent {
   private static let moduleChildKeys: Set<String> = [
     "items", "moduleItems", "module_items", "entries", "entry",
   ]
-  private static let markerValueKeys: Set<String> = [
-    "__typename", "itemType", "entryType", "component", "injectionType", "entryId",
-  ]
 
   public static func containsMarker(_ value: JSONValue, excludingModuleChildren: Bool = false)
     -> Bool
@@ -25,7 +22,7 @@ public enum PromotedContent {
           if excludingModuleChildren && moduleChildKeys.contains(key) { continue }
           if item != .null, isMarkerKey(key) { return true }
           if isPromotedFlag(key), item != .null, item != .bool(false) { return true }
-          if markerValueKeys.contains(key), let text = item.stringValue,
+          if isMarkerValueKey(key), let text = item.stringValue,
             containsPromoted(text)
           {
             return true
@@ -39,6 +36,15 @@ public enum PromotedContent {
       return false
     }
     return visit(value, depth: 0)
+  }
+
+  /// `__typename`, `type`, `itemType`, `entryType`, `component`, `injectionType`, `entryId`,
+  /// in any case and with any underscores.
+  static func isMarkerValueKey(_ key: String) -> Bool {
+    equalsFolded(key, "typename") || equalsFolded(key, "type")
+      || equalsFolded(key, "itemtype") || equalsFolded(key, "entrytype")
+      || equalsFolded(key, "component") || equalsFolded(key, "injectiontype")
+      || equalsFolded(key, "entryid")
   }
 
   /// `promoted…`, `promotion…`, `adMetadata` or `advertiserResults`, in any case and with any

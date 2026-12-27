@@ -34,7 +34,6 @@ public struct ReviewedMutationCatalog: Sendable {
       }, browser: browser)
   }
 
-  /// The contract for an action and direction.
   static func contractID(_ action: PostAction, desired: Bool) -> String {
     switch (action, desired) {
     case (.like, true): "XGQL-339"
@@ -84,7 +83,6 @@ public enum PostMutationError: Error, Sendable, Equatable {
 public struct LivePostMutations: PostMutationPerforming {
   private let sender: LiveRequestSender
   private let catalog: ReviewedMutationCatalog?
-  private let challenges: ChallengeCoordinator
   private let satisfied: AlreadySatisfiedCodes
 
   public init(
@@ -94,7 +92,6 @@ public struct LivePostMutations: PostMutationPerforming {
   ) {
     sender = context.sender
     self.catalog = catalog
-    self.challenges = context.challenges
     self.satisfied = satisfied
   }
 

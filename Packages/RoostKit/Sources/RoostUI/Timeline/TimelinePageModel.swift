@@ -151,7 +151,6 @@ public final class TimelinePageModel {
   private func clearRowMemos() {
     notificationSourcesMemo = nil
   }
-  var hasNotificationSourcesMemo: Bool { notificationSourcesMemo != nil }
   /// Observe the same rows that the page uses, including behind an active local search.
   @ObservationIgnored var displayedFacts = TimelinePageFacts()
   var facts: TimelinePageFacts {
@@ -335,8 +334,7 @@ public final class TimelinePageModel {
   @ObservationIgnored var path = NetworkPathState.unknown
   /// Directions whose last read found no network path, with the path generation that read
   /// started under. Each reads once more after a newer usable path, never on a timer.
-  @ObservationIgnored var awaitingPath: [LoadDirection: (generation: UInt64, reason: ReadReason)] =
-    [:]
+  @ObservationIgnored var awaitingPath: [LoadDirection: AwaitingPathIntent] = [:]
   @ObservationIgnored var filters = FilterRuleSet.empty
   @ObservationIgnored var feedKeywords = KeywordMatcher.empty
   @ObservationIgnored var replyKeywords = KeywordMatcher.empty
@@ -719,7 +717,7 @@ public final class TimelinePageModel {
     if let reason = pendingRefresh {
       pendingRefresh = nil
       load(.refresh, reason: reason)
-    } else if awaitingPath[.refresh]?.reason == .explicit {
+    } else if awaitingPath[.refresh]?.reason == .explicit || hasReadyExplicitAwaitingWindow {
       retryAwaitingPath()
     } else if automaticRefreshEnabled, needsForegroundRefresh {
       load(.refresh, reason: .automatic)
@@ -737,31 +735,6 @@ public final class TimelinePageModel {
     scheduleGapPrefetch()
   }
   var awaitingPathDirections: Set<LoadDirection> { Set(awaitingPath.keys) }
-  func retryAwaitingPath() {
-    guard sceneActive, phase == .ready, binding != nil, path.isSatisfied,
-      !automaticRefreshBlocked
-    else { return }
-    let ready = awaitingPath.filter {
-      path.generation > $0.value.generation
-        && ($0.value.reason != .automatic || automaticRefreshEnabled)
-    }
-    guard !ready.isEmpty else { return }
-    // A refresh replaces every other direction's context, so it goes alone.
-    if let refresh = ready[.refresh] {
-      retryRefresh(reason: refresh.reason)
-      return
-    }
-    for (direction, intent) in ready { load(direction, reason: intent.reason) }
-  }
-  func failedWithoutPath(
-    _ direction: LoadDirection, since generation: UInt64, reason: ReadReason, token: UUID
-  ) {
-    guard token == renderingID else { return }
-    awaitingPath[direction] = (generation, reason)
-    // The path may already have changed while this read was in flight.
-    retryAwaitingPath()
-  }
-  var loadingDirections: Set<LoadDirection> { Set(jobs.keys) }
   func failedOpening(_ token: UUID) {
     guard token == renderingID else { return }
     phase = .failed
@@ -775,7 +748,6 @@ public final class TimelinePageModel {
     projectionSequence += 1
     return (projectionSequence, filters, filterRevision)
   }
-  /// Projects the latest snapshot again under changed rules; the page keeps its data.
 }
 
 /// Feedback trees of the installed timeline state by entry, as `feedbackContext` used to find

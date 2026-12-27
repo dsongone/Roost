@@ -27,9 +27,6 @@
             // The picture is the control, so it sits on the bar without a glass circle around it.
             ToolbarItem(placement: .topBarLeading) { Isolated { drawerButton } }
               .sharedBackgroundVisibility(.hidden)
-            // Every timeline root has New post in its bar (Home's only while its setting keeps
-            // it); Lists and Drafts have their own Create there, Search its filters, and
-            // Messages nothing.
             if AppTab.showsComposeButton(
               tab, hideHomeComposer: features.settings.preferences.hideHomeComposer)
             {
@@ -151,11 +148,6 @@
     var deleteAction: DeletePostAction? {
       features.availability.canPublish ? actions.deleteAction : nil
     }
-    func deletePost(_ post: PostRowModel) async -> Bool {
-      await Self.deletePost(
-        post, account: account, navigation: navigation, deletion: features.actions.deletion,
-        service: service, notices: notices)
-    }
     static func deletePost(
       _ post: PostRowModel, account: AccountRef, navigation: SceneNavigation,
       deletion: PostDeletionModel, service: AccountService, notices: NoticeHost
@@ -170,13 +162,10 @@
             $0.reference == account && $0.status == .ready
           }) == true
         else { return false }
-        notices.failedDeletion = nil
         notices.resultNotice = PostResultNotice(owner: account, tab: tab, kind: .deleted)
         return true
       } catch {
         guard navigation.account == account else { return false }
-        notices.resultNotice = nil
-        notices.mediaSave = nil
         notices.failedDeletion = ShellFailedDeletion(post: post, owner: account, tab: tab)
         return false
       }
@@ -579,7 +568,6 @@
   }
 
   struct DraftsTabRootView: View {
-    let owner: AccountRef
     let attachments: any AttachmentStoring
     let notices: NoticeHost
     let editorPresented: Bool
@@ -594,7 +582,6 @@
       open: @escaping (Draft) -> Void, openThread: @escaping (ThreadDraft?) -> Void,
       newPost: @escaping () -> Void
     ) {
-      self.owner = owner
       self.attachments = drafts.attachments
       self.notices = notices
       self.editorPresented = editorPresented

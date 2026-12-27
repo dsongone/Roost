@@ -53,8 +53,6 @@ public struct EndpointRegistry: Sendable {
   /// Every enabled reviewed request description.
   public var reviewed: [ReviewedEndpoint] { reviewedByID.values.sorted { $0.id < $1.id } }
 
-  func reviewed(id: String) -> ReviewedEndpoint? { reviewedByID[id] }
-
   public func reviewed(_ id: EndpointID) -> ReviewedEndpoint? { reviewedByID[id.rawValue] }
 
   public func reviewed(_ id: PlannedEndpointID) -> ReviewedEndpoint? { reviewedByID[id.rawValue] }

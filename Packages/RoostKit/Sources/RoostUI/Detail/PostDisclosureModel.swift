@@ -19,6 +19,8 @@ public final class PostDisclosureModel {
   /// Writes under way; a read alone never holds the sheet open.
   private(set) var saving: Set<PostIdentity> = []
   private(set) var failures: [PostIdentity: PostManagementFailure] = [:]
+  /// Posts whose last write had an unknown outcome; only a post-write successful refresh clears it.
+  private(set) var unconfirmedWrites: Set<PostIdentity> = []
   public var failed: Set<PostIdentity> { Set(failures.keys) }
   private(set) var cacheFailed: Set<PostIdentity> = []
 
@@ -33,6 +35,10 @@ public final class PostDisclosureModel {
   }
   public var available: Bool { manager != nil }
 
+  func isWriteBlocked(for post: PostIdentity) -> Bool {
+    unconfirmedWrites.contains(post) || failures[post] == .unknown
+  }
+
   package func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
@@ -41,6 +47,7 @@ public final class PostDisclosureModel {
     pending = []
     saving = []
     failures = [:]
+    unconfirmedWrites = []
     cacheFailed = []
   }
 
@@ -56,6 +63,7 @@ public final class PostDisclosureModel {
       guard result.target == target else { throw PostManagementError.unconfirmed }
       values[target.post] = result
       failures.removeValue(forKey: target.post)
+      unconfirmedWrites.remove(target.post)
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return }
       failures[target.post] = ReplyPermissionsModel.failure(error)
@@ -65,7 +73,7 @@ public final class PostDisclosureModel {
 
   func change(_ desired: ContentDisclosure, target: PostManagementTarget) async -> Bool {
     guard let manager, !isInvalidated, owner == target.owner, !pending.contains(target.post),
-      failures[target.post] != .unknown, let before = values[target.post], before.target == target,
+      !isWriteBlocked(for: target.post), let before = values[target.post], before.target == target,
       before.disclosure.canEditDeclarations
     else { return false }
     let token = generation
@@ -81,6 +89,7 @@ public final class PostDisclosureModel {
       else { throw PostManagementError.unconfirmed }
       values[target.post] = result
       failures.removeValue(forKey: target.post)
+      unconfirmedWrites.remove(target.post)
       var saved = true
       do {
         try await reader?.invalidatePostManagement(
@@ -93,7 +102,11 @@ public final class PostDisclosureModel {
       return true
     } catch {
       guard !isInvalidated, owner == target.owner, generation == token else { return false }
-      failures[target.post] = ReplyPermissionsModel.failure(error)
+      let failure = ReplyPermissionsModel.failure(error)
+      failures[target.post] = failure
+      if failure == .unknown {
+        unconfirmedWrites.insert(target.post)
+      }
       pending.remove(target.post)
       return false
     }

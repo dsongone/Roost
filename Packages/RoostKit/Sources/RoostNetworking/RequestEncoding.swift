@@ -86,23 +86,6 @@ public struct GraphQLPayload: Sendable {
   public let fieldToggles: [String: JSONValue]?
   public let extraFields: [String: JSONValue]
 
-  public init<Variables: Encodable & Sendable>(
-    variables: Variables, features: [String: JSONValue]? = nil,
-    fieldToggles: [String: JSONValue]? = nil,
-    extraFields: [String: JSONValue] = [:]
-  ) throws {
-    let encoder = JSONEncoder()
-    guard
-      case .object(let object) = try JSONDecoder().decode(
-        JSONValue.self, from: encoder.encode(variables)),
-      Set(extraFields.keys).isDisjoint(with: ["variables", "features", "fieldToggles"])
-    else { throw EncodingError.invalidObject }
-    self.variables = object
-    self.features = features
-    self.fieldToggles = fieldToggles
-    self.extraFields = extraFields
-  }
-
   /// Variables that are already JSON values are taken as they are, without an encode and
   /// decode round trip.
   public init(

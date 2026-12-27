@@ -33,14 +33,13 @@ final class ListBannerAttempt: Sendable {
   func stageTemporary(_ data: Data) throws -> URL {
     let temporary = ListBannerReceipt.Temporary(
       name: UUID(), sha256: SHA256.hash(data: data).lowercaseHex)
-    try update { $0.temporaryFiles.append(temporary) }
-    let file = try journal.temporaryURL(temporary, receipt: receipt, owner: owner)
-    try FileManager.default.createDirectory(
-      at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    try data.write(to: file, options: [.withoutOverwriting, .completeFileProtection])
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    return file
+    return try state.withLock { state in
+      guard state.claimed, !state.persistenceFailed else { throw ListBannerError.persistence }
+      let staged = try journal.stageTemporary(
+        data, temporary: temporary, receipt: state.receipt, owner: owner)
+      state.receipt = staged.receipt
+      return staged.url
+    }
   }
   func cleanupTemporary() throws {
     try state.withLock { state in

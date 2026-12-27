@@ -11,7 +11,66 @@ import Synchronization
 /// a mixed snapshot when credentials or the session change between sources.
 public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
   private final class Cache: Sendable {
-    let values = Mutex<[AccountRef: SensitiveMediaSettings]>([:])
+    private struct Storage: Sendable {
+      var sequence: UInt64 = 0
+      var values: [AccountRef: SensitiveMediaSettings] = [:]
+      /// Minimum operation sequence allowed to write `values[owner]` or reconcile a receipt.
+      /// Advanced whenever a newer read commits, a write claims, a write confirms, or a write
+      /// becomes unknown so an earlier in-flight read cannot overwrite state or settle a newer
+      /// write's receipt.
+      var fence: [AccountRef: UInt64] = [:]
+    }
+
+    private let storage = Mutex(Storage())
+
+    func nextSequence() -> UInt64 {
+      storage.withLock { state in
+        state.sequence += 1
+        return state.sequence
+      }
+    }
+
+    func value(for owner: AccountRef) -> SensitiveMediaSettings? {
+      storage.withLock { $0.values[owner] }
+    }
+
+    func commitRead(_ value: SensitiveMediaSettings, owner: AccountRef, sequence: UInt64) -> Bool {
+      storage.withLock { state in
+        guard sequence >= state.fence[owner, default: 0] else { return false }
+        state.fence[owner] = sequence
+        state.values[owner] = value
+        return true
+      }
+    }
+
+    func isCurrentRead(owner: AccountRef, sequence: UInt64) -> Bool {
+      storage.withLock { state in
+        sequence >= state.fence[owner, default: 0]
+      }
+    }
+
+    func advanceFence(for owner: AccountRef) {
+      storage.withLock { state in
+        state.sequence += 1
+        state.fence[owner] = max(state.fence[owner, default: 0], state.sequence)
+      }
+    }
+
+    func commitWrite(_ value: SensitiveMediaSettings, owner: AccountRef) {
+      storage.withLock { state in
+        state.sequence += 1
+        state.fence[owner] = max(state.fence[owner, default: 0], state.sequence)
+        state.values[owner] = value
+      }
+    }
+
+    func clearCacheAndFence(owner: AccountRef) {
+      storage.withLock { state in
+        state.sequence += 1
+        state.fence[owner] = max(state.fence[owner, default: 0], state.sequence)
+        state.values[owner] = nil
+      }
+    }
   }
   let sender: LiveRequestSender
   let journal: (any SensitiveSettingsJournaling)?
@@ -49,9 +108,20 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
         TimelinePageRequest(
           query: QueryIdentity(account: owner.id, timeline: .home), direction: .refresh,
           cursor: nil))
+      let reconcilablePending: SensitiveSettingsAttempt?
+      if reconcile, let journal,
+        let pending = try await journal.pending(owner: owner.id),
+        await journal.canReconcile(pending)
+      {
+        reconcilablePending = pending
+      } else {
+        reconcilablePending = nil
+      }
+      let readSequence = cache.nextSequence()
+      let readNotBefore = notBefore.map { max($0, ContinuousClock.now) }
       async let enabledRead: Bool = sender.send(
         account.read, bearer: account.bearer, transactionIDs: account.transactionIDs,
-        owner: owner, browser: browser, readNotBefore: notBefore,
+        owner: owner, browser: browser, readNotBefore: readNotBefore,
         challengePolicy: .stopWithoutReplay,
         record: { record("account-read", contract: "X-REST-01", failure: $0, status: $1) },
         build: { URLRequest(url: url) },
@@ -63,7 +133,7 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
         })
       async let policiesRead: SensitiveMediaSettings = sender.send(
         policies.endpoint, bearer: policies.bearer, transactionIDs: policies.transactionIDs,
-        owner: owner, browser: browser, readNotBefore: notBefore,
+        owner: owner, browser: browser, readNotBefore: readNotBefore,
         challengePolicy: .stopWithoutReplay,
         record: { record("policy-read", contract: "RWEB-069", failure: $0, status: $1) },
         build: {
@@ -80,14 +150,18 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
       try await sender.service.validateRequest(lease)
       try Task.checkCancellation()
       result.displaySensitiveMedia = enabled
-      cache.values.withLock { $0[owner] = result }
-      // A fresh read settles an earlier attempt no longer in flight, whichever value X now
-      // holds: a dropped request must not keep the toggle locked.
-      if reconcile, let journal, let pending = try await journal.pending(owner: owner.id),
-        await journal.canReconcile(pending)
-      {
+      let committed = cache.commitRead(result, owner: owner, sequence: readSequence)
+      // A fresh read settles an earlier attempt that was already reconcilable before this read
+      // began, whichever value X now holds: a dropped request must not keep the toggle locked,
+      // and a stale earlier read must never settle a newer write's unknown receipt.
+      if committed, let pending = reconcilablePending, let journal {
         try await sender.service.validateRequest(lease)
-        try await journal.finish(pending)
+        if cache.isCurrentRead(owner: owner, sequence: readSequence),
+          try await journal.pending(owner: owner.id)?.id == pending.id,
+          await journal.canReconcile(pending)
+        {
+          try await journal.finish(pending, authorizedBy: owner)
+        }
       }
       await sender.service.finishRequest(lease)
       return result
@@ -110,7 +184,7 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
       if let pending = try await journal.pending(owner: owner.id) {
         return .init(attempt: pending.id, outcome: .unknown, dispatched: true)
       }
-      let cached = cache.values.withLock { $0[owner] }
+      let cached = cache.value(for: owner)
       let original: SensitiveMediaSettings
       if let cached, cached.canAllow == true, cached.displaySensitiveMedia != nil,
         cached.adult != nil, cached.other != nil, cached.violent != nil
@@ -152,6 +226,7 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
           try await sender.service.validateRequest(lease)
           try await journal.begin(attempt)
           claimed.withLock { $0 = true }
+          cache.advanceFence(for: owner)
           try await sender.service.validateRequest(lease)
         },
         wasDispatched: { dispatched.mark() },
@@ -167,15 +242,17 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
       try Task.checkCancellation()
       var after = original
       after.displaySensitiveMedia = enabled
-      cache.values.withLock { $0[owner] = after }
-      if try await journal.pending(owner: owner.id) != nil { try await journal.finish(attempt) }
+      cache.commitWrite(after, owner: owner)
+      if try await journal.pending(owner: owner.id) != nil {
+        try await journal.finish(attempt, authorizedBy: owner)
+      }
       await sender.service.finishRequest(lease)
       return .init(outcome: .confirmed(.ack), dispatched: true, value: after)
     } catch {
       if let captured { await sender.service.finishRequest(captured) }
       let result: PostActionResult<SensitiveMediaSettings> = dispatched.failure(
         error, acknowledged: acknowledged)
-      if result.outcome == .unknown { cache.values.withLock { $0[owner] = nil } }
+      if result.outcome == .unknown { cache.clearCacheAndFence(owner: owner) }
       if claimed.withLock({ $0 }), let journal {
         // Cancellation and a replaced session must still release a proven zero-dispatch claim.
         let retired = await Task.detached {
@@ -183,7 +260,7 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
             if !dispatched.dispatched {
               try await journal.releaseUndispatched(attempt)
             } else if case .refused = result.outcome {
-              try await journal.finish(attempt)
+              try await journal.finish(attempt, authorizedBy: owner)
             } else {
               var receipt = attempt
               receipt.phase = .unknown
@@ -193,7 +270,10 @@ public struct LiveSensitiveMediaSettings: SensitiveMediaSettingsChanging {
             return true
           } catch { return false }
         }.value
-        if !retired && dispatched.dispatched { return .init(outcome: .unknown, dispatched: true) }
+        if !retired && dispatched.dispatched {
+          cache.clearCacheAndFence(owner: owner)
+          return .init(outcome: .unknown, dispatched: true)
+        }
       }
       return result
     }
