@@ -21,9 +21,9 @@ SCREENSHOTS = ['zh-home.jpg', 'zh-home-dark.jpg', 'zh-detail.jpg', 'zh-poll.jpg'
                'zh-composer.jpg', 'zh-appearance-menu.jpg', 'zh-filters.jpg']
 SCREENSHOT_SIZE = {'width': 593, 'height': 1290}
 DESCRIPTION = (
-    '安静、原生、没有广告的 X 客户端，给 iPhone 和 iPad。纯 SwiftUI 打造；'
+    '安静、原生、没有广告的 X 客户端，给 iPhone 和 iPad。用 SwiftUI 和 UIKit 编写；'
     '登录会话只存放在本机钥匙串，没有统计 SDK，也没有中转服务器。\n\n'
-    'A quiet, native, ad-free X client for iPhone and iPad, built with SwiftUI. '
+    'A quiet, native, ad-free X client for iPhone and iPad, written in SwiftUI and UIKit. '
     'Sessions stay in the device keychain; no analytics SDK and no relay server.\n\n'
     'Roost 是社区独立维护的非官方客户端，与 X Corp. 没有任何隶属、合作或背书关系。'
     'Roost is an independent, unofficial client and is not affiliated with or endorsed by X Corp.'
