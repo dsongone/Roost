@@ -89,10 +89,13 @@ actor MediaIndexActor {
     }
   }
 
+  nonisolated func isRetired(_ owner: AccountRef) -> Bool {
+    guard let retired = gate.withLock({ $0.retiredGenerations[owner.id] }) else { return false }
+    return owner.sessionGeneration <= retired
+  }
+
   private func checkNotRetired(_ owner: AccountRef?) throws {
-    guard let owner else { return }
-    let retired = gate.withLock { $0.retiredGenerations[owner.id] }
-    if let retired, owner.sessionGeneration <= retired {
+    if let owner, isRetired(owner) {
       throw MediaCacheError.superseded
     }
   }

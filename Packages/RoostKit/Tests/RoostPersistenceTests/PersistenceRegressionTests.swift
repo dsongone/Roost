@@ -509,22 +509,29 @@ struct PersistenceRegressionTests {
     let key = MediaByteKey(
       scope: .account(owner.id), resource: "https://example.invalid/drain", variant: "orig")
     let payload = Data(repeating: 0x55, count: 64 * 1024)
+    let revision = try #require(
+      try await persistence.loadAccounts().accounts.first?.revision)
 
     let storeTask = Task {
       try await cache.store(payload, for: key, owner: owner)
     }
 
     await barrier.waitUntilEntered()
-    let revision = try #require(
-      try await persistence.loadAccounts().accounts.first?.revision)
     let removalDone = Mutex(false)
     let removalTask = Task {
-      let plan = try await persistence.beginRemoval(account: owner.id, expected: revision)
-      removalDone.withLock { $0 = true }
-      return plan
+      defer { removalDone.withLock { $0 = true } }
+      return try await persistence.beginRemoval(account: owner.id, expected: revision)
     }
 
-    // beginRemoval must not finish until the in-flight media store drains.
+    // Wait for the actual removal fence while the writer holds the media actor.
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !cache.worker.isRetired(owner), !removalDone.withLock({ $0 }),
+      ContinuousClock.now < deadline
+    {
+      await Task.yield()
+    }
+    #expect(cache.worker.isRetired(owner))
+    #expect(!removalDone.withLock { $0 })
     barrier.release()
     await #expect(throws: MediaCacheError.superseded) {
       _ = try await storeTask.value
