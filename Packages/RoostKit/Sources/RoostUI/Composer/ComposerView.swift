@@ -91,7 +91,6 @@
     let model: ComposerModel
     let unsent: UnsentPostsModel?
     let openAnotherDraft: (() -> Void)?
-    let movedToX: () -> Void
 
     var body: some View {
       ReadingMenu {
@@ -124,7 +123,8 @@
     func moveToXButton(_ unsent: UnsentPostsModel) -> some View {
       let eligibility = UnsentEligibility.local(model.unsentCandidate, scheduled: false)
       return Button {
-        Task { if await model.moveToX(using: unsent, at: nil) { movedToX() } }
+        // `UnsentComposerSection` closes the editor on the confirmed result.
+        Task { await model.moveToX(using: unsent, at: nil) }
       } label: {
         // A second text is the menu item's subtitle.
         Label("Move to X Drafts", systemImage: "icloud.and.arrow.up")
@@ -660,8 +660,7 @@
       if !model.isThreadItem {
         ComposerDraftMenu(
           model: model, unsent: unsent,
-          openAnotherDraft: onDraftSelected == nil ? nil : { openDraftPicker() },
-          movedToX: { dismiss() })
+          openAnotherDraft: onDraftSelected == nil ? nil : { openDraftPicker() })
       }
     }
 
@@ -712,7 +711,7 @@
           .modifier(ActionConfirmationPresenter(confirmation: postConfirmation, owner: model.owner))
           .modifier(SendDelayLifecycle(controller: model.sendDelay, owner: model.owner))
           .navigationTitle(title)
-          .savingStatus(model.saveState == .saving, saved: savedSubtitle)
+          .savingStatus(model.saveState == .saving || model.movingToX, saved: savedSubtitle)
           .modifier(ReadingPageBackground())
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
@@ -732,7 +731,7 @@
               ToolbarItem(placement: .confirmationAction) {
                 ComposerPrimaryActionButton(
                   model: model, unsent: unsent, postTitle: postTitle,
-                  requestPost: { requestPost() }, dismiss: { dismiss() })
+                  requestPost: { requestPost() })
               }
             }
           }

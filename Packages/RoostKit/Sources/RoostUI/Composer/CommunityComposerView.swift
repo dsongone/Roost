@@ -50,6 +50,7 @@ struct CommunityComposeStatus: View {
         DisclosureGroup {
           Text("This post is shared with the community and your followers. Anyone can reply.")
             .font(.footnote).foregroundStyle(.secondary)
+            .padding(.bottom, ReadingStyle.componentSpacing)
           if let rules = model.communityContext?.community.rules, !rules.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               ForEach(rules.enumerated(), id: \.offset) { index, rule in
@@ -122,8 +123,7 @@ struct CommunityDestinationPicker: View {
           .accessibilityIdentifier("composer-destination-everyone")
 
         }
-        Section("Joined communities") {
-          Text(model.communityMediaHelp).font(.footnote).foregroundStyle(.secondary)
+        Section {
           if page.phase == .opening { InlineState(loading: Text("Reading communities…")) }
           ForEach(communities, id: \.id) { community in
             Button {
@@ -162,6 +162,10 @@ struct CommunityDestinationPicker: View {
               failure: Text("Communities could not be refreshed."),
               retry: RetryAction { page.reload() })
           }
+        } header: {
+          Text("Joined communities")
+        } footer: {
+          Text(model.communityMediaHelp)
         }
         if selectionFailed {
           StatusRow(

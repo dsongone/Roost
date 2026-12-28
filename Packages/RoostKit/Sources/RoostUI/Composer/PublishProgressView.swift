@@ -55,7 +55,7 @@ struct PublishProgressView: View {
       : "Posted media still need a fresh check. Your draft is kept."
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: ReadingStyle.componentSpacing) {
+    StoppableStatus {
       if snapshot.stopping {
         working(Text("Stopping…"))
       } else {
@@ -110,6 +110,7 @@ struct PublishProgressView: View {
         case .failed: status(.failure, Text("Posting failed. Your draft is kept."))
         }
       }
+    } stop: {
       if snapshot.canCancel {
         Button("Stop before posting", role: .destructive, action: cancel)
           .buttonStyle(.borderless).overhangingTarget()
@@ -118,6 +119,26 @@ struct PublishProgressView: View {
     }
     .font(.footnote)
     .accessibilityIdentifier("publication-progress")
+  }
+}
+
+/// A publication's status with its Stop at the end of the same row, so the text under it stays
+/// put when stopping is no longer possible. Under the status at accessibility sizes.
+private struct StoppableStatus<Status: View, Stop: View>: View {
+  @ViewBuilder let status: Status
+  @ViewBuilder let stop: Stop
+  @Environment(\.dynamicTypeSize) private var dynamicType
+  var body: some View {
+    let layout =
+      dynamicType.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReadingStyle.componentSpacing))
+      : AnyLayout(
+        HStackLayout(alignment: .firstTextBaseline, spacing: ReadingStyle.columnSpacing))
+    layout {
+      VStack(alignment: .leading, spacing: ReadingStyle.componentSpacing) { status }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      stop.fixedSize()
+    }
   }
 }
 
@@ -163,7 +184,7 @@ struct ThreadPublicationSummary: View {
   var stopIdentifier = "draft-thread-stop"
   let stop: () -> Void
   var body: some View {
-    VStack(alignment: .leading, spacing: ReadingStyle.componentSpacing) {
+    StoppableStatus {
       if snapshot.stopping {
         StatusRow(working: Text("Stopping…"))
       } else {
@@ -205,6 +226,7 @@ struct ThreadPublicationSummary: View {
             ))
         }
       }
+    } stop: {
       if snapshot.phase.isRunning {
         Button("Stop after current part", action: stop).disabled(snapshot.stopping)
           .buttonStyle(.borderless).overhangingTarget()

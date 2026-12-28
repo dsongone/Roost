@@ -807,6 +807,18 @@ struct ComposerAndPublishFixTests {
     #expect(await sendTask.value)
     let created = await backend.createdRequests
     #expect(created.count == 1)
+
+    // 3. Once X confirmed the post the editor is closing: its controls stay locked, so a tap on
+    // the way out changes nothing.
+    guard case .posted = lockedModel.postState else {
+      Issue.record("Expected a confirmed post")
+      return
+    }
+    lockedModel.setMadeWithAI(true)
+    #expect(!lockedModel.options.madeWithAI)
+    #expect(!lockedModel.canEditPoll)
+    #expect(!lockedModel.canChangeDestination)
+    #expect(!lockedModel.edited)
     if case .standard(let text, _, _, let options) = created.first {
       #expect(text == "first")
       #expect(options == .default)
@@ -1051,6 +1063,30 @@ struct ComposerAndPublishFixTests {
       owner: env.owner, draft: saved, drafts: env.drafts, attachments: env.attachments)
     #expect(windowC.applyUnsent(confirmed))
     #expect(!windowC.edited)
+
+    // The confirmed draft comes back without the photos and options cleanup removed: the editor
+    // that moved it closes instead of reporting a change made elsewhere.
+    var withOptions = Draft(owner: env.owner.id, target: .newPost, text: "Scheduled text")
+    withOptions.options.madeWithAI = true
+    withOptions.attachments = [
+      DraftAttachment(relativePath: "photo.jpg", contentType: "image/jpeg", byteCount: 3)
+    ]
+    let windowD = ComposerModel(
+      owner: env.owner, draft: withOptions, drafts: env.drafts, attachments: env.attachments)
+    var cleaned = Draft(
+      id: withOptions.id, owner: env.owner.id, target: .newPost, text: "Scheduled text")
+    var receipt = UnsentPublication(
+      owner: env.owner, draftID: withOptions.id, operation: .createScheduled(1),
+      content: .text("Scheduled text"), baselineIDs: [])
+    receipt.phase = .confirmed
+    cleaned.unsent = receipt
+    #expect(
+      windowD.applyUnsent(
+        UnsentTaskSnapshot(
+          draft: cleaned, receipt: receipt, outcome: .confirmed, dispatched: true)))
+    #expect(windowD.saveState != .conflict)
+    #expect(windowD.attachments.count == 1)
+    #expect(windowD.mediaIntentLocked)
 
     // Different account is ignored without conflict.
     let otherOwner = AccountRef(id: AccountID(userID: "other-user"), sessionGeneration: 1)

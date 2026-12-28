@@ -326,6 +326,9 @@ struct PostPollView: View {
     if let total = poll.totalVotes {
       Text("Total votes: \(total)").monospacedDigit()
         .accessibilityIdentifier("poll-total")
+    } else if !Self.hasEnded(poll, now: now) {
+      // X leaves the counts out of a new poll for a while; nothing failed.
+      Text("No vote count yet").accessibilityIdentifier("poll-counts-pending")
     } else {
       Text("Total votes unavailable")
         .accessibilityIdentifier("poll-counts-unknown")

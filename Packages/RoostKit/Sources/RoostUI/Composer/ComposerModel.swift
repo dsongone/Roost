@@ -462,9 +462,13 @@ public final class ComposerModel {
   }
 
   public var mediaIntentLocked: Bool {
-    if movingToX || draft.unsent?.locksSending == true || draft.unsent?.auxiliary == true {
+    if movingToX || draft.unsent?.locksSending == true || draft.unsent?.auxiliary == true
+      || draft.unsent?.phase == .confirmed
+    {
       return true
     }
+    // X has the post and the editor is closing; its controls stay as they were while posting.
+    if case .posted = postState, !edited { return true }
     guard let publication, publication.requiresIntentConfirmation else { return false }
     return outcomeIsUnknown
   }
@@ -576,12 +580,21 @@ public final class ComposerModel {
     if let receipt = snapshot.receipt, receipt.owner != owner { return false }
     // Another window may act on the same draft ID while this editor holds unsaved changes.
     // Never overwrite or dismiss local edits; keep them intact and surface a conflict.
-    if edited || hasUnsavedDifferences(from: snapshot.draft) {
+    // A confirmed move has already dropped the draft's attachments and options from this device,
+    // so only what it keeps can tell this editor's content apart from the one that was moved.
+    let confirmed = snapshot.outcome == .confirmed
+    let differs =
+      confirmed
+      ? text != snapshot.draft.text || target != snapshot.draft.target
+      : hasUnsavedDifferences(from: snapshot.draft)
+    if edited || differs {
       saveState = .conflict
       return false
     }
     draft = snapshot.draft
     recordObservedRevision(draft.revision)
+    // The editor is closing: it keeps showing the post as it was moved.
+    if confirmed { return true }
     editableText = draft.text
     editableTarget = draft.target
     attachments = draft.attachments
@@ -591,6 +604,7 @@ public final class ComposerModel {
     edited = false
     return true
   }
+  @discardableResult
   public func moveToX(using model: UnsentPostsModel, at date: Date?) async -> Bool {
     guard !hasMarkedText, model.owner == owner, !movingToX,
       date.map({ (try? ScheduleTime.seconds($0, now: .now)) != nil }) ?? true,

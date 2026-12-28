@@ -10,9 +10,9 @@
     let editable: Bool
     @State private var expanded = false
     var body: some View {
-      // A disclosure row heading its options, each of which keeps a list row of its own.
-      Section {
-        DisclosureRowHeader(isExpanded: $expanded, minHeight: nil) {
+      // The same rows, as tall and as far apart, as the post editor's options.
+      VStack(alignment: .leading, spacing: 4) {
+        DisclosureRowHeader(isExpanded: $expanded) {
           VStack(alignment: .leading, spacing: 2) {
             Text("Post options")
             if let summary {
@@ -24,8 +24,10 @@
         }
         if expanded {
           Toggle("Made with AI", isOn: disclosure(ai: true)).disabled(!editable)
+            .frame(minHeight: ReadingStyle.minimumTap)
             .accessibilityIdentifier("unsent-ai")
           Toggle("Paid partnership", isOn: disclosure(ai: false)).disabled(!editable)
+            .frame(minHeight: ReadingStyle.minimumTap)
             .accessibilityIdentifier("unsent-paid")
         }
       }

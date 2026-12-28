@@ -311,7 +311,10 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
     private var hasChanges: Bool {
       content != original || (kind == .scheduled && date != originalDate)
     }
-    private var locked: Bool { local?.unsent?.locksSending == true || model.busy }
+    /// Also locked once X confirmed the change, while the editor closes.
+    private var locked: Bool {
+      local?.unsent?.locksSending == true || model.busy || snapshot?.outcome == .confirmed
+    }
     private var editable: Bool {
       content.isRestorable && !locked && (post?.kind != .scheduled || post?.state == .scheduled)
     }
@@ -700,10 +703,13 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
       }
     }
   }
-  /// Scheduling is turned on among the post options.
+  /// Scheduling is turned on among the post options, with its date and time zone right under it.
   struct UnsentScheduleToggle: View {
     let composer: ComposerModel
     let model: UnsentPostsModel
+    @State private var scheduleRange = ScheduleTime.range(now: .now)
+    private var scheduling: Bool { composer.scheduleDate != nil }
+    private var locked: Bool { composer.mediaIntentLocked || model.busy }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
       if composer.offersScheduling || composer.scheduleDate != nil {
@@ -714,23 +720,12 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
             set: { composer.setScheduling($0) }
           ).animation(ReadingStyle.motion(reduced: reduceMotion))
         ) { Text("Schedule").dimsWhenDisabled() }
-        .disabled(composer.mediaIntentLocked || model.busy)
+        .disabled(locked)
         .frame(minHeight: ReadingStyle.minimumTap)
         .accessibilityIdentifier("composer-schedule")
-      }
-    }
-  }
-
-  /// Once scheduling is on, its date and anything that stops it stay in view under the post
-  /// options, with the progress of a move to X.
-  struct UnsentComposerSection: View {
-    @Environment(\.dismiss) private var dismiss
-    let composer: ComposerModel
-    let model: UnsentPostsModel
-    @State private var scheduleRange = ScheduleTime.range(now: .now)
-    private var scheduling: Bool { composer.scheduleDate != nil }
-    var body: some View {
-      VStack(alignment: .leading, spacing: 8) {
+        .onChange(of: scheduling) {
+          if scheduling { scheduleRange = ScheduleTime.range(now: .now) }
+        }
         if let date = composer.scheduleDate {
           DatePicker(
             String(localized: "Date and time"),
@@ -738,10 +733,26 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
               get: { composer.scheduleDate ?? date }, set: { composer.setScheduleDate($0) }),
             in: scheduleRange, displayedComponents: [.date, .hourAndMinute]
           )
+          .disabled(locked)
           .accessibilityIdentifier("composer-schedule-date")
           Text(ScheduleTime.zoneDescription(for: date))
             .font(.footnote).foregroundStyle(.secondary)
             .accessibilityIdentifier("composer-schedule-timezone")
+        }
+      }
+    }
+  }
+
+  /// Anything that stops scheduling stays in view under the post options even while they are
+  /// folded, with the progress of a move to X. The one place that closes the editor once X
+  /// confirms the move: a second dismissal would close the page under it too.
+  struct UnsentComposerSection: View {
+    @Environment(\.dismiss) private var dismiss
+    let composer: ComposerModel
+    let model: UnsentPostsModel
+    var body: some View {
+      VStack(alignment: .leading, spacing: 8) {
+        if let date = composer.scheduleDate {
           TimelineView(.periodic(from: .now, by: 1)) { _ in
             if (try? ScheduleTime.seconds(date, now: .now)) == nil {
               Text("Choose a time within the next 18 months.")
@@ -762,9 +773,6 @@ nonisolated enum UnsentEditorExternalUpdate: Equatable, Sendable {
         {
           UnsentTaskStatus(model: model, snapshot: snapshot)
         }
-      }
-      .onChange(of: scheduling) {
-        if scheduling { scheduleRange = ScheduleTime.range(now: .now) }
       }
       .onChange(of: model.last) {
         guard model.owner == composer.owner,

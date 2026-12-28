@@ -92,11 +92,16 @@
       Button {
         open(ComposerAttachmentDetailRequest(id: attachment.id))
       } label: {
-        ComposerAttachmentTile(
-          attachment: attachment, owner: model.owner, store: model.store,
-          state: model.displayAttachmentUploadState(for: attachment))
+        ComposerAttachmentTile(attachment: attachment, owner: model.owner, store: model.store)
       }
       .buttonStyle(.plain)
+      // Outside the button, so the progress stays readable while posting dims the thumbnail.
+      .overlay(alignment: .topLeading) {
+        ComposerAttachmentThumbnailStatusOverlay(
+          state: model.displayAttachmentUploadState(for: attachment), attachmentID: attachment.id
+        )
+        .allowsHitTesting(false)
+      }
       .accessibilityLabel(ComposerAttachmentDetail.title(attachment))
       .accessibilityHint(Text("Shows this attachment's details."))
       .accessibilityIdentifier("composer-attachment-" + attachment.id.uuidString)
@@ -146,12 +151,11 @@
   }
 
   /// One attachment's thumbnail as every editor shows it: 96 pt square in the media corner and
-  /// hairline, with its upload state (when known) as a passive badge in the top corner.
+  /// hairline.
   struct ComposerAttachmentTile: View {
     let attachment: DraftAttachment
     let owner: AccountRef
     let store: any AttachmentStoring
-    var state: ComposerAttachmentUploadState? = nil
 
     var body: some View {
       let shape = RoundedRectangle(cornerRadius: ReadingStyle.mediaRadius)
@@ -160,11 +164,8 @@
           width: ComposerAttachmentStrip<EmptyView>.thumbnail,
           height: ComposerAttachmentStrip<EmptyView>.thumbnail
         )
-        .overlay(alignment: .topLeading) {
-          if let state {
-            ComposerAttachmentThumbnailStatusOverlay(state: state, attachmentID: attachment.id)
-          }
-        }
+        // One picture when dimmed: faded layer by layer, the placeholder shows through it.
+        .compositingGroup()
         .clipShape(shape).hairline(in: shape).contentShape(shape)
     }
   }
@@ -368,10 +369,10 @@
       if Self.editableTypes.contains(attachment.contentType ?? "") {
         Group {
           Button(action: edit) {
+            let isVideo = attachment.contentType?.hasPrefix("video/") == true
             Label(
-              attachment.contentType?.hasPrefix("video/") == true
-                ? String(localized: "Trim video") : String(localized: "Crop photo"),
-              systemImage: "crop"
+              isVideo ? String(localized: "Trim video") : String(localized: "Crop photo"),
+              systemImage: isVideo ? "scissors" : "crop"
             ).foregroundStyle(Color.primary)
           }
           .disabled(!model.canEditAttachment(attachment.id))

@@ -15341,6 +15341,22 @@
         }
       }
     },
+    "No vote count yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No vote count yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无票数"
+          }
+        }
+      }
+    },
     "None": {
       "localizations": {
         "en": {
@@ -16585,22 +16601,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "操作名"
-          }
-        }
-      }
-    },
-    "Options are locked while this draft is being saved or published.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Options are locked while this draft is being saved or published."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存或发布草稿期间无法更改选项。"
           }
         }
       }
@@ -23206,22 +23206,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "定时"
-          }
-        }
-      }
-    },
-    "Scheduled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scheduled"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已定时"
           }
         }
       }

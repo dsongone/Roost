@@ -191,7 +191,6 @@ extension ComposerModel {
     let unsent: UnsentPostsModel?
     let postTitle: LocalizedStringKey
     let requestPost: () -> Void
-    let dismiss: () -> Void
 
     var body: some View {
       // Only a scheduled time goes stale, so only then does the button tick.
@@ -201,7 +200,8 @@ extension ComposerModel {
           case .post: requestPost()
           case .schedule(let date):
             guard let unsent, !unsent.busy, model.canSchedule() else { return }
-            Task { if await model.moveToX(using: unsent, at: date) { dismiss() } }
+            // `UnsentComposerSection` closes the editor on the confirmed result.
+            Task { await model.moveToX(using: unsent, at: date) }
           }
         } label: {
           ComposerPrimaryActionLabel(title: model.scheduleDate == nil ? postTitle : "Schedule")

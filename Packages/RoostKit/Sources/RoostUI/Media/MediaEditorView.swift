@@ -483,9 +483,11 @@ enum VideoTrimBounds {
       }
       .aspectRatio(shownAspect, contentMode: .fit)
       .overlay(alignment: .bottomTrailing) {
-        if let duration {
-          Text(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))
-            .mediaBadgeLabel().padding(MediaBadgeMetrics.inset)
+        // Rounded as a posted video's badge is, so a clip reads the same before and after.
+        if let duration,
+          let label = MediaDuration.label(milliseconds: Int(exactly: (duration * 1000).rounded()))
+        {
+          Text(verbatim: label).mediaBadgeLabel().padding(MediaBadgeMetrics.inset)
             .transition(.opacity)
         }
       }

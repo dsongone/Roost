@@ -389,10 +389,6 @@
           .font(.footnote).foregroundStyle(.secondary)
           .accessibilityIdentifier("composer-options-unsupported")
       }
-      if !model.canChangeDisclosures, model.creationOptionsSupported {
-        Text("Options are locked while this draft is being saved or published.")
-          .font(.footnote).foregroundStyle(.secondary)
-      }
       if let unsent { UnsentScheduleToggle(composer: model, model: unsent) }
     }
 
@@ -408,7 +404,11 @@
       }
       if model.options.madeWithAI { parts.append(String(localized: "Made with AI")) }
       if model.options.paidPartnership { parts.append(String(localized: "Paid partnership")) }
-      if model.scheduleDate != nil { parts.append(String(localized: "Scheduled")) }
+      // The time it is set for: the post is not scheduled until X has it.
+      if let date = model.scheduleDate {
+        parts.append(
+          date.formatted(.dateTime.month().day().hour().minute()))
+      }
       return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

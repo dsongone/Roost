@@ -550,9 +550,15 @@
       }
     }
 
-    /// A saved draft says so in the title's subtitle until the next edit.
+    /// A saved draft says so in the title's subtitle until the next edit, but not while the post
+    /// is on its way to X: the status bar speaks for it then.
     var savedSubtitle: Text? {
-      model.saveState == .saved && !model.edited ? Text("Draft saved") : nil
+      switch model.postState {
+      case .posting, .posted, .confirmedEarlier: return nil
+      default: break
+      }
+      return model.saveState == .saved && !model.edited && !model.mediaIntentLocked
+        ? Text("Draft saved") : nil
     }
     /// The page's status bar: posting under way, or something the writer has to act on. Saving
     /// and a saved draft are the title's subtitle instead (`savingStatus`), so typing never
