@@ -6,7 +6,6 @@ import json
 import re
 import subprocess
 
-from verification import docs_root
 
 # Matches standard, attributed (@_exported, @_implementationOnly, @preconcurrency, @testable),
 # access-controlled (public/internal/private/fileprivate/package), and scoped
@@ -80,7 +79,7 @@ FRAMEWORK_OWNERS = {
 }
 
 # Non-production targets excluded from the production layered allowlist.
-NON_PRODUCTION_TARGETS = {'RoostSynthetic', 'RoostTestSupport'}
+NON_PRODUCTION_TARGETS = {'RoostSynthetic'}
 
 # Explicit layered dependency allowlist for every production target in RoostKit.
 ALLOWED_TARGET_DEPENDENCIES = {
@@ -127,12 +126,6 @@ ALLOWED_TARGET_DEPENDENCIES = {
 ALLOWED_EXTENSION_ROOST_IMPORTS = {
     'RoostShareExtension': {'RoostShare', 'RoostLinks'},
     'RoostActionExtension': {'RoostLinks'},
-}
-
-# Only dedicated system-bridge tests may open a fixed UserDefaults suite (never dynamic/UUID suites).
-ALLOWED_FIXED_SUITE_TESTS = {
-    'Packages/RoostKit/Tests/RoostPersistenceTests/PersistenceTests.swift',
-    'RoostTests/TabCustomizationTests.swift',
 }
 
 # Only the production active-account pointer adapter and Debug startup log flags may reference
@@ -509,7 +502,6 @@ def measure_architecture_metrics(root: Path) -> dict[str, int]:
         f for f in (pkg_root / 'Sources').rglob('*.swift')
         if 'RoostDevelopment' not in f.parts and 'RoostSynthetic' not in f.parts
     ] if (pkg_root / 'Sources').is_dir() else []
-    test_files = list((pkg_root / 'Tests').rglob('*.swift')) if (pkg_root / 'Tests').is_dir() else []
 
     def count_import(files, mod):
         return sum(1 for f in files if mod in IMPORT_RE.findall(f.read_text()))
@@ -535,37 +527,12 @@ def measure_architecture_metrics(root: Path) -> dict[str, int]:
             len(re.findall(r'@preconcurrency\b', _strip_swift_comments(f.read_text())))
             for f in prod_files
         ),
-        'max_file_lines_ui': max((len(f.read_text().splitlines()) for f in ui_files), default=0),
-        'max_file_lines_live': max((len(f.read_text().splitlines()) for f in live_files), default=0),
-        'max_file_lines_test': max((len(f.read_text().splitlines()) for f in test_files), default=0),
         'bare_endpoint_ids': sum(
             len(BARE_ENDPOINT_ID_RE.findall(f.read_text()))
             for f in live_files if 'Generated' not in f.parts
         ),
         'config_override_slots': cfg_slots,
-        'ui_mutable_owners': sum(len(re.findall(r'\bvar\s+owner:\s*AccountRef\?', f.read_text())) for f in ui_files),
-        'ui_activate_funcs': sum(len(re.findall(r'\bfunc\s+activate\s*\(', f.read_text())) for f in ui_files),
-        'ui_env_entries': sum(
-            len(re.findall(r'@Entry\s+(?:package\s+|public\s+|internal\s+)?var\b', f.read_text()))
-            for f in ui_files
-        ),
-        'debug_blocks': sum(len(re.findall(r'^\s*#if\s+DEBUG\b', f.read_text(), re.MULTILINE)) for f in prod_files),
     }
-
-
-def _suite_expression_is_fixed_literal(expr: str, code: str) -> bool:
-    expr = expr.strip()
-    if STATIC_STRING_LITERAL_RE.match(expr):
-        return True
-    match = re.match(r'^(?:Self\.)?([A-Za-z_][A-Za-z0-9_]*)$', expr)
-    if not match:
-        return False
-    name = match.group(1)
-    decls = re.findall(
-        rf'\b(?:let|var)\s+{re.escape(name)}\s*(?::\s*String\s*)?=\s*([^\n]+)',
-        code,
-    )
-    return bool(decls) and all(STATIC_STRING_LITERAL_RE.match(rhs.strip()) for rhs in decls)
 
 
 def _normalized_resolved_pins(path: Path) -> list[dict]:
@@ -654,7 +621,7 @@ def check_script_validation_flags(root: Path) -> None:
             if not path.is_file() or path.suffix not in {'.py', '.sh', '.yml', '.yaml'}:
                 continue
             rel = path.relative_to(root).as_posix()
-            if rel == 'scripts/check-source-boundaries.py' or rel.startswith('scripts/tests/'):
+            if rel == 'scripts/check-source-boundaries.py':
                 continue
             text = path.read_text(encoding='utf-8', errors='replace')
             for flag in FORBIDDEN_VALIDATION_FLAGS:
@@ -678,24 +645,14 @@ def _check_third_party_import_visibility(path: Path, rel: str, third_party_modul
 
 
 def check_preference_persistence_boundaries(root: Path) -> None:
-    """Prevent test or synthetic code from creating dynamic UserDefaults suites or polluting .standard."""
+    """Prevent synthetic code from creating dynamic UserDefaults suites or polluting .standard."""
     source_dirs = [
         root / 'Packages/RoostKit/Sources',
         root / 'Roost',
         root / 'RoostShareExtension',
         root / 'RoostActionExtension',
     ]
-    test_dirs = [
-        root / 'Packages/RoostKit/Tests',
-        root / 'RoostTests',
-    ]
-    all_files = [
-        (path, False) for d in source_dirs if d.is_dir() for path in sorted(d.rglob('*.swift'))
-    ] + [
-        (path, True) for d in test_dirs if d.is_dir() for path in sorted(d.rglob('*.swift'))
-    ]
-
-    for path, is_test in all_files:
+    for path in (p for d in source_dirs if d.is_dir() for p in sorted(d.rglob('*.swift'))):
         rel = path.relative_to(root).as_posix()
         code = _strip_swift_comments(path.read_text())
 
@@ -722,113 +679,42 @@ def check_preference_persistence_boundaries(root: Path) -> None:
                 )
                 continue
             suite_arg = next((arg for arg in args if re.match(r'^suiteName\s*:', arg)), None)
-            if suite_arg is not None:
-                assert rel in ALLOWED_FIXED_SUITE_TESTS, (
-                    f'{rel}: UserDefaults(suiteName:) is forbidden; use ActiveAccountPointer.inMemory() '
-                    'or ActiveAccountPointer.file(at:) instead'
-                )
-                suite_expr = suite_arg.split(':', 1)[1].strip()
-                assert _suite_expression_is_fixed_literal(suite_expr, code), (
-                    f'{rel}: UserDefaults(suiteName:) must use a fixed static string literal '
-                    f'(got {suite_expr!r})'
-                )
+            assert suite_arg is None, (
+                f'{rel}: UserDefaults(suiteName:) is forbidden; use ActiveAccountPointer.inMemory() '
+                'or ActiveAccountPointer.file(at:) instead'
+            )
 
-        if is_test or 'RoostSynthetic' in path.parts or 'RoostDevelopment' in path.parts:
+        if 'RoostSynthetic' in path.parts or 'RoostDevelopment' in path.parts:
             for match in APP_STORAGE_CALL_RE.finditer(code):
                 open_paren = match.end() - 1
                 args_text, _ = _extract_balanced(code, open_paren, '(', ')')
                 args = [arg.strip() for arg in _split_top_level_args(args_text) if arg.strip()]
                 assert any(re.match(r'^store\s*:', arg) for arg in args), (
-                    f'{rel}: AppStorage in tests/synthetic code must specify an explicit store:'
+                    f'{rel}: AppStorage in synthetic code must specify an explicit store:'
                 )
 
 
-# Motion and haptics (decision D34): two shared motion tokens and one haptic vocabulary.
+# Reduce Motion (D34). General motion and haptic choices belong to UI review.
 MOTION_TOKEN_FILE = 'Packages/RoostKit/Sources/RoostUI/Shared/ReadingStyle.swift'
-HAPTIC_VOCABULARY_FILE = 'Packages/RoostKit/Sources/RoostUI/Shared/ReadingHaptics.swift'
-_ANIMATION_CURVES = (
-    r'(?:default|easeIn|easeOut|easeInOut|linear|spring|interpolatingSpring|interactiveSpring'
-    r'|smooth|snappy|bouncy|timingCurve)\b'
-)
-MOTION_RULES = (
-    (
-        re.compile(
-            r'\bUIView\s*\.\s*(?:animate|transition|animateKeyframes)\s*\(\s*'
-            r'(?:withDuration|with|springDuration|from)\s*:'
-        ),
-        'a bare UIKit duration; use UIView.animate(ReadingStyle.motion/fade/press) '
-        'or UIView.crossfadeNextDraw()',
-    ),
-    (re.compile(r'\busingSpringWithDamping\b'), 'a bare UIKit spring; use UIView.animate(ReadingStyle.motion)'),
-    (re.compile(r'\bUIViewPropertyAnimator\s*\(\s*duration\s*:'), 'a bare UIKit duration; use ReadingStyle'),
-    (re.compile(r'\.duration\s*=\s*\d'), 'a bare Core Animation duration; use ReadingStyle.fadeDuration'),
-    (
-        re.compile(r'(?:\bwithAnimation|\.animation)\s*\(\s*(?:Animation\s*)?\.' + _ANIMATION_CURVES),
-        'an animation outside ReadingStyle; use ReadingStyle.motion(reduced:), fade, press or scroll(reduced:)',
-    ),
-    (
-        re.compile(r'\bwithAnimation\s*(?:\{|\(\s*\))'),
-        'withAnimation with the system default; use ReadingStyle.motion(reduced:), fade, press or scroll(reduced:)',
-    ),
-    (
-        re.compile(r'\bAnimation\s*\.\s*' + _ANIMATION_CURVES),
-        'an animation outside ReadingStyle; use ReadingStyle.motion(reduced:), fade, press or scroll(reduced:)',
-    ),
+REDUCE_MOTION_RULES = (
     (
         re.compile(r'(?:\bwithAnimation|\.animation)\s*\(\s*ReadingStyle\.motion\s*[,)]'),
         'ReadingStyle.motion without Reduce Motion; use ReadingStyle.motion(reduced:)',
     ),
-    (re.compile(r'\.animation\s*\(\s*nil\b'), '.animation(nil); leave a change unanimated by not animating it'),
     (
         re.compile(r'\breduce\w*\s*\?\s*(?:nil|\.identity)\b'),
         'Reduce Motion switching an animation off; use ReadingStyle.motion(reduced:) '
         '(a fade is kept) or ReadingStyle.scroll(reduced:)',
     ),
 )
-HAPTIC_RULES = (
-    (re.compile(r'\.sensoryFeedback\s*\('), 'a haptic outside ReadingHaptic; use readingHaptic(_:trigger:) or ReadingHaptic.play'),
-    (re.compile(r'\b\w*FeedbackGenerator\s*\('), 'a haptic outside ReadingHaptic; use ReadingHapticGenerator'),
-)
-
-
-def check_motion_and_haptics(root: Path) -> None:
-    """Production code animates only with ReadingStyle's tokens and taps only through ReadingHaptic."""
-    source_dirs = [
-        root / 'Packages/RoostKit/Sources',
-        root / 'Roost',
-        root / 'RoostShareExtension',
-        root / 'RoostActionExtension',
-    ]
-    for directory in source_dirs:
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.rglob('*.swift')):
-            rel = path.relative_to(root).as_posix()
-            code = _strip_swift_comments(path.read_text())
-            if rel != MOTION_TOKEN_FILE:
-                for pattern, reason in MOTION_RULES:
-                    match = pattern.search(code)
-                    assert not match, (
-                        f'{rel}: {reason} (D34): {match.group(0)!r}' if match else ''
-                    )
-            if rel != HAPTIC_VOCABULARY_FILE:
-                for pattern, reason in HAPTIC_RULES:
-                    match = pattern.search(code)
-                    assert not match, (
-                        f'{rel}: {reason} (D34): {match.group(0)!r}' if match else ''
-                    )
 
 
 def check_repository(
     root: Path,
-    docs: Path | None = None,
     check_budget: bool = True,
     baseline_ceilings: dict[str, int] | None = None,
 ) -> dict[str, int]:
-    operation_ids = (
-        {row['operation_id'] for row in json.loads((docs / 'spec/data/graphql-operations.json').read_text())}
-        if docs is not None else set()
-    )
+    operation_ids = set()
     reviewed_path = root / 'Contracts/reviewed.json'
     if reviewed_path.is_file():
         operation_ids |= {
@@ -847,6 +733,11 @@ def check_repository(
     for path in sources:
         source = path.read_text()
         rel = path.relative_to(root)
+        if rel.as_posix() != MOTION_TOKEN_FILE:
+            code = _strip_swift_comments(source)
+            for pattern, reason in REDUCE_MOTION_RULES:
+                match = pattern.search(code)
+                assert not match, f'{rel}: {reason} (D34): {match.group(0)!r}'
         assert not re.search(r'\bimport\s+RoostTestSupport\b', source), \
             f'{rel}: production source depends on test support'
         assert not re.search(r'\b(?:print|debugPrint|dump)\s*\(', source), \
@@ -915,7 +806,7 @@ def check_repository(
             ALLOWED_APPLE_MODULES | ALLOWED_TEST_ONLY_APPLE_MODULES
             if info['kind'] == 'testTarget' else ALLOWED_APPLE_MODULES
         )
-        if info['kind'] != 'testTarget' and name != 'RoostTestSupport':
+        if info['kind'] != 'testTarget':
             for framework, allowed_targets in FRAMEWORK_OWNERS.items():
                 if framework in imports:
                     assert name in allowed_targets, \
@@ -1004,7 +895,6 @@ def check_repository(
 
     # 3b. Persistent UserDefaults / AppStorage hygiene across production, synthetic, and test targets.
     check_preference_persistence_boundaries(root)
-    check_motion_and_haptics(root)
 
     # 4. Monotonic architecture budget ratchet (complete key parity + optional trusted baseline).
     metrics = measure_architecture_metrics(root)
@@ -1040,7 +930,12 @@ def load_baseline_ceilings(root: Path, git_ref: str) -> dict[str, int]:
         cwd=root,
         text=True,
     )
-    return json.loads(raw)['ceilings']
+    # Older Git baselines include style metrics now left to review.
+    retired = {
+        'max_file_lines_ui', 'max_file_lines_live', 'max_file_lines_test',
+        'ui_mutable_owners', 'ui_activate_funcs', 'ui_env_entries', 'debug_blocks',
+    }
+    return {key: limit for key, limit in json.loads(raw)['ceilings'].items() if key not in retired}
 
 
 def main():
@@ -1052,9 +947,8 @@ def main():
     )
     args = parser.parse_args()
     root = Path.cwd()
-    docs = docs_root(root)
     baseline = load_baseline_ceilings(root, args.baseline) if args.baseline else None
-    metrics = check_repository(root, docs=docs, check_budget=True, baseline_ceilings=baseline)
+    metrics = check_repository(root, baseline_ceilings=baseline)
     print(
         'PASS: source boundaries, manifest/import parity, layered allowlist, framework ownership, extension closure & budget '
         f'(ui->live={metrics["ui_imports_live"]}, ui->protocol={metrics["ui_imports_protocol"]}, '

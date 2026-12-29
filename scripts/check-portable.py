@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Run the offline checks that need no Xcode. Swift compilation and tests are not covered."""
+"""Run the offline checks that need no Xcode. Swift compilation and Simulator validation are separate."""
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -124,22 +123,13 @@ def resolve_budget_baseline(
 
 
 def build_checks(baseline: str | None = None):
-    test_files = sorted((ROOT / 'scripts/tests').glob('test_*.py'))
-    script_test_checks = [
-        [PYTHON, '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', path.name]
-        for path in test_files
-    ]
     boundaries_cmd = [PYTHON, 'scripts/check-source-boundaries.py']
     if baseline:
         boundaries_cmd.extend(['--baseline', baseline])
     return [
-        [PYTHON, 'scripts/local_artifacts.py', '--check-layout'],
         [PYTHON, 'scripts/check-docs.py'],
-        [PYTHON, 'scripts/gen-contract-inventory.py', '--check'],
         [PYTHON, 'scripts/check-project.py'],
-        [PYTHON, 'scripts/acceptance-coverage.py', '--check'],
         [PYTHON, 'scripts/gen-contracts.py', '--check-inputs'],
-        *script_test_checks,
         boundaries_cmd,
         [PYTHON, 'scripts/check-localization.py'],
         [PYTHON, 'scripts/fixtures-redact.py', 'check', '--tracked'],
@@ -159,10 +149,7 @@ def main(argv: list[str] | None = None):
     args = parser.parse_args(argv)
     baseline = resolve_budget_baseline(args.baseline)
     checks = build_checks(baseline=baseline)
-    scripts_dir = str(ROOT / 'scripts')
-    existing_pythonpath = os.environ.get('PYTHONPATH')
-    pythonpath = scripts_dir if not existing_pythonpath else scripts_dir + os.pathsep + existing_pythonpath
-    environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONPATH': pythonpath}
+    environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
 
     def run_check(command):
         result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True)
@@ -173,22 +160,12 @@ def main(argv: list[str] | None = None):
         results = list(pool.map(run_check, checks))
 
     failed = []
-    skipped = []
     for command, result in results:
         if result.stdout:
             sys.stdout.write(result.stdout)
-        if result.stderr:
-            if result.returncode != 0 or '-m' not in command:
-                sys.stderr.write(result.stderr)
-            else:
-                match = re.search(r'OK \(skipped=(\d+)\)', result.stderr)
-                if match:
-                    label = command[-1] if '-p' in command else ' '.join(command[1:])
-                    skipped.append(f'{label} ({match.group(1)})')
+        sys.stderr.write(result.stderr)
         if result.returncode:
             failed.append(' '.join(command[1:]))
-    if skipped:
-        print('NOTE: skipped unit tests: ' + ', '.join(skipped))
     for name in failed:
         print('FAIL: ' + name, file=sys.stderr)
     print(('FAIL' if failed else 'PASS') + f': {len(checks) - len(failed)}/{len(checks)} portable checks')

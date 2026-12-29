@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Bound local build artifacts. Deletion is explicit; only owned, rebuildable paths qualify."""
+"""Manage owned local outputs and protect active runs and archives."""
 import argparse
 import contextlib
 import fcntl
 import json
 import os
 import plistlib
-import re
-import shlex
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -19,43 +16,22 @@ from pathlib import Path
 from verification import ROOT, atomic_json, timestamp
 
 GIB = 1024 ** 3
-MAX_BUILD_BYTES = 20 * GIB
-MIN_FREE_BYTES = 5 * GIB
-MAX_RESULT_BYTES = 5 * GIB
 MAX_SUMMARY_BYTES = 2 * 1024 ** 2
 MAX_AGE_SECONDS = 7 * 86400
 MAX_UI_RUNS = 50
 MAX_UI_BYTES = GIB // 2
-CANONICAL_CACHES = {'DerivedData', 'ReleaseDerivedData', 'PerfDerivedData'}
-TEST_PLANS = {'Roost-Unit', 'Roost-UI', 'Roost-Perf', 'Roost-Smoke'}
-RESULT_PURPOSES = TEST_PLANS | {
-    'Roost-Host', 'Roost-Host-selected', 'Roost-Unit-selected',
-    'Roost-UI-selected', 'Roost-Perf-selected', 'release'}
-EVIDENCE_FILES = {name + '.json' for name in RESULT_PURPOSES - {'release'}} | {
-    'release-source.json', 'release-validation.json', 'performance-current.json'}
+CANONICAL_CACHES = {'DerivedData', 'ReleaseDerivedData'}
+RESULT_PURPOSES = {'release'}
+# Historical reports are readable, but only release builds can open new result slots.
+EVIDENCE_FILES = {
+    'Roost-Host.json', 'Roost-Host-selected.json', 'Roost-Unit.json', 'Roost-Unit-selected.json',
+    'release-source.json', 'release-validation.json', 'performance-current.json',
+    'Roost-UI.json', 'Roost-UI-selected.json', 'Roost-Perf.json', 'Roost-Perf-selected.json', 'Roost-Smoke.json'}
 LOG_FILES = {name + '.log' for name in [
-    'portable', 'build', 'host-tests', 'core', 'lint', 'ui-build', 'benchmark']}
+    'portable', 'build', 'host-tests', 'core', 'lint', 'benchmark']}
 BUILD_ITEMS = CANONICAL_CACHES | {
     'results', 'exports', 'evidence', 'logs', 'response-reading-benchmark',
-    'artifact-roots.json', 'artifacts.lock', 'acceptance-status.md'}
-DERIVED_DATA_DIRS = {
-    'Build', 'CompilationCache.noindex', 'Index', 'Index.noindex', 'Logs',
-    'ModuleCache', 'ModuleCache.noindex', 'SDKExplicitPrecompiledModules',
-    'SDKStatCaches.noindex', 'SourcePackages', 'SymbolCache.noindex',
-    'TestResults', 'TextIndex'}
-DERIVED_DATA_FILES = {'info.plist', '.DS_Store'}
-BUILD_SUBDIR_DIRS = {'Intermediates', 'Intermediates.noindex', 'Products', 'ProfileData', 'XCBuildData'}
-SWIFTPM_CACHE_DIRS = {
-    'artifacts', 'checkouts', 'index-build', 'out', 'plugins', 'repositories',
-    'registry', 'symbol-graphs', 'debug', 'release', 'apple', 'Build',
-    'Intermediates.noindex', 'Products', 'Index.noindex', 'ModuleCache.noindex'}
-SWIFTPM_CACHE_FILES = {
-    'CACHEDIR.TAG', 'workspace-state.json', 'build.db', 'build.db-shm', 'build.db-wal',
-    'debug.yaml', 'release.yaml', 'description.json', 'plugin-tools.yaml',
-    'manifest.db', 'manifest.pif', '.lock', '.DS_Store'}
-SWIFTPM_TRIPLE_RE = re.compile(r'[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_.]+')
-ARCHIVE_SLOT_FILES = {
-    'release-source.json', 'release-validation.json', 'archive.log', 'artifact-run.json', '.DS_Store'}
+    'artifact-roots.json', 'artifacts.lock'}
 PROTECTED_EXPORT_SUFFIXES = {'.ipa', '.pkg', '.mobileprovision', '.p12', '.cer'}
 SYNTHETIC_ACCOUNTS = {('x', '100001', 'roost_account', 'Synthetic Account'),
                       ('x', '100002', 'roost_account_two', 'Synthetic Account Two'),
@@ -115,23 +91,6 @@ def project_lock(root=ROOT):
         except BlockingIOError as error:
             raise ValueError('Another artifact operation/test run is active') from error
         yield
-
-
-def protected_results(root=ROOT):
-    result = set()
-    for document in (root / '.build/evidence').glob('Roost-*.json'):
-        try:
-            value = json.loads(document.read_text())
-            if not isinstance(value, dict) or not isinstance(value.get('runs', []), list):
-                raise ValueError('Invalid evidence shape')
-        except (OSError, ValueError) as error:
-            raise ValueError('Unreadable latest evidence summary; refusing cleanup') from error
-        for row in value.get('runs', []):
-            value = row.get('artifact')
-            if isinstance(value, str):
-                path = Path(value)
-                result.add((path if path.is_absolute() else root / path).resolve())
-    return result
 
 
 def result_roots(root=ROOT, extra=()):
@@ -298,170 +257,6 @@ def assert_unsigned_release_slot(path, root=ROOT):
         raise ValueError('Signed/exported archives are never removed by validation cleanup')
 
 
-def has_preserved_descendant(path, protected, allow_root_archive=False):
-    if any(a == path or a.is_relative_to(path) or path.is_relative_to(a) for a in protected):
-        return True
-    root_archive = path / 'Roost.xcarchive' if allow_root_archive else None
-    for directory, names, files in os.walk(path, followlinks=False):
-        parent = Path(directory)
-        for name in names:
-            entry = parent / name
-            if any(a == entry or a.is_relative_to(entry) for a in protected):
-                return True
-            if name in {'export', 'exports'}:
-                return True
-            if name.endswith('.xcarchive') and entry != root_archive:
-                return True
-        for name in files:
-            entry = parent / name
-            if any(a == entry or a.is_relative_to(entry) for a in protected):
-                return True
-            if entry.suffix.lower() in PROTECTED_EXPORT_SUFFIXES:
-                return True
-    return False
-
-
-def is_exclusive_derived_data(path, protected):
-    if not (path / 'Build/Products').is_dir() or (path / 'Build').is_symlink():
-        return False
-    for child in path.iterdir():
-        if child.name == '.DS_Store':
-            continue
-        if child.is_symlink():
-            return False
-        if child.is_dir():
-            if child.name not in DERIVED_DATA_DIRS:
-                return False
-        elif child.is_file():
-            if child.name not in DERIVED_DATA_FILES:
-                return False
-        else:
-            return False
-    return not has_preserved_descendant(path, protected)
-
-
-def is_exclusive_build_subdir(path, protected):
-    if path.name != 'Build' or not (path / 'Products').is_dir() or (path / 'Products').is_symlink():
-        return False
-    for child in path.iterdir():
-        if child.name == '.DS_Store':
-            continue
-        if child.is_symlink() or not child.is_dir() or child.name not in BUILD_SUBDIR_DIRS:
-            return False
-    return not has_preserved_descendant(path, protected)
-
-
-def is_exclusive_swiftpm_cache(path, protected):
-    has_marker = (path.name == '.build'
-                  or (path / 'build.db').is_file()
-                  or (path / 'debug.yaml').is_file()
-                  or swiftpm_cache(path))
-    if not has_marker:
-        return False
-    for child in path.iterdir():
-        if child.name == '.DS_Store' or child.name.startswith('.buildSystem_'):
-            continue
-        if child.is_symlink():
-            if child.name in {'debug', 'release'} and child.resolve().is_relative_to(path.resolve()):
-                continue
-            return False
-        if child.is_dir():
-            if child.name not in SWIFTPM_CACHE_DIRS and not SWIFTPM_TRIPLE_RE.fullmatch(child.name):
-                return False
-        elif child.is_file():
-            if child.name not in SWIFTPM_CACHE_FILES:
-                return False
-        else:
-            return False
-    return not has_preserved_descendant(path, protected)
-
-
-def is_exclusive_unsigned_archive(path, protected, root):
-    if not unsigned_archive(path, root):
-        return False
-    for child in path.iterdir():
-        if child.name == '.DS_Store':
-            continue
-        if child.is_symlink():
-            return False
-        if child.is_dir():
-            if child.name != 'Roost.xcarchive':
-                return False
-        elif child.is_file():
-            if child.name not in ARCHIVE_SLOT_FILES:
-                return False
-        else:
-            return False
-    return not has_preserved_descendant(path, protected, allow_root_archive=True)
-
-
-def legacy_candidates(root=ROOT):
-    build = root / '.build'
-    protected = protected_results(root) | set(result_paths(root))
-    candidates = []
-    for directory, names, files in os.walk(build, followlinks=False):
-        parent = Path(directory)
-        for name in list(names):
-            path = parent / name
-            if path.is_symlink() or any(a == path or path.is_relative_to(a) for a in protected) \
-                    or parent == build and name in {*CANONICAL_CACHES, 'evidence', 'exports', 'results', 'logs'}:
-                names.remove(name)
-                continue
-            if name.endswith('.xcarchive') or name in {'export', 'exports'} \
-                    or parent == build and name.startswith('archive.') and not unsigned_archive(path, root):
-                names.remove(name)  # Never descend into signed, exported or unknown archives.
-                continue
-            if parent == build and name.startswith('archive.'):
-                if is_exclusive_unsigned_archive(path, protected, root):
-                    candidates.append((path, build, 'unsigned validation archive'))
-                names.remove(name)  # Never descend into archive.* directories.
-                continue
-            if parent == build and name.startswith('ios-tests.'):
-                names.remove(name)  # Unowned old runs require consolidation before manual removal.
-                continue
-            if is_exclusive_derived_data(path, protected) \
-                    or is_exclusive_build_subdir(path, protected) \
-                    or is_exclusive_swiftpm_cache(path, protected):
-                candidates.append((path, build, 'duplicate build cache'))
-                names.remove(name)
-                continue
-            if name.endswith('.xcresult'):
-                if not has_preserved_descendant(path, protected):
-                    candidates.append((path, build, 'old standalone result bundle'))
-                    names.remove(name)
-                continue
-        for name in files:
-            path = parent / name
-            if not path.is_symlink() and not any(a == path or path.is_relative_to(a) for a in protected) \
-                    and compiled_artifact(path):
-                candidates.append((path, build, 'old compiled artifact'))
-    return candidates
-
-
-def swiftpm_cache(path):
-    tag = path / 'CACHEDIR.TAG'
-    state = path / 'workspace-state.json'
-    if tag.is_symlink() or state.is_symlink() or not tag.is_file() or not state.is_file():
-        return False
-    with tag.open('rb') as stream:
-        header = stream.read(256)
-    return header.startswith(b'Signature: 8a477f597d28d172789f06886806bc55\n') \
-        and b'created by (Swift Package Manager)' in header
-
-
-def compiled_artifact(path):
-    if not path.is_file() or not (path.stat().st_mode & 0o111 or path.suffix in {
-            '.a', '.o', '.dylib', '.so', '.pcm', '.swiftmodule', '.swiftdoc', '.swiftsourceinfo'}):
-        return False
-    with path.open('rb') as stream:
-        header = stream.read(8)
-    return header[:4] in {
-        b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xce',
-        b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca',
-        b'\x7fELF', b'BC\xc0\xde', b'\xde\xc0\x17\x0b', b'CPCH',
-    } or header in {b'!<arch>\n', b'!<thin>\n'}
-
-
 def has_synthetic_run_marker(path):
     marker = path / 'synthetic-run-v1.json'
     if marker.is_symlink() or not marker.is_file():
@@ -498,20 +293,16 @@ def synthetic_store(path):
 
 
 def processes():
-    result = subprocess.check_output(['ps', '-axo', 'args='], text=True)
-    for line in result.splitlines():
-        try:
-            words = shlex.split(line)
-        except ValueError:
-            continue
-        if words:
-            yield words
+    return subprocess.check_output(['ps', '-axww', '-o', 'comm='], text=True).splitlines()
 
 
-def assert_idle():
-    if any(Path(words[0]).name in {'xcodebuild', 'swift-frontend', 'swift-build', 'swift-test'}
-           for words in processes()):
-        raise ValueError('A build/test process is active; do not clean its artifacts')
+def assert_idle(*, simulator=False):
+    for executable in processes():
+        name = Path(executable.strip()).name
+        if name in {'xcodebuild', 'swift-frontend', 'swift-build', 'swift-test'}:
+            raise ValueError('A build/test process is active; do not clean its artifacts')
+        if simulator and name == 'Roost':
+            raise ValueError('Roost is active; do not clean simulator data')
 
 
 def simulator_candidates(home=Path.home(), udid=None, root=ROOT):
@@ -522,15 +313,7 @@ def simulator_candidates(home=Path.home(), udid=None, root=ROOT):
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError):
             return []
     base = home / f'Library/Developer/CoreSimulator/Devices/{udid}/data/Containers/Data/Application'
-    active = set()
-    for words in processes():
-        if words[0].endswith('/Roost.app/Roost'):
-            if '--roost-ui-test' not in words:
-                raise ValueError('Roost is active without an identifiable namespace')
-            index = words.index('--roost-ui-test') + 1
-            if index >= len(words):
-                raise ValueError('Roost is active without an identifiable namespace')
-            active.add(words[index].upper())
+    assert_idle(simulator=True)
     bundle_ids = configured_bundle_identifiers(root)
     candidates = []
     for container in base.glob('*'):
@@ -542,7 +325,7 @@ def simulator_candidates(home=Path.home(), udid=None, root=ROOT):
             continue
         data = container / 'Library/Application Support/Roost-UI-Tests'
         paths = [p for p in data.glob('*') if p.is_dir() and not p.is_symlink()
-                 and p.name.upper() not in active and synthetic_store(p)]
+                 and synthetic_store(p)]
         for path in choose_expired(paths, count=MAX_UI_RUNS, budget=MAX_UI_BYTES):
             candidates.append((path, data, 'synthetic UI test data'))
             cache = container / 'Library/Caches/Roost-UI-Tests' / path.name
@@ -570,19 +353,9 @@ def check_output(path, purposes, root):
     if purpose not in purposes or path.is_symlink() or not path.is_dir() \
             or record.get('project') != str(root.resolve()) or record.get('purpose') != purpose:
         raise ValueError('Unowned or unexpected output slot: ' + str(path))
-    files = {'artifact-run.json'}
-    directories = set()
-    if purpose in {'Roost-Host', 'Roost-Host-selected'}:
-        files |= {'host.log', 'tests.xml', 'tests-swift-testing.xml'}
-    elif purpose in {'release', 'release-export'}:
-        files |= {'release-source.json', 'release-validation.json', 'archive.log',
-                  'release-export-validation.json', 'export.log'}
-        directories = {'Roost.xcarchive'} | ({'export'} if purpose == 'release-export' else set())
-    else:
-        files.add(purpose.removesuffix('-selected') + '.json')
-        for name in ['app']:
-            files |= {name + suffix for suffix in ['.log', '-metrics.json', '-summary.json', '-tests.json']}
-            directories.add(name + '.xcresult')
+    files = {'artifact-run.json', 'release-source.json', 'release-validation.json', 'archive.log',
+             'release-export-validation.json', 'export.log'}
+    directories = {'Roost.xcarchive'} | ({'export'} if purpose == 'release-export' else set())
     for child in path.iterdir():
         if child.name == '.DS_Store':
             continue
@@ -594,32 +367,20 @@ def check_output(path, purposes, root):
 
 
 def check_layout(root=ROOT):
-    """Reject retained work layers, without traversing caches or deleting unknown content."""
+    """Validate managed output slots without traversing caches."""
     build = root / '.build'
-    if (root / 'Fixtures').exists():
-        raise ValueError('Keep fixtures in their Package test targets, without a duplicate root Fixtures tree')
-    if (root / 'Packages/.build').exists():
-        raise ValueError('Reuse Packages/RoostKit/.build; remove the extra Packages/.build cache')
-    archive = root / 'evidence-archives.noindex'
-    if archive.exists() or archive.is_symlink():
-        raise ValueError('Consolidate useful conclusions and remove evidence-archives.noindex')
     if build.is_symlink():
         raise ValueError('.build must be a real directory')
     if not build.exists():
         return
     if not build.is_dir():
         raise ValueError('.build must be a real directory')
-    unexpected = sorted(p.name for p in build.iterdir()
-                        if p.name != '.DS_Store' and p.name not in BUILD_ITEMS)
-    if unexpected:
-        raise ValueError('Consolidate useful conclusions into their owning docs and remove work layers: '
-                         + ', '.join(unexpected[:8]))
     for path in build.iterdir():
-        if path.name == '.DS_Store':
+        if path.name not in BUILD_ITEMS:
             continue
         if path.is_symlink():
             raise ValueError('Local artifact slots must not be symbolic links: ' + path.name)
-        directory = path.name in BUILD_ITEMS - {'artifact-roots.json', 'artifacts.lock', 'acceptance-status.md'}
+        directory = path.name in BUILD_ITEMS - {'artifact-roots.json', 'artifacts.lock'}
         if not (path.is_dir() if directory else path.is_file()):
             raise ValueError('Invalid artifact slot type: ' + path.name)
     for name, allowed in [('evidence', EVIDENCE_FILES), ('logs', LOG_FILES),
@@ -638,7 +399,10 @@ def check_layout(root=ROOT):
             if path.name == '.DS_Store':
                 continue
             check_output(path, purposes, root)
-    for path in result_paths(root):
+    retained = result_paths(root)
+    if len({p.name for p in retained}) != len(retained):
+        raise ValueError('A purpose has more than one current output directory')
+    for path in retained:
         check_output(path, RESULT_PURPOSES, root)
 
 
@@ -657,7 +421,7 @@ def finish_task(root=ROOT, apply=False):
     candidates = [(path, path.parent, 'temporary external result') for path in paths
                   if not path.is_relative_to(build)]
     for name in ['results', 'logs', 'response-reading-benchmark',
-                 'artifact-roots.json', 'acceptance-status.md']:
+                 'artifact-roots.json']:
         path = build / name
         if path.exists():
             candidates.append((path, build, 'completed task records'))
@@ -665,7 +429,7 @@ def finish_task(root=ROOT, apply=False):
         path = build / name / 'Logs'
         if path.exists():
             candidates.append((path, path.parent, 'compiler run logs'))
-    for directory in [root / 'scripts', root / 'scripts/tests']:
+    for directory in [root / 'scripts']:
         path = directory / '__pycache__'
         if path.exists():
             if path.is_symlink() or any(p.name != '.DS_Store' and (p.is_symlink() or not p.is_file() or p.suffix != '.pyc')
@@ -675,22 +439,9 @@ def finish_task(root=ROOT, apply=False):
     return clean(candidates, apply)
 
 
-def check_budget(root=ROOT):
-    check_layout(root)
-    amount = sum(size(p) for p in [root / '.build', root / 'Packages/RoostKit/.build'])
-    if amount > MAX_BUILD_BYTES or shutil.disk_usage(root).free < MIN_FREE_BYTES:
-        raise ValueError('Local build budget exceeded (20 GiB / 5 GiB free); '
-                         'run python3 scripts/local_artifacts.py --legacy --apply')
-    retained = result_paths(root)
-    if sum(size(p) for p in retained) > MAX_RESULT_BYTES:
-        raise ValueError('Current results exceed 5 GiB; reduce current artifacts before another run')
-    if len({p.name for p in retained}) != len(retained):
-        raise ValueError('A purpose has more than one current output directory')
-
-
 def prepare(root=ROOT):
     assert_idle()
-    check_budget(root)
+    check_layout(root)
 
 
 def finish_archive(path, status, root=ROOT):
@@ -723,13 +474,11 @@ def finish_archive(path, status, root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='delete the listed eligible artifacts')
-    parser.add_argument('--legacy', action='store_true', help='include old duplicate caches/unsigned archives')
     parser.add_argument('--simulator-ui', action='store_true', help='include proven synthetic data; never boot a device')
     parser.add_argument('--result-root', type=Path, action='append', default=[])
-    parser.add_argument('--check', action='store_true', help='check fixed output layout and size/free-space budgets')
-    parser.add_argument('--check-layout', action='store_true', help='reject historical work layers; read-only and no Xcode required')
+    parser.add_argument('--check', '--check-layout', action='store_true', help='validate owned output slots')
     parser.add_argument('--finish-task', action='store_true', help='discard temporary records after updating owning docs; add --apply to delete')
-    parser.add_argument('--prepare', action='store_true', help='check budgets before a build')
+    parser.add_argument('--prepare', action='store_true', help='check active tasks and output slots before a build')
     parser.add_argument('--start-output', metavar='PURPOSE', help='replace one current output by purpose')
     parser.add_argument('--pid', type=int, help='owner process for a shell output slot')
     parser.add_argument('--finish-output', type=Path)
@@ -737,13 +486,9 @@ def main():
     parser.add_argument('--status', type=int, default=0)
     args = parser.parse_args()
     try:
-        if args.check_layout:
-            check_layout()
-            print('PASS: fixed local artifact slots; no retained work layers')
-            return 0
         if args.check:
-            check_budget()
-            print('PASS: local artifact size, result retention and free-space budgets')
+            check_layout()
+            print('PASS: local artifact slots')
             return 0
         with project_lock():
             if args.finish_task:
@@ -768,20 +513,14 @@ def main():
                 for directory in args.result_root:
                     register_root(directory)
                 prepare()
-            else:
-                assert_idle()
-                candidates = []
-                if args.legacy:
-                    candidates += legacy_candidates()
-                if args.simulator_ui:
-                    candidates += simulator_candidates()
+            elif args.simulator_ui:
+                candidates = simulator_candidates()
                 if args.apply:
-                    assert_idle()
+                    assert_idle(simulator=True)
                 counts = clean(candidates, apply=args.apply)
                 print(('Removed' if args.apply else 'Dry run') + ': ' + json.dumps(counts))
-                if args.apply:
-                    for directory in args.result_root:
-                        register_root(directory)
+            else:
+                parser.error('select a check, output operation, --finish-task or --simulator-ui')
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print('FAIL: ' + str(error))

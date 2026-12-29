@@ -313,13 +313,6 @@ def fixture_violations(fixture):
     return violations(fixture['payload'], synthetic)
 
 
-# Roost's own storage and routing formats rather than captures of X responses. Their JSON may
-# hold no credential-shaped field; anything else under Fixtures must be a capture envelope or media.
-INTERNAL_FIXTURES = {
-    'Packages/RoostKit/Tests/RoostPersistenceTests/Fixtures/timeline-overlay.json',
-    'Packages/RoostKit/Tests/RoostPersistenceTests/Fixtures/timeline-overlay.journal',
-    'Packages/RoostKit/Tests/RoostTestSupport/Fixtures/opening-routes.json',
-}
 MEDIA_SUFFIXES = {'.gif', '.png', '.jpg', '.jpeg', '.heic', '.mov', '.mp4', '.m4s', '.ts', '.m3u8'}
 # Camera, device and location metadata that a synthetic media sample never needs.
 MEDIA_METADATA = (b'com.apple.quicktime.location', b'com.apple.quicktime.make',
@@ -328,7 +321,7 @@ MEDIA_METADATA = (b'com.apple.quicktime.location', b'com.apple.quicktime.make',
 
 
 def tracked_fixtures(root):
-    listed = subprocess.run(['git', 'ls-files', '-z'], cwd=root, check=True,
+    listed = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=root, check=True,
                             capture_output=True).stdout.decode().split('\0')
     return [name for name in listed if name and 'Fixtures' in Path(name).parts[:-1]]
 
@@ -338,10 +331,6 @@ def fixture_file_issue(name, data):
     suffix = Path(name).suffix.lower()
     if suffix in MEDIA_SUFFIXES:
         return 'media_metadata' if any(marker in data for marker in MEDIA_METADATA) else None
-    if name in INTERNAL_FIXTURES:
-        if suffix != '.json':
-            return None
-        return 'credential' if violations(json.loads(data), synthetic=True) else None
     if suffix != '.json':
         return 'unknown_fixture_type'
     try:
@@ -363,6 +352,25 @@ def tracked_fixture_issues(root):
     return results
 
 
+def check_commits(revisions):
+    """Check changed blobs, including intermediate versions absent from the working tree."""
+    raw = subprocess.check_output([
+        'git', 'log', '--format=', '--raw', '-z', '--no-abbrev', '--no-renames', '--no-color',
+        '--root', '-m', '--full-history', '--diff-filter=AMT', *revisions, '--', ':(glob)**/Fixtures/**',
+    ])
+    # With rename detection off each raw header has one NUL-delimited path.
+    fields = raw.split(b'\0')
+    for i in range(0, len(fields) - 1, 2):
+        _, mode, _, blob, _ = fields[i].split()
+        path = Path(fields[i + 1].decode())
+        if not mode.startswith(b'100'):
+            raise SystemExit(f'FAIL: non-file fixture {path}')
+        data = subprocess.check_output(['git', 'cat-file', 'blob', blob.decode()])
+        issue = fixture_file_issue(path.as_posix(), data)
+        if issue:
+            raise SystemExit(f'FAIL: {path}: {issue}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -374,7 +382,11 @@ def main():
     scan.add_argument('paths', nargs='*', type=Path, default=[Path('Fixtures')])
     scan.add_argument('--tracked', action='store_true',
                       help='scan every tracked file under a Fixtures directory instead of PATHS')
+    scan.add_argument('--commits', nargs=argparse.REMAINDER, help='check fixtures changed in outgoing commits')
     args = parser.parse_args()
+    if args.action == 'check' and args.commits is not None:
+        check_commits(args.commits)
+        return
     if args.action == 'check' and args.tracked:
         issues = tracked_fixture_issues(Path(__file__).resolve().parents[1])
         for path, issue in issues:

@@ -11,7 +11,7 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
-xcodebuild build-for-testing -workspace Roost.xcworkspace -scheme Roost -testPlan Roost-Unit -configuration Debug \
+xcodebuild build -workspace Roost.xcworkspace -scheme Roost -configuration Debug \
   -disableAutomaticPackageResolution \
-  -destination "$ROOST_DESTINATION" -parallel-testing-enabled NO \
+  -destination "$ROOST_DESTINATION" \
   -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-

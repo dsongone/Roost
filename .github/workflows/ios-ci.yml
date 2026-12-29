@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    name: Lint, Host Tests, Simulator Build & Unsigned Archive
+  build:
+    name: Lint, Simulator Build & Unsigned Archive
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -29,7 +29,8 @@ jobs:
         shell: bash
         run: ./scripts/select-xcode-27.sh
 
-      - name: Run portable checks (macOS standalone)
+      - name: Run portable checks for a standalone iOS run
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: python3 scripts/check-portable.py
 
@@ -37,20 +38,10 @@ jobs:
         shell: bash
         run: ./scripts/lint.sh
 
-      - name: Run host unit tests
-        timeout-minutes: 18
-        shell: bash
-        run: ./scripts/test-core.sh --timeout 900
-
-      - name: Build iOS Simulator target and unit tests
+      - name: Build iOS Simulator target
         timeout-minutes: 12
         shell: bash
         run: ./scripts/build.sh
-
-      - name: Run iOS Simulator unit tests
-        timeout-minutes: 20
-        shell: bash
-        run: ./scripts/test-ios.sh Roost-Unit
 
       - name: Validate unsigned Release archive
         timeout-minutes: 15

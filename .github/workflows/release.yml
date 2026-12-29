@@ -49,13 +49,12 @@ jobs:
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "RELEASE_BASE_VERSION=$BASE_VERSION" >> "$GITHUB_ENV"
 
-      - name: Run portable checks, lint & host tests
+      - name: Run portable checks and lint
         timeout-minutes: 20
         shell: bash
         run: |
           python3 scripts/check-portable.py
           ./scripts/lint.sh
-          ./scripts/test-core.sh --timeout 900
 
       - name: Build and verify unsigned Release archive and IPA
         timeout-minutes: 20

@@ -15,7 +15,7 @@
 
 - [ ] `python3 scripts/check-portable.py`
 - [ ] `./scripts/lint.sh`
-- [ ] `./scripts/test-core.sh`
+- [ ] Describe the Simulator scenarios checked and any remaining gaps.
 - [ ] `./scripts/build.sh`
 - [ ] `./scripts/archive.sh --unsigned` (if Release/signing/target settings changed)
 

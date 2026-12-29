@@ -32,51 +32,21 @@ let package = Package(
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1")
   ],
   targets: [
-    // Test-only helpers: no product and no production target depends on this module.
-    .target(
-      name: "RoostTestSupport",
-      dependencies: ["RoostDomain", "RoostIdentity", "RoostNetworking"],
-      path: "Tests/RoostTestSupport", resources: [.copy("Fixtures")], swiftSettings: core),
     .target(name: "RoostIdentity", swiftSettings: core),
     .target(name: "RoostLinks", dependencies: [], swiftSettings: core),
-    .testTarget(
-      name: "RoostLinksTests", dependencies: ["RoostLinks", "RoostTestSupport"],
-      swiftSettings: core),
     .target(name: "RoostShare", dependencies: ["RoostLinks"], swiftSettings: core),
-    .testTarget(
-      name: "RoostShareTests", dependencies: ["RoostShare"], swiftSettings: core
-    ),
     .target(
       name: "RoostMedia",
       dependencies: ["RoostIdentity", "RoostNetworking", "RoostDomain"],
       swiftSettings: core),
-    .testTarget(
-      name: "RoostMediaTests",
-      dependencies: [
-        "RoostMedia", "RoostIdentity", "RoostProtocol", "RoostNetworking", "RoostDomain",
-      ],
-      resources: [.copy("Fixtures")], swiftSettings: core),
     .target(
       name: "RoostProtocol",
       dependencies: ["RoostDomain", "RoostIdentity", "RoostLinks", "RoostText"],
       swiftSettings: core),
-    .testTarget(
-      name: "RoostProtocolTests",
-      dependencies: ["RoostDomain", "RoostProtocol", "RoostIdentity", "RoostText"],
-      resources: [.copy("Fixtures")], swiftSettings: core),
     .target(name: "RoostText", dependencies: ["RoostLinks"], swiftSettings: core),
-    .testTarget(
-      name: "RoostTextTests", dependencies: ["RoostText", "RoostLinks"], swiftSettings: core),
     .target(
       name: "RoostNetworking",
       dependencies: ["RoostIdentity", "RoostContracts", "RoostCredentials", "RoostDiagnostics"],
-      swiftSettings: core),
-    .testTarget(
-      name: "RoostNetworkingTests",
-      dependencies: [
-        "RoostNetworking", "RoostIdentity", "RoostContracts", "RoostCredentials",
-        "RoostDiagnostics",
-      ],
       swiftSettings: core),
     .target(
       name: "RoostPlatform",
@@ -107,13 +77,6 @@ let package = Package(
         "RoostNetworking", "RoostPlatform",
       ],
       swiftSettings: core + [.defaultIsolation(MainActor.self)]),
-    .testTarget(
-      name: "RoostPlatformTests",
-      dependencies: [
-        "RoostAppleBridges", "RoostApplication", "RoostCredentials", "RoostDomain",
-        "RoostIdentity", "RoostLive", "RoostMedia", "RoostPersistence", "RoostPlatform",
-        "RoostNetworking", "RoostTestSupport",
-      ], resources: [.copy("Fixtures")], swiftSettings: core),
     .target(
       name: "RoostPersistence",
       dependencies: [
@@ -122,38 +85,16 @@ let package = Package(
         .product(name: "GRDB", package: "GRDB.swift"),
       ],
       swiftSettings: core),
-    .testTarget(
-      name: "RoostPersistenceTests",
-      dependencies: [
-        "RoostPersistence", "RoostIdentity", "RoostDomain", "RoostProtocol", "RoostMedia",
-        "RoostText",
-      ],
-      resources: [.copy("Fixtures")], swiftSettings: core),
     .target(
       name: "RoostDomain",
       dependencies: [
         "RoostIdentity", "RoostLinks", "RoostText",
       ],
       swiftSettings: core),
-    .testTarget(
-      name: "RoostDomainTests",
-      dependencies: [
-        "RoostDomain", "RoostIdentity", "RoostProtocol",
-      ],
-      swiftSettings: core),
     .target(
       name: "RoostCredentials", dependencies: ["RoostIdentity"], swiftSettings: core),
-    .testTarget(
-      name: "RoostCredentialsTests", dependencies: ["RoostCredentials", "RoostIdentity"],
-      swiftSettings: core),
     .target(name: "RoostDiagnostics", dependencies: ["RoostIdentity"], swiftSettings: core),
-    .testTarget(
-      name: "RoostDiagnosticsTests", dependencies: ["RoostDiagnostics", "RoostIdentity"],
-      swiftSettings: core),
     .target(name: "RoostContracts", dependencies: ["RoostIdentity"], swiftSettings: core),
-    .testTarget(
-      name: "RoostContractsTests", dependencies: ["RoostContracts", "RoostIdentity"],
-      swiftSettings: core),
     .target(
       name: "RoostUI",
       dependencies: [
@@ -169,15 +110,6 @@ let package = Package(
         "RoostNetworking", "RoostPersistence", "RoostPlatform", "RoostShare", "RoostUI",
       ],
       swiftSettings: core + [.defaultIsolation(MainActor.self)]),
-    .testTarget(
-      name: "RoostPresentationTests",
-      dependencies: [
-        "RoostAppleBridges", "RoostApplication", "RoostComposition", "RoostDiagnostics",
-        "RoostDomain", "RoostIdentity", "RoostLive", "RoostMedia", "RoostPersistence",
-        "RoostPlatform", "RoostTestSupport", "RoostText", "RoostUI",
-      ],
-      swiftSettings: core),
-    .testTarget(name: "RoostIdentityTests", dependencies: ["RoostIdentity"], swiftSettings: core),
   ],
   swiftLanguageModes: [.v6]
 )

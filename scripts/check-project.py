@@ -79,12 +79,12 @@ def auxiliary_workflows(root):
 
 def parse_files(root):
     counts = {'json': 0, 'plist': 0, 'xml': 0}
-    for directory in ['Roost', 'RoostShareExtension', 'RoostActionExtension', 'TestPlans',
+    for directory in ['Roost', 'RoostShareExtension', 'RoostActionExtension',
                       'Roost.xcodeproj', 'Roost.xcworkspace', 'Contracts']:
         for path in sorted((root / directory).rglob('*')):
             if not path.is_file():
                 continue
-            if path.suffix in {'.json', '.xcstrings', '.xctestplan'}:
+            if path.suffix in {'.json', '.xcstrings'}:
                 json.loads(path.read_text())
                 counts['json'] += 1
             elif path.suffix in {'.plist', '.entitlements', '.xcprivacy'}:

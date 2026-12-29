@@ -15,9 +15,18 @@ Thank you for your interest in contributing to Roost! Roost is an independent, n
 ```sh
 ./scripts/bootstrap.sh
 python3 scripts/check-portable.py
-./scripts/test-core.sh
+./scripts/lint.sh
 ./scripts/build.sh
 ```
+
+### Simulator verification / 模拟器走查
+
+Prefer a dedicated test account on the configured Simulator. Preserve existing sessions and stay within the authorized scope. Use read-only or isolated data if the account is unavailable. Record the actions, observations and unverified cases.
+
+- Switch accounts during refresh. Late responses must not replace the new timeline or invalidate a fresh login.
+- Scroll through overlapping pages. Two consecutive cursor-only pages should pause automatic loading while manual pagination remains available.
+- Open a detail view with missing ancestors. Loading them should preserve the focused post. Stop playback during a seek and verify that completion does not restart it.
+- With isolated data, check interrupted sends and restored drafts. Never automatically resend an unconfirmed write. Verify that attachments and descriptions stay with the original account.
 
 ### Optional: Local Signing & Git Hooks / 可选：本机签名与 Git 钩子
 
@@ -27,10 +36,11 @@ python3 scripts/check-portable.py
   ```
   Edit `Config/Local.xcconfig` with your `ROOST_DEVELOPMENT_TEAM` and `ROOST_BUNDLE_ID_PREFIX`.
 - To pin a specific local Simulator, create `.ci-destination.local` (gitignored) or set `ROOST_SIMULATOR_DESTINATION`.
-- To scan commit messages and staged changes for private strings on every commit, and run the portable checks before every `git push` (optional; preserves existing hooks):
+- Install the optional Git hooks with the command below. The installer preserves existing hooks. At commit time they scan the message and staged changes for private strings. Before a push they block deletion of `main` and scan outgoing commits for private strings and changed fixtures, including intermediate versions.
   ```sh
   python3 scripts/install-hooks.py
   ```
+  Run `python3 -B scripts/check-portable.py` when changing scripts, hooks, project configuration or module boundaries. The push hook skips the full suite. Pushing a feature branch alone does not trigger the full CI workflow.
 
 ---
 
@@ -43,14 +53,16 @@ X periodically rotates GraphQL `operationID` values and feature flags. External 
    ```sh
    python3 scripts/gen-contracts.py --sync-digests
    ```
-3. Verify offline contracts, formatting, and host tests:
+3. Verify offline contracts and formatting:
    ```sh
    python3 scripts/check-portable.py
-   ./scripts/test-core.sh
+   ./scripts/lint.sh
    ```
 
 > [!CAUTION]
-> **Never commit real credentials, cookies, CSRF tokens, private account IDs, or unredacted network captures.** `scripts/fixtures-redact.py check --tracked` (part of the portable checks) scans every tracked file under a `Fixtures` directory: JSON must be a synthetic or redacted envelope unless it is one of Roost's own formats listed in `INTERNAL_FIXTURES`, and media must carry no camera, device or location metadata. `scripts/check-private-strings.py` rejects credential shapes and private network addresses in the tree and, from the commit-msg and pre-push hooks, in every new commit and its message.
+> **Never commit real credentials, cookies, CSRF tokens, private account IDs, or unredacted network captures.** `scripts/fixtures-redact.py check --tracked` (part of the portable checks) scans tracked and non-ignored new files under `Fixtures` directories: JSON must be a synthetic or redacted envelope, and media must carry no camera, device or location metadata. `scripts/check-private-strings.py` rejects credential shapes and private network addresses in the tree and, from the commit-msg and pre-push hooks, in every new commit and its message.
+
+Keep the reviewed samples in `Contracts/Fixtures/`. Each enabled endpoint must reference at least three distinct files, with matching content digests and contract IDs. Check normal, partial and malformed responses. A matching digest alone cannot verify live service behavior.
 
 To prepare a capture, run `python3 scripts/fixtures-redact.py redact INPUT OUTPUT --contract ID`. Redact related pages together to preserve their identity and timing relationships. The redactor shifts capture timestamps to a synthetic clock starting in 2100 and preserves elapsed times and wire units. The checker validates the payload and top-level metadata. List omitted identity fields in `omittedFields`.
 
@@ -60,12 +72,13 @@ To prepare a capture, run `python3 scripts/fixtures-redact.py redact INPUT OUTPU
 
 - **Swift 6 strict concurrency**: Do not disable strict concurrency checks or add unjustified `@unchecked Sendable` / `nonisolated(unsafe)`.
 - **Apple frameworks first / controlled dependencies**: Prefer Apple frameworks (`SwiftUI`, `Observation`, `SwiftData`, `URLSession`, `WebKit`, `Security`, `CryptoKit`, `AVKit`). Any external SwiftPM package must be exact-pinned, statically linked, isolated inside an approved module (`scripts/check-source-boundaries.py`), absent from both App Extensions, synced across all `Package.resolved` files, and attributed in [NOTICE](NOTICE).
+- For motion and haptics, reuse `ReadingStyle` and `ReadingHaptic`. With Reduce Motion enabled, fade ordinary transitions and scroll directly to the destination. Check both settings and avoid duplicate feedback.
 - **Formatting**: Run `./scripts/lint.sh` before submitting.
 - **Bilingual localization**: Every user-facing string must have both `en` and `zh-Hans` entries in the appropriate `.xcstrings` catalog (checked automatically by `python3 scripts/check-localization.py`).
+- On pull requests targeting `main`, Linux runs the portable checks and iOS CI checks formatting, builds the app and validates an unsigned archive. A manual iOS CI run includes the portable checks.
 - **Offline verification**: All PRs must pass:
   - `python3 scripts/check-portable.py`
   - `./scripts/lint.sh`
-  - `./scripts/test-core.sh`
   - `./scripts/build.sh`
   - For Release-impacting changes: `./scripts/archive.sh --unsigned`
 
